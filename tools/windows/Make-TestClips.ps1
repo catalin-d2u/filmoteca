@@ -15,11 +15,11 @@ foreach ($c in $spec.clips) {
   if ($Group -and $c.group -ne $Group) { continue }
   $dst = Join-Path $Out ($c.path -replace '/', '\')
   New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-  $args = @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', $c.video, '-f', 'lavfi', '-i', $c.audio)
+  $ffArgs = @('-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', $c.video, '-f', 'lavfi', '-i', $c.audio)
   $embed = @(); if ($c.embed_subs) { $embed = @($c.embed_subs) }
-  foreach ($s in $embed) { $args += @('-i', (Join-Path $subs $s)) }
-  if ($embed.Count -gt 0 -and -not $c.explicitMap) { $args += @('-map', '0:v', '-map', '1:a'); for ($i = 0; $i -lt $embed.Count; $i++) { $args += @('-map', [string]($i + 2)) } }
-  $args += @('-t', [string]$c.seconds) + @($c.args) + @($dst)
+  foreach ($s in $embed) { $ffArgs += @('-i', (Join-Path $subs $s)) }
+  if ($embed.Count -gt 0 -and -not $c.explicitMap) { $ffArgs += @('-map', '0:v', '-map', '1:a'); for ($i = 0; $i -lt $embed.Count; $i++) { $ffArgs += @('-map', [string]($i + 2)) } }
+  $ffArgs += @('-t', [string]$c.seconds) + @($c.args) + @($dst)
   & ffmpeg @args
   if ($LASTEXITCODE -eq 0) { Write-Host "ok   $($c.path)" -ForegroundColor Green } else { Write-Host "FAIL $($c.path)" -ForegroundColor Red }
   if ($c.sidecars) { foreach ($p in $c.sidecars.PSObject.Properties) { Copy-Item (Join-Path $subs $p.Value) (Join-Path (Split-Path $dst) $p.Name) -Force } }
