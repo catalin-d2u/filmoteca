@@ -197,3 +197,20 @@ test('redaction removes credentials from URLs and key/values', function () {
   assert.ok(r.indexOf('s3cret') < 0 && r.indexOf('hunter2') < 0 && r.indexOf('abcd1234') < 0 && r.indexOf('XYZ') < 0 && r.indexOf('visit:visit') < 0, r);
   assert.strictEqual(core.redact.redactHost('192.168.0.1'), '192.168.x.1');
 });
+
+// ---------- cross-device write probe ----------
+test('write probe: create on device 1, answer on device 2, verify and clean up on device 1', function () {
+  var share = new MemShare(), v1 = share.view('ipad'), v2 = share.view('tv');
+  var s1 = new core.store.Store(v1, '/HP', new core.store.Hlc('ipad')), s2 = new core.store.Store(v2, '/HP', new core.store.Hlc('tv'));
+  var c;
+  return core.probe.create(s1, 'iPad').then(function (r) { assert.ok(r.code, JSON.stringify(r)); c = r.code; return core.probe.verify(s1, v1, c); })
+    .then(function (r) { assert.strictEqual(r.ok, false, 'not yet answered'); return core.probe.answer(s2, c, 'LG B3'); })
+    .then(function (r) { assert.ok(r.ok); return core.probe.verify(s1, v1, c); })
+    .then(function (r) { assert.ok(r.ok); assert.strictEqual(r.answeredBy, 'LG B3');
+      var left = 0; share.files.forEach(function (_, p) { if (p.indexOf('/probe/') > 0) left++; }); assert.strictEqual(left, 0); });
+});
+test('rename semantics probe reports replace vs fail', function () {
+  var share = new MemShare(), v = share.view('x');
+  v.rename = function (a, b, replace) { if (share.files.has(b) && !replace) return Promise.reject(new Error('EEXIST')); share.files.set(b, share.files.get(a)); share.files.delete(a); return Promise.resolve(); };
+  return core.probe.renameSemantics(v, '/HP/v1/probe').then(function (r) { assert.ok(/^fails-if-exists/.test(r.plain), JSON.stringify(r)); assert.strictEqual(r.replace, 'replaces'); assert.strictEqual(share.files.size, 0); });
+});

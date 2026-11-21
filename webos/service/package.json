@@ -1,0 +1,12 @@
+{
+  "name": "com.household.player.service",
+  "version": "0.1.0",
+  "description": "Household player JS service: SSDP discovery, DLNA SOAP, SMB2/FTP access to the HouseholdPlayer folder",
+  "main": "index.js",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "@marsaud/smb2": "0.18.0",
+    "basic-ftp": "5.0.5"
+  }
+}

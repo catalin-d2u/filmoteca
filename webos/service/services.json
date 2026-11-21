@@ -1,0 +1,17 @@
+{
+  "id": "com.household.player.service",
+  "description": "Household player: discovery, DLNA browse and access to the HouseholdPlayer folder on the router share",
+  "services": [
+    {
+      "name": "com.household.player.service",
+      "description": "Household player service",
+      "commands": [
+        { "name": "ping" }, { "name": "discover" }, { "name": "describe" }, { "name": "browse" },
+        { "name": "httpRange" }, { "name": "fingerprintUrl" }, { "name": "probeUrl" }, { "name": "fetchText" },
+        { "name": "shareTest" }, { "name": "shareList" }, { "name": "shareRead" }, { "name": "shareWriteNew" },
+        { "name": "shareRemove" }, { "name": "shareMkdirp" }, { "name": "shareRename" }, { "name": "shareWalk" },
+        { "name": "shareFingerprint" }
+      ]
+    }
+  ]
+}

@@ -46,8 +46,9 @@
    * probe(bytes) -> {container, docType, tracks:[...], complete, needOffset?}
    * If Tracks lies beyond the bytes given, needOffset tells the caller where to read next (from SeekHead).
    */
-  function probe(b) {
-    if (uint(b, 0, 4) !== IDS.EBML) return { container: null, error: 'not EBML' };
+  function probe(b, opts) {
+    var tracksOnly = opts && opts.tracksOnly;
+    if (!tracksOnly && uint(b, 0, 4) !== IDS.EBML) return { container: null, error: 'not EBML' };
     var res = { container: 'matroska', docType: null, tracks: [], complete: false }, cur = null, sub = null, segStart = null, tracksPos = null, seek = null;
     walk(b, 0, b.length, function (id, ds, size) {
       switch (id) {
