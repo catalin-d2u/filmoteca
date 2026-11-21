@@ -1,0 +1,119 @@
+{
+ "generator": "byte[i] = (i*31 + seed*7 + (i>>>9)) & 255",
+ "vectors": [
+  {
+   "size": 0,
+   "seed": 1,
+   "ranges": [],
+   "id": "f1_4d7202d1fda87c54a07ad34924e7414c"
+  },
+  {
+   "size": 1,
+   "seed": 1,
+   "ranges": [
+    {
+     "start": 0,
+     "end": 0
+    }
+   ],
+   "id": "f1_6572fa41c3199b34ead3f925b53fddcf"
+  },
+  {
+   "size": 1000,
+   "seed": 2,
+   "ranges": [
+    {
+     "start": 0,
+     "end": 999
+    }
+   ],
+   "id": "f1_cd23d2ccab1f39aba6372540a5803b28"
+  },
+  {
+   "size": 65536,
+   "seed": 3,
+   "ranges": [
+    {
+     "start": 0,
+     "end": 65535
+    }
+   ],
+   "id": "f1_a8ba41e1f568aaf89b95532a693b929f"
+  },
+  {
+   "size": 65537,
+   "seed": 3,
+   "ranges": [
+    {
+     "start": 0,
+     "end": 65535
+    },
+    {
+     "start": 65536,
+     "end": 65536
+    }
+   ],
+   "id": "f1_2d4ac8a4089e1b856dbcb95e76b3e871"
+  },
+  {
+   "size": 100000,
+   "seed": 4,
+   "ranges": [
+    {
+     "start": 0,
+     "end": 65535
+    },
+    {
+     "start": 65536,
+     "end": 99999
+    }
+   ],
+   "id": "f1_81a174fd42fd30359333187c3d385055"
+  },
+  {
+   "size": 131072,
+   "seed": 5,
+   "ranges": [
+    {
+     "start": 0,
+     "end": 65535
+    },
+    {
+     "start": 65536,
+     "end": 131071
+    }
+   ],
+   "id": "f1_b1aee2ae359921bb030b4ae48e83a00d"
+  },
+  {
+   "size": 131073,
+   "seed": 5,
+   "ranges": [
+    {
+     "start": 0,
+     "end": 65535
+    },
+    {
+     "start": 65537,
+     "end": 131072
+    }
+   ],
+   "id": "f1_608fbd683b9a59b8b1b0203761a97d14"
+  },
+  {
+   "size": 5000000,
+   "seed": 6,
+   "ranges": [
+    {
+     "start": 0,
+     "end": 65535
+    },
+    {
+     "start": 4934464,
+     "end": 4999999
+    }
+   ],
+   "id": "f1_0f19c7ff5a6c13ecb53da292b3560955"
+  }
+ ]
+}

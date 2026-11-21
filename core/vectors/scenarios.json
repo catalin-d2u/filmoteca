@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "scenarios": [
+    {
+      "name": "acceptance: iPad -> LG -> iPhone, profile B isolated, restart on second LG",
+      "devices": {
+        "ipad": { "id": "ipad10" }, "lgb3": { "id": "lgb3", "clockSkewMs": -4000 },
+        "lgqned": { "id": "lgqned", "clockSkewMs": 7000 }, "iphone": { "id": "ip17pm", "clockSkewMs": 1500 }
+      },
+      "steps": [
+        { "device": "ipad", "op": "start", "profile": "profilea", "item": "f1_episode", "durationMs": 1440000, "expect": { "resumeMs": 0 } },
+        { "op": "advance", "ms": 10000 },
+        { "device": "ipad", "op": "tick", "profile": "profilea", "item": "f1_episode", "pos": 10, "expect": { "written": true } },
+        { "op": "advance", "ms": 92000 },
+        { "device": "ipad", "op": "pause", "profile": "profilea", "item": "f1_episode", "pos": 102, "expect": { "written": true, "waitingToSync": false } },
+        { "device": "ipad", "op": "stop", "profile": "profilea", "item": "f1_episode", "pos": 102 },
+        { "device": "ipad", "op": "offline", "note": "iPad closed / powered off" },
+        { "op": "advance", "ms": 60000 },
+        { "device": "lgb3", "op": "start", "profile": "profilea", "item": "f1_episode", "expect": { "resumeMs": 102000 } },
+        { "op": "advance", "ms": 3000 },
+        { "device": "lgb3", "op": "seeked", "profile": "profilea", "item": "f1_episode", "pos": 45, "expect": { "written": true } },
+        { "op": "advance", "ms": 5000 },
+        { "device": "lgb3", "op": "pause", "profile": "profilea", "item": "f1_episode", "pos": 50, "expect": { "written": true } },
+        { "device": "lgb3", "op": "stop", "profile": "profilea", "item": "f1_episode", "pos": 50 },
+        { "op": "advance", "ms": 30000 },
+        { "device": "iphone", "op": "start", "profile": "profilea", "item": "f1_episode", "expect": { "resumeMs": 50000 }, "note": "rewind on TV wins over the larger iPad position" },
+        { "device": "iphone", "op": "start", "profile": "profileb", "item": "f1_episode", "expect": { "resumeMs": 0 }, "note": "profile B is isolated" },
+        { "device": "lgqned", "op": "start", "profile": "profilea", "item": "f1_episode", "expect": { "resumeMs": 50000 } },
+        { "device": "lgqned", "op": "restart", "profile": "profilea", "item": "f1_episode" },
+        { "device": "lgqned", "op": "start", "profile": "profilea", "item": "f1_episode", "expect": { "resumeMs": 50000 }, "note": "survives app restart" }
+      ]
+    },
+    {
+      "name": "old tablet reconnecting with queued saves does not overwrite a newer TV Start Over (tablet clock 10 min fast)",
+      "devices": { "ipad": { "id": "ipad10", "clockSkewMs": 600000 }, "tv": { "id": "lgb3", "clockSkewMs": -300000 } },
+      "steps": [
+        { "device": "ipad", "op": "start", "profile": "profilea", "item": "f1_film", "durationMs": 6000000, "expect": { "resumeMs": 0 } },
+        { "op": "advance", "ms": 300000 },
+        { "device": "ipad", "op": "tick", "profile": "profilea", "item": "f1_film", "pos": 300, "expect": { "written": true } },
+        { "device": "ipad", "op": "offline" },
+        { "op": "advance", "ms": 10000 },
+        { "device": "ipad", "op": "tick", "profile": "profilea", "item": "f1_film", "pos": 310, "expect": { "written": "error", "waitingToSync": true } },
+        { "op": "advance", "ms": 10000 },
+        { "device": "ipad", "op": "pause", "profile": "profilea", "item": "f1_film", "pos": 320, "expect": { "written": "error", "waitingToSync": true } },
+        { "op": "advance", "ms": 120000 },
+        { "device": "tv", "op": "start", "profile": "profilea", "item": "f1_film", "expect": { "resumeMs": 300000 } },
+        { "device": "tv", "op": "startOver", "profile": "profilea", "item": "f1_film", "pos": 0, "expect": { "written": true } },
+        { "op": "advance", "ms": 20000 },
+        { "device": "tv", "op": "pause", "profile": "profilea", "item": "f1_film", "pos": 20, "expect": { "written": true } },
+        { "op": "advance", "ms": 600000 },
+        { "device": "ipad", "op": "online" },
+        { "device": "ipad", "op": "flush", "profile": "profilea", "item": "f1_film", "expect": { "written": false, "superseded": true, "waitingToSync": false } },
+        { "device": "tv", "op": "read", "profile": "profilea", "item": "f1_film", "expect": { "positionSec": 20, "device": "lgb3" } }
+      ]
+    },
+    {
+      "name": "tablet wakes from background long after another device moved on: refresh adopts newer record",
+      "devices": { "ipad": { "id": "ipad10" }, "tv": { "id": "lgb3" } },
+      "steps": [
+        { "device": "ipad", "op": "start", "profile": "profilea", "item": "f1_film", "durationMs": 6000000 },
+        { "op": "advance", "ms": 15000 },
+        { "device": "ipad", "op": "pause", "profile": "profilea", "item": "f1_film", "pos": 900, "expect": { "written": true } },
+        { "op": "advance", "ms": 3600000 },
+        { "device": "tv", "op": "start", "profile": "profilea", "item": "f1_film", "expect": { "resumeMs": 900000 } },
+        { "device": "tv", "op": "seeked", "profile": "profilea", "item": "f1_film", "pos": 120, "expect": { "written": true } },
+        { "device": "tv", "op": "stop", "profile": "profilea", "item": "f1_film", "pos": 125 },
+        { "op": "advance", "ms": 600000 },
+        { "device": "ipad", "op": "background", "profile": "profilea", "item": "f1_film", "pos": 900, "expect": { "written": false, "superseded": true }, "note": "late update from an old session is refused" },
+        { "device": "ipad", "op": "read", "profile": "profilea", "item": "f1_film", "expect": { "positionSec": 125 } }
+      ]
+    },
+    {
+      "name": "refresh on foreground picks up a newer record from another device",
+      "devices": { "ipad": { "id": "ipad10" }, "tv": { "id": "lgb3" } },
+      "steps": [
+        { "device": "ipad", "op": "start", "profile": "profilea", "item": "f1_x", "durationMs": 2000000 },
+        { "op": "advance", "ms": 5000 },
+        { "device": "ipad", "op": "pause", "profile": "profilea", "item": "f1_x", "pos": 400 },
+        { "op": "advance", "ms": 100000 },
+        { "device": "tv", "op": "start", "profile": "profilea", "item": "f1_x", "expect": { "resumeMs": 400000 } },
+        { "device": "tv", "op": "pause", "profile": "profilea", "item": "f1_x", "pos": 610 },
+        { "op": "advance", "ms": 100000 },
+        { "device": "ipad", "op": "refresh", "profile": "profilea", "item": "f1_x", "expect": { "changed": true, "resumeMs": 610000 } },
+        { "device": "ipad", "op": "pause", "profile": "profilea", "item": "f1_x", "pos": 615, "expect": { "written": true } }
+      ]
+    },
+    {
+      "name": "deliberate rewind is kept (no largest-position winner)",
+      "devices": { "tv": { "id": "lgb3" } },
+      "steps": [
+        { "device": "tv", "op": "start", "profile": "profilea", "item": "f1_y", "durationMs": 3000000 },
+        { "device": "tv", "op": "pause", "profile": "profilea", "item": "f1_y", "pos": 1500 },
+        { "op": "advance", "ms": 2000 },
+        { "device": "tv", "op": "seeked", "profile": "profilea", "item": "f1_y", "pos": 30 },
+        { "device": "tv", "op": "read", "profile": "profilea", "item": "f1_y", "expect": { "positionSec": 30 } }
+      ]
+    },
+    {
+      "name": "interrupted write keeps the last valid record, then retry succeeds",
+      "devices": { "iphone": { "id": "ip16plus" } },
+      "steps": [
+        { "device": "iphone", "op": "start", "profile": "profilea", "item": "f1_z", "durationMs": 3000000 },
+        { "device": "iphone", "op": "pause", "profile": "profilea", "item": "f1_z", "pos": 100, "expect": { "written": true } },
+        { "device": "iphone", "op": "truncateNextWrite" },
+        { "op": "advance", "ms": 1000 },
+        { "device": "iphone", "op": "pause", "profile": "profilea", "item": "f1_z", "pos": 200, "expect": { "written": "error", "waitingToSync": true } },
+        { "device": "iphone", "op": "read", "profile": "profilea", "item": "f1_z", "expect": { "positionSec": 100 } },
+        { "op": "advance", "ms": 2000 },
+        { "device": "iphone", "op": "flush", "profile": "profilea", "item": "f1_z", "expect": { "written": true, "waitingToSync": false } },
+        { "device": "iphone", "op": "read", "profile": "profilea", "item": "f1_z", "expect": { "positionSec": 200 } }
+      ]
+    },
+    {
+      "name": "abrupt exit with a queued save and no competing device: queue is restored and written",
+      "devices": { "iphone": { "id": "ip17pm" } },
+      "steps": [
+        { "device": "iphone", "op": "start", "profile": "profilea", "item": "f1_q", "durationMs": 3000000 },
+        { "device": "iphone", "op": "offline" },
+        { "device": "iphone", "op": "pause", "profile": "profilea", "item": "f1_q", "pos": 600, "expect": { "written": "error", "waitingToSync": true } },
+        { "device": "iphone", "op": "restart", "profile": "profilea", "item": "f1_q" },
+        { "op": "advance", "ms": 3600000 },
+        { "device": "iphone", "op": "online" },
+        { "device": "iphone", "op": "flush", "profile": "profilea", "item": "f1_q", "expect": { "written": true } },
+        { "device": "iphone", "op": "read", "profile": "profilea", "item": "f1_q", "expect": { "positionSec": 600 } }
+      ]
+    },
+    {
+      "name": "two devices playing at the same time: last active writer wins",
+      "devices": { "a": { "id": "lgb3" }, "b": { "id": "lgqned", "clockSkewMs": -20000 } },
+      "steps": [
+        { "device": "a", "op": "start", "profile": "profilea", "item": "f1_c", "durationMs": 3000000 },
+        { "device": "b", "op": "start", "profile": "profilea", "item": "f1_c" },
+        { "op": "advance", "ms": 10000 },
+        { "device": "a", "op": "tick", "profile": "profilea", "item": "f1_c", "pos": 10, "expect": { "written": true } },
+        { "op": "advance", "ms": 1000 },
+        { "device": "b", "op": "tick", "profile": "profilea", "item": "f1_c", "pos": 500, "expect": { "written": true } },
+        { "device": "a", "op": "read", "profile": "profilea", "item": "f1_c", "expect": { "positionSec": 500, "device": "lgqned" } }
+      ]
+    },
+    {
+      "name": "completed episode is marked watched and resumes from start",
+      "devices": { "tv": { "id": "lgb3" } },
+      "steps": [
+        { "device": "tv", "op": "start", "profile": "profilea", "item": "f1_w", "durationMs": 1400000 },
+        { "device": "tv", "op": "stop", "profile": "profilea", "item": "f1_w", "pos": 1360 },
+        { "device": "tv", "op": "read", "profile": "profilea", "item": "f1_w", "expect": { "watched": true } },
+        { "device": "tv", "op": "start", "profile": "profilea", "item": "f1_w", "expect": { "resumeMs": 0 } }
+      ]
+    }
+  ]
+}

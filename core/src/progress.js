@@ -1,0 +1,181 @@
+/* Resume positions per (profile, item), with save cadence and conflict rules.
+ *
+ * Record body: { profileId, itemId, positionMs, durationMs, event, watched, sessionId, basis }
+ *   event: tick | pause | stop | seek | complete | startOver | markWatched | markUnwatched | background
+ *
+ * Conflict rules (never "largest position wins"):
+ *  1. Ordering is by HLC. A writer always advances past the newest record it has seen, so a
+ *     deliberate rewind or Start Over written after a later position still wins.
+ *  2. A session remembers the newest version it has observed (session.observed).
+ *     Suppose the share holds a newer record from ANOTHER session that this session never observed.
+ *     Then this session's pending write is allowed only while the session is LIVE: it saved
+ *     successfully within LIVE_WINDOW_MS, and the record itself was created within that window.
+ *     So an old tablet that wakes up or reconnects with stale or queued saves is refused, and the TV's
+ *     newer session is preserved. Two devices that really are playing at the same time are a live
+ *     conflict, and the last active writer wins.
+ *  3. Refresh on foreground and before playback. If a foreign newer record is found, the session
+ *     adopts it and drops its pending saves.
+ *  4. Pending saves are kept in a local queue (persisted by the client). They are retried with
+ *     backoff and are idempotent, because every attempt reuses the same body and the version name comes
+ *     from the HLC at write time. The UI shows "waiting to sync" while the queue is non-empty.
+ */
+(function (g) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports;
+  var S = isNode ? require('./store') : g.HH.store;
+
+  var TICK_MS = 10000, LIVE_WINDOW_MS = 30000, WATCHED_FRACTION = 0.92, MIN_RESUME_MS = 5000, END_GUARD_MS = 60000;
+
+  function collectionFor(profileId) {
+    if (!/^[a-z0-9]{4,32}$/.test(profileId)) throw new Error('bad profileId');
+    return 'progress/' + profileId;
+  }
+  function isWatched(positionMs, durationMs) {
+    if (!durationMs) return false;
+    return positionMs >= durationMs * WATCHED_FRACTION || durationMs - positionMs <= Math.min(END_GUARD_MS, durationMs * 0.08);
+  }
+  /** Where to start playback for a stored record. */
+  function resumePointMs(rec) {
+    if (!rec || rec.watched) return 0;
+    if (rec.positionMs < MIN_RESUME_MS) return 0;
+    return rec.positionMs;
+  }
+
+  function randId(n) { var s = '', a = 'abcdefghijklmnopqrstuvwxyz0123456789'; for (var i = 0; i < n; i++) s += a.charAt(Math.floor(Math.random() * a.length)); return s; }
+
+  /**
+   * Session for one viewing of one item by one profile on one device.
+   * deps: { store: Store, now(): ms, persistQueue(list), onState(state) }
+   */
+  function ProgressSession(deps, profileId, itemId, durationMs) {
+    this.d = deps; this.profileId = profileId; this.itemId = itemId; this.durationMs = durationMs || 0;
+    this.sessionId = deps.sessionId || randId(10);
+    this.collection = collectionFor(profileId);
+    this.observed = '';          // newest HLC this session has seen for this key
+    this.lastAckAt = 0;          // local time of the last successful save (or of start)
+    this.lastTickSaveAt = 0;
+    this.pending = [];           // [{body, createdAt}]
+    this.flushing = null;
+    this.superseded = null;      // the record that beat us, if any
+    this.attempt = 0;
+  }
+  ProgressSession.prototype.now = function () { return this.d.now ? this.d.now() : Date.now(); };
+
+  /** Read the newest record and return {record, resumeMs}. Call before playback. */
+  ProgressSession.prototype.start = function () {
+    var self = this;
+    return this.d.store.get(this.collection, this.itemId).then(function (rec) {
+      self.observed = rec ? rec.hlc : '';
+      self.lastAckAt = self.now();
+      self.superseded = null;
+      if (rec && rec.durationMs && !self.durationMs) self.durationMs = rec.durationMs;
+      return { record: rec, resumeMs: resumePointMs(rec) };
+    });
+  };
+
+  /** Call when the app returns to foreground. Resolves {changed, record}. If changed, the
+   * player should seek to record.positionMs (or stop) because another device moved on. */
+  ProgressSession.prototype.refresh = function () {
+    var self = this;
+    return this.d.store.get(this.collection, this.itemId).then(function (rec) {
+      if (rec && S.compareHlc(rec.hlc, self.observed) > 0 && rec.sessionId !== self.sessionId) {
+        self.observed = rec.hlc; self.pending = []; self._persist(); self.lastAckAt = self.now();
+        self._emit();
+        return { changed: true, record: rec, resumeMs: resumePointMs(rec) };
+      }
+      return { changed: false, record: rec };
+    });
+  };
+
+  ProgressSession.prototype._body = function (event, positionMs) {
+    var watched = event === 'markWatched' ? true : event === 'markUnwatched' || event === 'startOver' ? false
+      : event === 'complete' ? true : isWatched(positionMs, this.durationMs);
+    return { profileId: this.profileId, itemId: this.itemId, positionMs: Math.max(0, Math.round(positionMs)),
+      durationMs: Math.round(this.durationMs || 0), event: event, watched: watched,
+      sessionId: this.sessionId, basis: this.observed };
+  };
+
+  /** Player events. tick() is cheap: it saves only every TICK_MS of wall time. */
+  ProgressSession.prototype.tick = function (positionMs) {
+    var t = this.now();
+    if (t - this.lastTickSaveAt < TICK_MS) return Promise.resolve(false);
+    this.lastTickSaveAt = t;
+    return this.save('tick', positionMs);
+  };
+  ProgressSession.prototype.save = function (event, positionMs) {
+    if (this.superseded) return Promise.resolve(false);
+    if (event !== 'tick') this.lastTickSaveAt = this.now();
+    // Keep only the newest pending body: older pending positions are obsolete.
+    this.pending = [{ body: this._body(event, positionMs), createdAt: this.now() }];
+    this._persist(); this._emit();
+    return this.flush();
+  };
+  ProgressSession.prototype.pause = function (p) { return this.save('pause', p); };
+  ProgressSession.prototype.stop = function (p) { return this.save('stop', p); };
+  ProgressSession.prototype.seeked = function (p) { return this.save('seek', p); };
+  ProgressSession.prototype.complete = function () { return this.save('complete', this.durationMs); };
+  ProgressSession.prototype.startOver = function () { return this.save('startOver', 0); };
+  ProgressSession.prototype.background = function (p) { return this.save('background', p); };
+
+  ProgressSession.prototype._guard = function (createdAt) {
+    var self = this;
+    return function (current) {
+      if (!current) return true;
+      if (current.sessionId === self.sessionId) return true;
+      if (S.compareHlc(current.hlc, self.observed) <= 0) return true;   // we already saw it
+      var t = self.now();
+      var live = (t - self.lastAckAt) <= LIVE_WINDOW_MS && (t - createdAt) <= LIVE_WINDOW_MS;
+      if (live) return true;   // concurrent live playback: last active writer wins
+      return 'superseded';
+    };
+  };
+
+  /** Write pending saves. Resolves true if written, false if nothing to do or superseded. Rejects on I/O error (still pending). */
+  ProgressSession.prototype.flush = function () {
+    var self = this;
+    if (this.flushing) return this.flushing.then(function () { return self.pending.length ? self.flush() : true; });
+    if (!this.pending.length) return Promise.resolve(false);
+    var item = this.pending[0];
+    this.flushing = this.d.store.put(this.collection, this.itemId, item.body, { guard: this._guard(item.createdAt) })
+      .then(function (res) {
+        self.flushing = null; self.attempt = 0;
+        if (self.pending[0] === item) self.pending.shift();
+        if (res.written) { self.observed = res.record.hlc; self.lastAckAt = self.now(); }
+        else { self.superseded = res.current; self.observed = res.current.hlc; self.pending = []; }
+        self._persist(); self._emit();
+        if (self.pending.length) return self.flush();
+        return res.written;
+      }, function (err) {
+        self.flushing = null; self.attempt++; self._emit(err);
+        throw err;
+      });
+    return this.flushing;
+  };
+  /** Suggested retry delay after a failed flush. */
+  ProgressSession.prototype.retryDelayMs = function () { return Math.min(60000, 1000 * Math.pow(2, Math.min(6, this.attempt))); };
+
+  ProgressSession.prototype.state = function () {
+    return { waitingToSync: this.pending.length > 0, superseded: this.superseded, attempt: this.attempt, observed: this.observed };
+  };
+  ProgressSession.prototype._persist = function () { if (this.d.persistQueue) this.d.persistQueue(this.pending.map(function (p) { return p; })); };
+  ProgressSession.prototype._emit = function (err) { if (this.d.onState) { var s = this.state(); s.error = err ? String(err.message || err) : null; this.d.onState(s); } };
+
+  /** Restore a session's queue after an abrupt exit. The restored saves are not live, so they lose
+   * to any foreign newer record by rule 2. */
+  ProgressSession.prototype.restoreQueue = function (list, observed) {
+    this.pending = (list || []).slice(-1); this.observed = observed || (this.pending[0] && this.pending[0].body.basis) || '';
+    this.lastAckAt = 0;
+  };
+
+  /** Continue Watching: newest-first items with a resumable, unwatched position. */
+  function continueWatching(recordsByItem, limit) {
+    return Object.keys(recordsByItem).map(function (k) { return recordsByItem[k]; })
+      .filter(function (r) { return !r.watched && r.positionMs >= MIN_RESUME_MS; })
+      .sort(function (a, b) { return -S.compareHlc(a.hlc, b.hlc); })
+      .slice(0, limit || 30);
+  }
+
+  var api = { ProgressSession: ProgressSession, collectionFor: collectionFor, isWatched: isWatched, resumePointMs: resumePointMs,
+    continueWatching: continueWatching, TICK_MS: TICK_MS, LIVE_WINDOW_MS: LIVE_WINDOW_MS, randId: randId };
+  if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.progress = api; }
+})(this);

@@ -1,0 +1,215 @@
+{
+ "vectors": [
+  {
+   "path": "Movies/The.Matrix.1999.1080p.BluRay.x264.mkv",
+   "expect": {
+    "kind": "movie",
+    "title": "The Matrix",
+    "year": 1999,
+    "edition": "1080p"
+   }
+  },
+  {
+   "path": "Filme/Amintiri din epoca de aur (2009).avi",
+   "expect": {
+    "kind": "movie",
+    "title": "Amintiri din epoca de aur",
+    "year": 2009
+   }
+  },
+  {
+   "path": "Blade Runner 2049 (2017).mkv",
+   "expect": {
+    "kind": "movie",
+    "title": "Blade Runner 2049",
+    "year": 2017
+   }
+  },
+  {
+   "path": "Blade.Runner.2049.2017.2160p.mkv",
+   "expect": {
+    "kind": "movie",
+    "title": "Blade Runner 2049",
+    "year": 2017,
+    "edition": "2160p"
+   }
+  },
+  {
+   "path": "Movies/1917.2019.mkv",
+   "expect": {
+    "kind": "movie",
+    "title": "1917",
+    "year": 2019
+   }
+  },
+  {
+   "path": "TV Shows/Breaking Bad/Season 1/Breaking.Bad.S01E03.720p.mkv",
+   "expect": {
+    "kind": "show",
+    "title": "Breaking Bad",
+    "season": 1,
+    "episodes": [
+     3
+    ]
+   }
+  },
+  {
+   "path": "Seriale/Show.S02E01E02.mkv",
+   "expect": {
+    "kind": "show",
+    "title": "Show",
+    "season": 2,
+    "episodes": [
+     1,
+     2
+    ]
+   }
+  },
+  {
+   "path": "Show S01E05-E07 WEB.mkv",
+   "expect": {
+    "kind": "show",
+    "title": "Show",
+    "season": 1,
+    "episodes": [
+     5,
+     6,
+     7
+    ]
+   }
+  },
+  {
+   "path": "Show.S01E05E06.1080p.mkv",
+   "expect": {
+    "kind": "show",
+    "title": "Show",
+    "season": 1,
+    "episodes": [
+     5,
+     6
+    ]
+   }
+  },
+  {
+   "path": "TV Shows/Lost/Season 2/Episode 01.mkv",
+   "expect": {
+    "kind": "show",
+    "title": "Lost",
+    "season": 2,
+    "episodes": [
+     1
+    ]
+   }
+  },
+  {
+   "path": "TV Shows/Other Show/Season 1/Episode 01.mkv",
+   "expect": {
+    "kind": "show",
+    "title": "Other Show",
+    "season": 1,
+    "episodes": [
+     1
+    ]
+   }
+  },
+  {
+   "path": "Friends 3x07.avi",
+   "expect": {
+    "kind": "show",
+    "title": "Friends",
+    "season": 3,
+    "episodes": [
+     7
+    ]
+   }
+  },
+  {
+   "path": "The.Office.US.S03E10.Ep.Title.Here.720p.mkv",
+   "expect": {
+    "kind": "show",
+    "title": "The Office US",
+    "season": 3,
+    "episodes": [
+     10
+    ],
+    "episodeTitle": "Ep Title Here"
+   }
+  },
+  {
+   "path": "Anime/[SubsPlease] Frieren - 12 (1080p) [ABCD1234].mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Frieren",
+    "absolute": 12,
+    "group": "SubsPlease"
+   }
+  },
+  {
+   "path": "Anime/One Piece/One Piece - 1071.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "One Piece",
+    "absolute": 1071
+   }
+  },
+  {
+   "path": "Anime/Naruto Ep 045.mp4",
+   "expect": {
+    "kind": "anime",
+    "title": "Naruto",
+    "absolute": 45
+   }
+  },
+  {
+   "path": "Anime/Cowboy Bebop/Season 1/Cowboy Bebop 05.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Cowboy Bebop",
+    "absolute": 5,
+    "season": 1
+   }
+  },
+  {
+   "path": "[Erai-raws] Spy x Family - 25 [1080p].mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Spy x Family",
+    "absolute": 25,
+    "group": "Erai-raws"
+   }
+  },
+  {
+   "path": "Anime/Attack on Titan S04E28.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Attack on Titan",
+    "season": 4,
+    "episodes": [
+     28
+    ]
+   }
+  },
+  {
+   "path": "random_clip.mp4",
+   "expect": {
+    "kind": "movie",
+    "title": "Random Clip"
+   }
+  },
+  {
+   "path": "Movies/Vacanta.mov",
+   "expect": {
+    "kind": "movie",
+    "title": "Vacanta"
+   }
+  },
+  {
+   "path": "Movies/Film cu diacritice ăîșț (2021).mp4",
+   "expect": {
+    "kind": "movie",
+    "title": "Film cu diacritice ăîșț",
+    "year": 2021
+   }
+  }
+ ]
+}

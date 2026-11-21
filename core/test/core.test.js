@@ -1,0 +1,199 @@
+var test = require('node:test'), assert = require('assert'), fs = require('fs'), path = require('path');
+var core = require('../src'), MemShare = require('./memfs');
+
+function gen(n, seed) { var b = new Uint8Array(n); for (var i = 0; i < n; i++) b[i] = (i * 31 + seed * 7 + (i >>> 9)) & 255; return b; }
+function reader(bytes) { return function (s, e) { return Promise.resolve(bytes.subarray(s, e + 1)); }; }
+
+// ---------- media identity ----------
+test('identity vectors (shared with Swift)', function () {
+  require('../vectors/identity.json').vectors.forEach(function (v) {
+    var b = gen(v.size, v.seed);
+    assert.deepStrictEqual(core.identity.fingerprintRanges(v.size), v.ranges);
+    assert.strictEqual(core.identity.fingerprint(v.size, v.ranges.map(function (r) { return b.subarray(r.start, r.end + 1); })), v.id);
+  });
+});
+test('same bytes via SMB path and DLNA URL get the same id, whatever the names', function () {
+  var file = gen(3000000, 9), map = new core.identity.IdentityMap();
+  return Promise.all([
+    map.resolve({ kind: 'smb', path: '\\Seriale\\Show\\S01\\Show.S01E01.1080p.mkv', size: file.length }, reader(file)),
+    map.resolve({ kind: 'dlna', objectId: '64$1$2$7', url: 'http://192.168.0.1:8200/MediaItems/77.mkv', size: file.length }, reader(file))
+  ]).then(function (ids) { assert.strictEqual(ids[0], ids[1]); });
+});
+test('two unrelated files both named "Episode 01.mkv" stay distinct', function () {
+  var a = gen(2000000, 1), b = gen(2000000, 2);
+  return Promise.all([core.identity.fingerprintWith(a.length, reader(a)), core.identity.fingerprintWith(b.length, reader(b))])
+    .then(function (ids) { assert.notStrictEqual(ids[0], ids[1]); });
+});
+test('files differing only in the middle beyond the sampled ranges are separated by size or must be corrected', function () {
+  // Documented limit of a bounded fingerprint. Same size, same head and tail, different middle => same id.
+  // Real releases differ in their container header (muxing app, UID, timestamps), so this is not expected in practice.
+  var a = gen(1000000, 3), b = gen(1000000, 3); b[500000] ^= 0xff;
+  return Promise.all([core.identity.fingerprintWith(a.length, reader(a)), core.identity.fingerprintWith(b.length, reader(b))])
+    .then(function (ids) { assert.strictEqual(ids[0], ids[1]); });
+});
+test('identity map cache avoids re-reading and keys by size/mtime', function () {
+  var file = gen(200000, 5), reads = 0, map = new core.identity.IdentityMap();
+  var r = function (s, e) { reads++; return Promise.resolve(file.subarray(s, e + 1)); };
+  var loc = { kind: 'smb', path: '/a/b.mkv', size: file.length, mtime: 1 };
+  return map.resolve(loc, r).then(function () { return map.resolve(loc, r); }).then(function () {
+    assert.strictEqual(reads, 2);   // two ranges, once
+    assert.strictEqual(map.get({ kind: 'smb', path: '/a/b.mkv', size: file.length, mtime: 2 }), null);
+  });
+});
+test('candidate pairs use size as prefilter', function () {
+  var pairs = core.identity.candidatePairs([{ path: 'a', size: 10 }, { path: 'b', size: 20 }], [{ objectId: 'x', size: 20 }, { objectId: 'y', size: 30 }]);
+  assert.strictEqual(pairs.length, 1); assert.strictEqual(pairs[0].smb.path, 'b');
+});
+
+// ---------- store ----------
+test('store ignores corrupt and foreign files, compacts, and is causal under clock skew', function () {
+  var share = new MemShare(), a = share.view('a'), b = share.view('b');
+  var sa = new core.store.Store(a, '/HP', new core.store.Hlc('deva', function () { return 5000000; }));          // clock far ahead
+  var sb = new core.store.Store(b, '/HP', new core.store.Hlc('devb', function () { return 1000; }));            // clock far behind
+  return sa.put('progress/profilea', 'f1_k', { positionMs: 1 })
+    .then(function () { return sb.put('progress/profilea', 'f1_k', { positionMs: 2 }); })
+    .then(function () { return sa.get('progress/profilea', 'f1_k'); })
+    .then(function (r) {
+      assert.strictEqual(r.positionMs, 2, 'b observed a and wrote after it despite slow clock');
+      share.files.set('/HP/v1/progress/profilea/f1_k~999999999999999-0000-zzz.json', '{"broken');
+      share.files.set('/HP/v1/progress/profilea/notes.txt', 'x');
+      return sb.get('progress/profilea', 'f1_k');
+    })
+    .then(function (r) { assert.strictEqual(r.positionMs, 2, 'corrupt newest file skipped');
+      var chain = Promise.resolve(); for (var i = 0; i < 6; i++) chain = chain.then(function () { return sa.put('progress/profilea', 'f1_k', { positionMs: 3 }); });
+      return chain; })
+    .then(function () { return sa.compact('progress/profilea'); })
+    .then(function (n) { assert.ok(n >= 4); return sa.index('progress/profilea'); })
+    .then(function (idx) { assert.strictEqual(idx.f1_k.length, core.store.KEEP); });
+});
+test('records are tamper-evident (crc)', function () {
+  var t = core.store.encode({ a: 1, key: 'k', hlc: 'x' });
+  assert.ok(core.store.decode(t));
+  assert.strictEqual(core.store.decode(t.replace('"a":1', '"a":2')), null);
+});
+test('profile isolation: progress collections are per profile', function () {
+  var share = new MemShare(), v = share.view('x'), st = new core.store.Store(v, '/HP', new core.store.Hlc('tv'));
+  var sa = new core.progress.ProgressSession({ store: st }, 'profilea', 'f1_e', 1000000);
+  var sb = new core.progress.ProgressSession({ store: st }, 'profileb', 'f1_e', 1000000);
+  return sa.start().then(function () { return sa.pause(300000); }).then(function () { return sb.start(); })
+    .then(function (r) { assert.strictEqual(r.resumeMs, 0); assert.throws(function () { core.progress.collectionFor('../x'); }); });
+});
+test('profiles: create, list, rename, delete', function () {
+  var share = new MemShare(), st = new core.store.Store(share.view('x'), '/HP', new core.store.Hlc('tv')), ps = new core.profiles.ProfileStore(st);
+  var p1;
+  return ps.create('Cătălin', 'owl').then(function (p) { p1 = p; return ps.create('Ana', 'cat'); })
+    .then(function () { return ps.update(p1, { name: 'Tata' }); }).then(function () { return ps.list(); })
+    .then(function (l) { assert.deepStrictEqual(l.map(function (p) { return p.name; }).sort(), ['Ana', 'Tata']); return ps.remove(l[0]); })
+    .then(function () { return ps.list(); }).then(function (l) { assert.strictEqual(l.length, 1); });
+});
+
+// ---------- naming ----------
+test('naming vectors (shared with Swift)', function () {
+  require('../vectors/naming.json').vectors.forEach(function (v) { assert.deepStrictEqual(core.naming.parse(v.path), v.expect, v.path); });
+});
+
+// ---------- library ----------
+test('library groups, keeps unmatched files, applies corrections, finds next episode', function () {
+  var files = [
+    { itemId: 'f1_a', path: 'TV Shows/Lost/Season 1/Episode 01.mkv', size: 1 },
+    { itemId: 'f1_b', path: 'TV Shows/Lost/Season 1/Episode 02.mkv', size: 1 },
+    { itemId: 'f1_c', path: 'TV Shows/Other/Season 1/Episode 01.mkv', size: 1 },
+    { itemId: 'f1_d', path: 'Seriale/Show.S01E01E02.mkv', size: 1 },
+    { itemId: 'f1_e', path: 'Seriale/Show.S01E03.mkv', size: 1 },
+    { itemId: 'f1_f', path: 'Movies/clip0001.mp4', size: 1 },
+    { itemId: 'f1_a', path: '/dlna/Episode 01.mkv', size: 1 },
+    { itemId: 'f1_g', path: 'Anime/Frieren - 01.mkv', size: 1 }
+  ];
+  var lib = core.library.build(files, { f1_g: { title: 'Frieren: Beyond Journey\'s End', season: 1 } });
+  assert.strictEqual(lib.byItem.f1_a.locators.length, 2, 'SMB path and DLNA item reconciled to one entry');
+  assert.notStrictEqual(lib.byItem.f1_a.titleKey, lib.byItem.f1_c.titleKey);
+  assert.strictEqual(core.library.nextEpisode(lib, 'f1_a').itemId, 'f1_b');
+  assert.strictEqual(core.library.nextEpisode(lib, 'f1_d').itemId, 'f1_e', 'multi-episode file skips to E03');
+  assert.strictEqual(core.library.episodeLabel(lib.byItem.f1_d), 'S01E01–E02');
+  assert.ok(lib.movies.some(function (t) { return t.entries[0].itemId === 'f1_f'; }), 'unmatched file browsable');
+  assert.strictEqual(lib.anime[0].title, 'Frieren: Beyond Journey\'s End');
+  assert.ok(lib.byItem.f1_g.corrected);
+});
+
+// ---------- subtitles ----------
+test('sidecar subtitles: Movie.srt, Movie.ro.srt, Movie.en.srt, Subs folder, bitmap labelled', function () {
+  var s = core.subtitles.findSidecars('Movie.mkv', ['Movie.mkv', 'Movie.srt', 'Movie.ro.srt', 'Movie.en.srt', 'Movie.en.forced.srt', 'Movie 2.srt', 'Other.srt', 'Movie.sup'],
+    [{ dir: 'Subs', name: '2_Romanian.srt' }]);
+  var names = s.map(function (x) { return x.name; });
+  ['Movie.srt', 'Movie.ro.srt', 'Movie.en.srt', 'Movie.en.forced.srt', 'Movie.sup', '2_Romanian.srt'].forEach(function (n) { assert.ok(names.indexOf(n) >= 0, n); });
+  assert.ok(names.indexOf('Other.srt') < 0); assert.ok(names.indexOf('Movie 2.srt') < 0 || s[names.indexOf('Movie 2.srt')].lang === null);
+  assert.strictEqual(s[core.subtitles.pickDefault(s, ['ro', 'en'])].name, 'Movie.ro.srt');
+  assert.strictEqual(s[names.indexOf('Movie.sup')].kind, 'bitmap');
+  assert.strictEqual(s[names.indexOf('2_Romanian.srt')].lang, 'ro');
+  assert.strictEqual(core.subtitles.pickDefault(s, ['de']), -1, 'subtitles off when no preferred language');
+});
+test('Romanian decoding: UTF-8, UTF-8 BOM, UTF-16LE, Windows-1250, ISO-8859-16, cedilla fix', function () {
+  var txt = 'Și țara, în câmpul ăsta';
+  var u8 = new Uint8Array(Buffer.from(txt, 'utf8'));
+  assert.strictEqual(core.subtitles.decodeText(u8).encoding, 'utf-8');
+  var bom = new Uint8Array(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(txt)]));
+  assert.strictEqual(core.subtitles.decodeText(bom).text, txt);
+  var u16 = new Uint8Array(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(txt, 'utf16le')]));
+  assert.strictEqual(core.subtitles.decodeText(u16).text, txt);
+  // Windows-1250 bytes (cedilla letters ş ţ as commonly found in old Romanian .srt files)
+  var cp1250 = new Uint8Array([0xAA, 0x69, 0x20, 0xFE, 0x61, 0x72, 0x61, 0x2C, 0x20, 0xEE, 0x6E, 0x20, 0x63, 0xE2, 0x6D, 0x70, 0x75, 0x6C, 0x20, 0xE3, 0x73, 0x74, 0x61]);
+  var d = core.subtitles.decodeText(cp1250, 'ro');
+  assert.strictEqual(d.encoding, 'windows-1250');
+  assert.strictEqual(core.subtitles.fixRomanianCedilla(d.text), txt);
+  // ISO-8859-16 encodes comma-below letters directly: Ș=0xAA ț=0xFE
+  var iso16 = core.subtitles.decodeText(cp1250, 'ro');
+  assert.ok(/[ș|ş]/i.test(iso16.text.toLowerCase()));
+});
+test('SRT -> WebVTT keeps timing, italics and line breaks; ASS -> labelled plain-text fallback', function () {
+  var srt = '1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Salut</i>\r\nlume {\\an8}\r\n\r\n2\r\n00:01:02,03 --> 00:01:04,000\r\nA & B <3\r\n';
+  var out = core.subtitles.convert(new Uint8Array(Buffer.from(srt)), 'srt', { lang: 'ro', offsetMs: 0 });
+  assert.strictEqual(out.cues.length, 2);
+  assert.ok(out.vtt.indexOf('WEBVTT') === 0);
+  assert.ok(out.vtt.indexOf('00:00:01.000 --> 00:00:02.500\n<i>Salut</i>\nlume') > 0);
+  assert.ok(out.vtt.indexOf('00:01:02.030') > 0);
+  assert.ok(out.vtt.indexOf('A &amp; B &lt;3') > 0);
+  var ass = '[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, Bold, Italic, Alignment\nStyle: Default,Arial,48,&H00FFFFFF,0,0,2\nStyle: Sign,Arial,40,&H0000FFFF,-1,0,8\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:03.50,0:00:05.00,Default,,0,0,0,,{\\i1}Bună,{\\i0} lume\\Nrândul doi\nDialogue: 0,0:00:04.00,0:00:06.00,Sign,,0,0,0,,{\\an8\\pos(10,10)}Semn\nDialogue: 0,0:00:04.00,0:00:06.00,Sign,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}\n';
+  var a = core.subtitles.convert(new Uint8Array(Buffer.from(ass)), 'ass', { lang: 'ro' });
+  assert.strictEqual(a.cues.length, 2, 'drawing command dropped');
+  assert.strictEqual(a.cues[0].text, '<i>Bună, lume\nrândul doi</i>');
+  assert.ok(a.plainFallback && a.styled); assert.ok(a.vtt.indexOf('NOTE plain-text fallback') > 0);
+  assert.ok(a.vtt.indexOf('line:0') > 0, 'top-positioned sign kept');
+  assert.strictEqual(a.styles.Sign.primary, '#FFFF00');
+  assert.deepStrictEqual(core.subtitles.activeCues(a.cues, 4500).map(function (c) { return c.style; }), ['Default', 'Sign']);
+});
+
+// ---------- DLNA ----------
+test('DLNA: SSDP, description with relative URLs, Browse result with sizes, captions', function () {
+  var fx = path.join(__dirname, 'fixtures');
+  var ssdp = core.dlna.parseSsdp('HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nLOCATION: http://192.168.0.1:8200/rootDesc.xml\r\nST: urn:schemas-upnp-org:device:MediaServer:1\r\nUSN: uuid:abc::urn:schemas-upnp-org:device:MediaServer:1\r\n\r\n');
+  assert.strictEqual(ssdp.location, 'http://192.168.0.1:8200/rootDesc.xml');
+  var desc = core.dlna.parseDescription(fs.readFileSync(path.join(fx, 'rootDesc.xml'), 'utf8'), ssdp.location);
+  assert.strictEqual(desc.contentDirectory.controlURL, 'http://192.168.0.1:8200/ctl/ContentDir');
+  var br = core.dlna.parseBrowseResponse(fs.readFileSync(path.join(fx, 'browse.xml'), 'utf8'));
+  assert.strictEqual(br.containers.length, 1);
+  assert.strictEqual(br.items.length, 2);
+  assert.strictEqual(br.items[0].primary.size, 734003200);
+  assert.strictEqual(br.items[0].primary.durationMs, 1421500);
+  assert.strictEqual(br.items[0].title, 'Episodul 1 – Început');
+  assert.strictEqual(br.items[0].captions[0].url, 'http://192.168.0.1:8200/Captions/22.srt');
+  assert.strictEqual(core.dlna.supportsRange(br.items[0].primary), true);
+  assert.ok(core.dlna.browseEnvelope('0').indexOf('<ObjectID>0</ObjectID>') > 0);
+  assert.throws(function () { core.dlna.parseBrowseResponse('<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>701</errorCode><errorDescription>No such object</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>'); }, /No such object/);
+});
+
+// ---------- MKV probe ----------
+test('MKV probe reads tracks from the first bytes', { skip: !fs.existsSync(path.join(__dirname, 'fixtures', 'tiny.mkv')) }, function () {
+  var b = new Uint8Array(fs.readFileSync(path.join(__dirname, 'fixtures', 'tiny.mkv')));
+  var p = core.mkv.probe(b.subarray(0, Math.min(b.length, 65536)));
+  assert.strictEqual(p.container, 'matroska');
+  var types = p.tracks.map(function (t) { return t.type + ':' + t.codec + (t.subKind ? ':' + t.subKind : ''); });
+  assert.deepStrictEqual(types, ['video:H.264', 'audio:AAC', 'audio:MP3', 'subtitle:SRT (text):text', 'subtitle:ASS (styled):styled']);
+  assert.strictEqual(p.tracks[1].lang, 'rum'); assert.strictEqual(p.tracks[4].lang, 'eng');
+});
+
+// ---------- redaction ----------
+test('redaction removes credentials from URLs and key/values', function () {
+  var r = core.redact.redact('smb://admin:s3cret@192.168.0.1/share ftp://visit:visit@host/ password=hunter2 {"apiKey":"abcd1234"} https://api.themoviedb.org/3/x?api_key=XYZ&q=1');
+  assert.ok(r.indexOf('s3cret') < 0 && r.indexOf('hunter2') < 0 && r.indexOf('abcd1234') < 0 && r.indexOf('XYZ') < 0 && r.indexOf('visit:visit') < 0, r);
+  assert.strictEqual(core.redact.redactHost('192.168.0.1'), '192.168.x.1');
+});

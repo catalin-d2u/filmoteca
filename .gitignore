@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.ipk
+.env
+*.p12
+*.mobileprovision
+local-secrets/
+webos/service/config.local.json
+ios/build/
+ios/*.xcodeproj/
+DerivedData/
+test-clips/
