@@ -29,7 +29,7 @@ Compatibility table: [docs/compatibility.md](docs/compatibility.md).
 
 ```sh
 cd core && node --test test/*.test.js                 # 29 tests
-cd webos/service && npm install && node --test test/*.test.js# needs a Samba share, see test/integration.test.js
+cd webos/service && npm install && node --test test/*.test.js   # needs a Samba share, see test/integration.test.js
 node tools/dev/e2e-webos.js                           # browser E2E of the acceptance flow (Playwright)
 cd ios/HouseholdCore && swift test                    # macOS only (CI)
 ```
