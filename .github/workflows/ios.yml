@@ -1,0 +1,80 @@
+# Manually triggered macOS build. Start it from GitHub (Actions → ios → Run workflow); no Mac needed.
+# mode=simulator : unsigned Simulator build + core tests (free, no Apple account).
+# mode=device    : signed .ipa for your own devices (needs the secrets below; see docs/ro/ghid-rapid.md §6).
+# upload_testflight is off by default and must stay off until you decide to publish to TestFlight.
+name: ios
+on:
+  workflow_dispatch:
+    inputs:
+      mode: { type: choice, options: [simulator, device], default: simulator }
+      export_method: { type: choice, options: [development, release-testing], default: development }
+      upload_testflight: { type: boolean, default: false }
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core tests (Swift, same JSON vectors as the JS core)
+        run: cd ios/HouseholdCore && swift test
+      - name: Tools
+        run: brew install xcodegen
+      - name: Fetch MobileVLCKit (official VideoLAN binary, LGPLv2.1)
+        run: ios/scripts/fetch-vlckit.sh
+      - name: Generate project
+        run: cd ios && xcodegen generate
+      - name: Simulator build
+        if: inputs.mode == 'simulator'
+        run: |
+          cd ios
+          xcodebuild -project Filmoteca.xcodeproj -scheme Filmoteca -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          cd build/Build/Products/Debug-iphonesimulator && zip -qr ../../../../Filmoteca-simulator.zip Filmoteca.app
+      - uses: actions/upload-artifact@v4
+        if: inputs.mode == 'simulator'
+        with: { name: Filmoteca-simulator, path: ios/Filmoteca-simulator.zip }
+      # ---- signed device build (paid Apple Developer Program or free personal team; see guide) ----
+      - name: Import signing certificate and profile
+        if: inputs.mode == 'device'
+        env:
+          P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          KC=$RUNNER_TEMP/build.keychain-db
+          echo -n "$P12_BASE64" | base64 --decode -o $RUNNER_TEMP/cert.p12
+          echo -n "$PROFILE_BASE64" | base64 --decode -o $RUNNER_TEMP/app.mobileprovision
+          security create-keychain -p "$KEYCHAIN_PASSWORD" $KC
+          security set-keychain-settings -lut 21600 $KC && security unlock-keychain -p "$KEYCHAIN_PASSWORD" $KC
+          security import $RUNNER_TEMP/cert.p12 -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k $KC
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" $KC
+          security list-keychain -d user -s $KC
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles && cp $RUNNER_TEMP/app.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/
+      - name: Archive and export .ipa
+        if: inputs.mode == 'device'
+        env:
+          TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          PROFILE_NAME: ${{ secrets.IOS_PROFILE_NAME }}
+        run: |
+          cd ios
+          xcodebuild -project Filmoteca.xcodeproj -scheme Filmoteca -configuration Release -sdk iphoneos -archivePath build/Filmoteca.xcarchive \
+            HH_BUNDLE_ID="$BUNDLE_ID" HH_TEAM_ID="$TEAM_ID" CODE_SIGN_IDENTITY="Apple Development" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" archive
+          /usr/libexec/PlistBuddy -c "Add :method string ${{ inputs.export_method }}" -c "Add :teamID string $TEAM_ID" \
+            -c "Add :provisioningProfiles dict" -c "Add :provisioningProfiles:$BUNDLE_ID string $PROFILE_NAME" -c "Add :signingStyle string manual" build/ExportOptions.plist
+          xcodebuild -exportArchive -archivePath build/Filmoteca.xcarchive -exportOptionsPlist build/ExportOptions.plist -exportPath build/ipa
+      - uses: actions/upload-artifact@v4
+        if: inputs.mode == 'device'
+        with: { name: Filmoteca-ipa, path: ios/build/ipa/*.ipa, retention-days: 7 }
+      - name: Upload to TestFlight (only when explicitly enabled)
+        if: inputs.mode == 'device' && inputs.upload_testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys && echo -n "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          xcrun altool --upload-app -f ios/build/ipa/*.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+      - name: Clean up keychain
+        if: always() && inputs.mode == 'device'
+        run: security delete-keychain $RUNNER_TEMP/build.keychain-db || true

@@ -97,6 +97,8 @@
     };
     document.getElementById('b-save').onclick = function () {
       var c = shareCfg(); S.share = c.host ? c : null; S.deviceLabel = val('dev-label') || S.deviceLabel; Data.saveSettings();
+      // Publish the DLNA description URL (no secrets) so iPhone/iPad can use it without multicast discovery.
+      if (S.share && S.dlna) Data.store.put('config', 'dlna', { location: S.dlna.location, name: S.dlna.name || null }).catch(function () {});
       if (!S.dlna && !S.share) return toast('Configurează cel puțin serverul media.');
       stack = []; go('profiles');
     };

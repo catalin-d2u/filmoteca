@@ -20,7 +20,7 @@ p, .muted { color: var(--muted); }
 .row-track { display: flex; gap: 28px; padding: 20px 96px 20px 6px; overflow: hidden; scroll-behavior: auto; }
 .poster { flex: 0 0 auto; width: 228px; height: 342px; border-radius: 16px; background: var(--card); border: 3px solid transparent; position: relative; overflow: hidden; }
 .poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.poster .ph { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 18px; font-weight: 700; font-size: 26px; line-height: 1.15; }
+.poster .ph { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 18px 18px 50px; font-weight: 700; font-size: 26px; line-height: 1.15; }
 .poster .meta { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 14px; background: linear-gradient(transparent, rgba(0,0,0,.85)); font-size: 22px; }
 .poster .pbar { position: absolute; left: 0; bottom: 0; height: 8px; background: var(--accent); }
 .poster.wide { width: 400px; height: 225px; }

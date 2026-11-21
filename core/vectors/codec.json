@@ -1,0 +1,63 @@
+{
+ "vectors": [
+  {
+   "record": {
+    "profileId": "profilea",
+    "itemId": "f1_x",
+    "positionMs": 102000,
+    "durationMs": 1440000,
+    "event": "pause",
+    "watched": false,
+    "sessionId": "abc",
+    "basis": "",
+    "schema": 1,
+    "key": "f1_x",
+    "hlc": "001795300000000-0000-ipad10",
+    "device": "ipad10"
+   },
+   "canonical": "{\"basis\":\"\",\"device\":\"ipad10\",\"durationMs\":1440000,\"event\":\"pause\",\"hlc\":\"001795300000000-0000-ipad10\",\"itemId\":\"f1_x\",\"key\":\"f1_x\",\"positionMs\":102000,\"profileId\":\"profilea\",\"schema\":1,\"sessionId\":\"abc\",\"watched\":false}",
+   "encoded": "{\"profileId\":\"profilea\",\"itemId\":\"f1_x\",\"positionMs\":102000,\"durationMs\":1440000,\"event\":\"pause\",\"watched\":false,\"sessionId\":\"abc\",\"basis\":\"\",\"schema\":1,\"key\":\"f1_x\",\"hlc\":\"001795300000000-0000-ipad10\",\"device\":\"ipad10\",\"crc\":\"bc4ffa8b01d1397b\"}\n"
+  },
+  {
+   "record": {
+    "profileId": "abcd1234efgh",
+    "name": "Cătălin \"Tata\"\\ \n",
+    "avatar": "owl",
+    "color": "#e5484d",
+    "createdAt": "2026-11-21T20:00:00.000Z",
+    "schema": 1,
+    "key": "abcd1234efgh",
+    "hlc": "001795300000000-0001-lgb3",
+    "device": "lgb3",
+    "prev": "x"
+   },
+   "canonical": "{\"avatar\":\"owl\",\"color\":\"#e5484d\",\"createdAt\":\"2026-11-21T20:00:00.000Z\",\"device\":\"lgb3\",\"hlc\":\"001795300000000-0001-lgb3\",\"key\":\"abcd1234efgh\",\"name\":\"Cătălin \\\"Tata\\\"\\\\ \\n\",\"prev\":\"x\",\"profileId\":\"abcd1234efgh\",\"schema\":1}",
+   "encoded": "{\"profileId\":\"abcd1234efgh\",\"name\":\"Cătălin \\\"Tata\\\"\\\\ \\n\",\"avatar\":\"owl\",\"color\":\"#e5484d\",\"createdAt\":\"2026-11-21T20:00:00.000Z\",\"schema\":1,\"key\":\"abcd1234efgh\",\"hlc\":\"001795300000000-0001-lgb3\",\"device\":\"lgb3\",\"prev\":\"x\",\"crc\":\"00e1dcce0698681f\"}\n"
+  },
+  {
+   "record": {
+    "itemId": "f1_y",
+    "title": "Frieren: Beyond",
+    "episodes": [
+     1,
+     2
+    ],
+    "season": null,
+    "nested": {
+     "b": 2,
+     "a": [
+      true,
+      false,
+      null
+     ]
+    },
+    "schema": 1,
+    "key": "f1_y",
+    "hlc": "001795300000000-0002-lgb3",
+    "device": "lgb3"
+   },
+   "canonical": "{\"device\":\"lgb3\",\"episodes\":[1,2],\"hlc\":\"001795300000000-0002-lgb3\",\"itemId\":\"f1_y\",\"key\":\"f1_y\",\"nested\":{\"a\":[true,false,null],\"b\":2},\"schema\":1,\"season\":null,\"title\":\"Frieren: Beyond\"}",
+   "encoded": "{\"itemId\":\"f1_y\",\"title\":\"Frieren: Beyond\",\"episodes\":[1,2],\"season\":null,\"nested\":{\"b\":2,\"a\":[true,false,null]},\"schema\":1,\"key\":\"f1_y\",\"hlc\":\"001795300000000-0002-lgb3\",\"device\":\"lgb3\",\"crc\":\"c4c441c79cd4f474\"}\n"
+  }
+ ]
+}

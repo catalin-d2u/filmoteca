@@ -1,0 +1,16 @@
+name: core-and-webos
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node --test core/test/*.test.js
+      - run: cd webos/service && npm ci --omit=dev || npm install --omit=dev
+      - run: cd webos/service && node --test test/*.test.js        # DLNA part runs; SMB part skips without HH_SMB_PORT
+      - run: npx -y node@12 webos/service/test/node12-smoke.js       # webOS 23 service runtime
+      - run: npm install -g @webos-tools/cli@3.2.6 && tools/build-webos.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: webos-ipk, path: dist/*.ipk }

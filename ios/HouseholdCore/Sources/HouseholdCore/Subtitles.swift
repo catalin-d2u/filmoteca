@@ -1,0 +1,105 @@
+import Foundation
+
+/// Sidecar discovery, Romanian-aware decoding and SRT/ASS/VTT parsing (port of core/src/subtitles.js).
+/// On Apple the player (VLCKit) renders subtitles itself, including ASS styling via libass, so we hand it
+/// a UTF-8 file: SRT is re-encoded and the ASS text is kept as is, so its styling survives.
+public struct SubtitleTrack: Equatable, Codable, Hashable {
+    public var name: String, dir: String?, lang: String?, flags: [String], format: String, kind: String, score: Int, label: String
+}
+public struct Cue: Equatable { public var start: Int, end: Int, text: String }
+
+public enum Subtitles {
+    public static let extensions = ["srt", "ass", "ssa", "vtt", "sub", "idx", "sup"]
+    static let langs: [(String, [String])] = [("ro", ["ro", "rum", "ron", "romanian", "romana", "română", "rom"]), ("en", ["en", "eng", "english", "engleza"]),
+        ("hu", ["hu", "hun", "hungarian"]), ("fr", ["fr", "fre", "fra", "french"]), ("de", ["de", "ger", "deu", "german"]), ("es", ["es", "spa", "spanish"]),
+        ("it", ["it", "ita", "italian"]), ("ja", ["ja", "jpn", "japanese"]), ("ru", ["ru", "rus", "russian"])]
+    static let names = ["ro": "Română", "en": "English", "hu": "Magyar", "fr": "Français", "de": "Deutsch", "es": "Español", "it": "Italiano", "ja": "日本語", "ru": "Русский"]
+    public static func langOf(_ tag: String) -> String? { let t = tag.lowercased().precomposedStringWithCanonicalMapping; return langs.first { $0.1.contains(t) }?.0 }
+    public static func kindOf(_ ext: String) -> String { ["sup", "idx", "sub"].contains(ext) ? "bitmap" : ["ass", "ssa"].contains(ext) ? "styled" : "text" }
+
+    public static func findSidecars(video: String, siblings: [String], subsDir: [(dir: String, name: String)] = []) -> [SubtitleTrack] {
+        let base = Naming.stripExt(video), lower = base.lowercased()
+        let videosHere = siblings.filter(Naming.isVideo).count
+        var out = [SubtitleTrack]()
+        func consider(_ name: String, _ dir: String?, _ loose: Bool) {
+            let e = Naming.ext(name); guard extensions.contains(e) else { return }
+            if e == "sub" && siblings.contains(Naming.stripExt(name) + ".idx") { return }
+            let sb = Naming.stripExt(name), sl = sb.lowercased()
+            var tags: [String]
+            if sl == lower { tags = [] }
+            else if sl.hasPrefix(lower + ".") || sl.hasPrefix(lower + "_") || sl.hasPrefix(lower + " ") { tags = split(String(sb.dropFirst(base.count + 1))) }
+            else if loose { tags = split(sb) } else { return }
+            var lang: String? = nil, flags = [String]()
+            for t in tags where !t.isEmpty {
+                if lang == nil, let l = langOf(t) { lang = l }
+                let f = ["forced": "forced", "sdh": "sdh", "cc": "sdh", "hi": "sdh", "default": "default"][t.lowercased()]
+                if let f = f, !flags.contains(f) { flags.append(f) }
+            }
+            let score = (dir == nil ? 10 : 0) + (sl == lower ? 1 : 3) + (lang != nil ? 2 : 0) - (flags.contains("forced") ? 1 : 0)
+            out.append(SubtitleTrack(name: name, dir: dir, lang: lang, flags: flags, format: e, kind: kindOf(e), score: score, label: label(lang, flags, e)))
+        }
+        siblings.forEach { consider($0, nil, false) }
+        subsDir.forEach { consider($0.name, $0.dir, videosHere <= 1) }
+        return out.sorted { $0.score != $1.score ? $0.score > $1.score : $0.name < $1.name }
+    }
+    static func split(_ s: String) -> [String] { s.components(separatedBy: CharacterSet(charactersIn: "._ -[]()")) }
+    static func label(_ lang: String?, _ flags: [String], _ format: String) -> String {
+        var s = lang.flatMap { names[$0] } ?? "Limbă necunoscută"
+        if flags.contains("forced") { s += " (forțate)" }
+        if flags.contains("sdh") { s += " (SDH)" }
+        if format == "ass" || format == "ssa" { s += " · stilizate" }
+        if kindOf(format) == "bitmap" { s += " · imagine (nu se poate converti)" }
+        return s
+    }
+    public static func pickDefault(_ tracks: [SubtitleTrack], prefs: [String] = ["ro", "en"]) -> Int? {
+        for p in prefs { if let i = tracks.firstIndex(where: { $0.lang == p && $0.kind != "bitmap" && !$0.flags.contains("forced") }) { return i } }
+        return nil
+    }
+
+    // MARK: decoding
+    public static func decode(_ data: Data, hintLang: String? = nil) -> (text: String, encoding: String) {
+        let b = [UInt8](data)
+        if b.starts(with: [0xEF, 0xBB, 0xBF]) { return (String(decoding: b.dropFirst(3), as: UTF8.self), "utf-8-bom") }
+        if b.starts(with: [0xFF, 0xFE]) { return (String(data: Data(b.dropFirst(2)), encoding: .utf16LittleEndian) ?? "", "utf-16le") }
+        if b.starts(with: [0xFE, 0xFF]) { return (String(data: Data(b.dropFirst(2)), encoding: .utf16BigEndian) ?? "", "utf-16be") }
+        if let s = String(data: data, encoding: .utf8) { return (s, "utf-8") }
+        let cands: [(String, [UInt16])] = hintLang == "en" ? [("windows-1252", CodePages.windows_1252), ("windows-1250", CodePages.windows_1250)]
+            : [("windows-1250", CodePages.windows_1250), ("iso-8859-16", CodePages.iso_8859_16), ("windows-1252", CodePages.windows_1252)]
+        var best: (String, String, Double)? = nil
+        for (order, c) in cands.enumerated() {
+            let units = b.map { $0 < 0x80 ? UInt16($0) : c.1[Int($0) - 0x80] }
+            let t = String(utf16CodeUnits: units, count: units.count)
+            let good = t.filter { "ăâîșțşţĂÂÎȘȚŞŢ".contains($0) }.count, bad = t.filter { "ºþªÞãÃ".contains($0) }.count
+            let score = (hintLang == "en" ? 0 : Double(good * 2 - bad * 3)) - Double(order) * 0.5 - Double(t.filter { $0 == "\u{FFFD}" }.count * 5)
+            if best == nil || score > best!.2 { best = (t, c.0, score) }
+        }
+        return (best!.0, best!.1)
+    }
+    public static func fixRomanianCedilla(_ s: String) -> String {
+        s.replacingOccurrences(of: "ş", with: "ș").replacingOccurrences(of: "Ş", with: "Ș").replacingOccurrences(of: "ţ", with: "ț").replacingOccurrences(of: "Ţ", with: "Ț")
+    }
+    /// Bytes of a sidecar -> UTF-8 file contents for VLCKit (SRT normalised, ASS untouched apart from encoding).
+    public static func utf8ForPlayer(_ data: Data, format: String, lang: String?) -> (data: Data, encoding: String) {
+        var (text, enc) = decode(data, hintLang: lang)
+        if lang == "ro" { text = fixRomanianCedilla(text) }
+        return (text.data(using: .utf8)!, enc)
+    }
+    public static func parseTime(_ t: String) -> Int? {
+        guard let m = Naming.match(#"^\s*(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?\s*$"#, t) else { return nil }
+        let ms = m[4].map { Int(($0 + "00").prefix(3))! } ?? 0
+        return ((Int(m[1] ?? "0")! * 60 + Int(m[2]!)!) * 60 + Int(m[3]!)!) * 1000 + ms
+    }
+    public static func parseSrt(_ text: String) -> [Cue] {
+        let blocks = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n\n")
+        var cues = [Cue]()
+        for b in blocks {
+            let lines = b.components(separatedBy: "\n").enumerated().filter { $0.offset > 0 || !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }.map { $0.element }
+            guard let ti = lines.prefix(3).firstIndex(where: { $0.contains("-->") }) else { continue }
+            let parts = lines[ti].components(separatedBy: "-->")
+            guard parts.count == 2, let s = parseTime(parts[0]), let e = parseTime(parts[1].trimmingCharacters(in: .whitespaces).components(separatedBy: " ")[0]) else { continue }
+            let body = Naming.replace(#"\{\\[^}]*\}"#, lines[(ti + 1)...].joined(separator: "\n"), "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty { cues.append(Cue(start: s, end: max(e, s + 1), text: body)) }
+        }
+        return cues
+    }
+}

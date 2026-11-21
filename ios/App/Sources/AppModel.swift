@@ -1,0 +1,137 @@
+import SwiftUI
+import HouseholdCore
+
+/// App-wide state: settings, the share connection, profiles, library and per-profile progress.
+@MainActor
+final class AppModel: ObservableObject {
+    struct ShareSettings: Codable, Equatable { var host = "", share = "", root = "", username = "", domain = "WORKGROUP" }
+    @Published var share: ShareSettings { didSet { save() } }
+    @Published var dlnaLocation: String { didSet { save() } }
+    @Published var deviceLabel: String { didSet { save() } }
+    @Published var profiles: [Record] = []
+    @Published var profile: Record?
+    @Published var library = Library()
+    @Published var progress: [String: Record] = [:]
+    @Published var status: String = ""
+    @Published var pendingCount = 0
+    let deviceId: String
+    private(set) var store: RecordStore?
+    private(set) var adapter: SMBShareAdapter?
+    let defaults = UserDefaults.standard
+
+    init() {
+        let d = UserDefaults.standard
+        share = (try? JSONDecoder().decode(ShareSettings.self, from: d.data(forKey: "hh.share") ?? Data())) ?? ShareSettings()
+        dlnaLocation = d.string(forKey: "hh.dlna") ?? ""
+        deviceLabel = d.string(forKey: "hh.label") ?? UIDevice.current.name
+        if let id = d.string(forKey: "hh.deviceId") { deviceId = id } else {
+            let id = (UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "ios") + ProgressRules.randId(8); d.set(id, forKey: "hh.deviceId"); deviceId = id
+        }
+        if let data = d.data(forKey: "hh.library"), let files = try? JSONDecoder().decode([MediaFile].self, from: data) { library = Library(files: files) }
+    }
+    var isConfigured: Bool { !share.host.isEmpty && !share.share.isEmpty }
+    var password: String { get { Keychain.get("smb-password") ?? "" } set { Keychain.set("smb-password", newValue) } }
+
+    func save() {
+        defaults.set(try? JSONEncoder().encode(share), forKey: "hh.share")
+        defaults.set(dlnaLocation, forKey: "hh.dlna"); defaults.set(deviceLabel, forKey: "hh.label")
+    }
+    func connect() async throws {
+        let a = SMBShareAdapter(host: share.host, share: share.share, root: share.root, user: share.username, password: password, domain: share.domain)
+        _ = try await a.list("")
+        adapter = a
+        store = RecordStore(adapter: a, hlc: HLC(device: deviceId))
+        if dlnaLocation.isEmpty, let cfg = try? await store?.get("config", "dlna"), let loc = cfg["location"] as? String { dlnaLocation = loc }
+        await flushLeftovers()
+    }
+    func loadProfiles() async {
+        guard let s = store else { return }
+        do {
+            let all = try await s.getAll("profiles")
+            profiles = all.values.filter { ($0["deleted"] as? Bool) != true }.sorted { ($0["createdAt"] as? String ?? "") < ($1["createdAt"] as? String ?? "") }
+            defaults.set(try? JSONSerialization.data(withJSONObject: profiles), forKey: "hh.profiles")
+        } catch {
+            status = "Folderul partajat nu răspunde: \(error.localizedDescription)"
+            if let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
+        }
+    }
+    func createProfile(name: String, avatar: String, color: String) async throws {
+        guard let s = store else { return }
+        let id = ProgressRules.randId(12)
+        _ = try await s.put("profiles", id, ["profileId": id, "name": name, "avatar": avatar, "color": color, "createdAt": ISO8601DateFormatter().string(from: Date())])
+        await loadProfiles()
+    }
+    func select(_ p: Record) async { profile = p; await refreshProgress() }
+    func refreshProgress() async {
+        guard let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
+        if let all = try? await s.getAll(col) { progress = all }
+    }
+    func loadCorrections() async -> [String: Correction] {
+        guard let s = store, let all = try? await s.getAll("corrections") else { return [:] }
+        var out = [String: Correction]()
+        for (k, r) in all { if let d = try? JSONSerialization.data(withJSONObject: r), let c = try? JSONDecoder().decode(Correction.self, from: d) { out[k] = c } }
+        return out
+    }
+    func saveCorrection(_ itemId: String, _ c: Correction) async throws {
+        guard let s = store else { return }
+        var body = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(c))) as? Record ?? [:]
+        body["itemId"] = itemId
+        _ = try await s.put("corrections", itemId, body)
+        library = Library(files: library.byItem.values.map { $0.file }, corrections: await loadCorrections())
+    }
+
+    // MARK: scan (SMB walk + fingerprint; reuses the shared index so known files need no reads)
+    func scan(progress report: @escaping (String) -> Void) async throws {
+        guard let a = adapter, let s = store else { throw CoreError.offline("Neconectat") }
+        report("Se citește structura folderelor…")
+        let walked = try await a.walk("", maxDepth: 8)
+        let videos = walked.filter { Naming.isVideo($0.path) }
+        var known = [String: String]()   // path|size -> itemId from shared index + local cache
+        if let idx = try? await s.get("index", "library"), let files = idx["files"] as? [Record] {
+            for f in files { if let p = f["path"] as? String, let id = f["itemId"] as? String { known["\(p)|\(ProgressRules.int64(f["size"]))"] = id } }
+        }
+        if let d = defaults.dictionary(forKey: "hh.ids") as? [String: String] { known.merge(d) { a, _ in a } }
+        var files = [MediaFile](), done = 0, seen = Set<String>()
+        let byDir = Dictionary(grouping: walked.filter { !Naming.isVideo($0.path) }) { ($0.path as NSString).deletingLastPathComponent }
+        for v in videos {
+            done += 1; if done % 5 == 0 { report("Identificare \(done)/\(videos.count)") }
+            let k = "\(v.path)|\(v.size)"
+            let id: String
+            if let hit = known[k] { id = hit } else {
+                id = try await MediaIdentity.fingerprint(size: v.size) { st, en in try await a.readRange(v.path, start: st, end: en) }
+                known[k] = id
+            }
+            if seen.contains(id) { continue }; seen.insert(id)
+            let dir = (v.path as NSString).deletingLastPathComponent, name = (v.path as NSString).lastPathComponent
+            let sibs = (byDir[dir] ?? []).map { ($0.path as NSString).lastPathComponent } + [name]
+            let subsDirs = byDir.filter { ($0.key as NSString).deletingLastPathComponent == dir && ["subs", "sub", "subtitles", "subtitrari", "subtitrări"].contains(($0.key as NSString).lastPathComponent.lowercased()) }
+                .flatMap { kv in kv.value.map { (dir: kv.key, name: ($0.path as NSString).lastPathComponent) } }
+            let subs = Subtitles.findSidecars(video: name, siblings: sibs, subsDir: subsDirs).map { t -> SubtitleTrack in var t = t; t.dir = t.dir ?? dir; return t }
+            files.append(MediaFile(itemId: id, path: v.path, size: v.size, mtime: v.mtime, smbPath: v.path, subtitles: subs))
+        }
+        defaults.set(known, forKey: "hh.ids")
+        defaults.set(try? JSONEncoder().encode(files), forKey: "hh.library")
+        library = Library(files: files, corrections: await loadCorrections())
+        _ = try? await s.put("index", "library", ["files": files.map { ["itemId": $0.itemId, "path": $0.path, "size": $0.size, "mtime": $0.mtime ?? NSNull()] as Record }, "scannedBy": deviceLabel])
+        report("✓ \(files.count) fișiere")
+    }
+
+    // MARK: pending saves after an abrupt exit
+    func persistPending(_ key: String, _ list: [(body: Record, createdAt: Int64)], _ observed: String) {
+        var all = defaults.dictionary(forKey: "hh.pending") ?? [:]
+        if let last = list.last, let data = try? JSONSerialization.data(withJSONObject: ["body": last.body, "createdAt": last.createdAt, "observed": observed]) { all[key] = data } else { all[key] = nil }
+        defaults.set(all, forKey: "hh.pending"); pendingCount = all.count
+    }
+    func flushLeftovers() async {
+        guard let s = store else { return }
+        let all = defaults.dictionary(forKey: "hh.pending") ?? [:]
+        for (key, v) in all {
+            guard let d = v as? Data, let o = try? JSONSerialization.jsonObject(with: d) as? Record, let body = o["body"] as? Record,
+                  let pid = body["profileId"] as? String, let item = body["itemId"] as? String,
+                  let sess = try? ProgressSession(store: s, profileId: pid, itemId: item, sessionId: body["sessionId"] as? String) else { continue }
+            sess.restoreQueue([(body, ProgressRules.int64(o["createdAt"]))], observed: o["observed"] as? String ?? "")
+            sess.persistQueue = { [weak self] l, obs in Task { @MainActor in self?.persistPending(key, l, obs) } }
+            _ = try? await sess.flush()
+        }
+    }
+}
