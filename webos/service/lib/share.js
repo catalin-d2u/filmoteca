@@ -14,8 +14,31 @@ function smbLib() {
     m.filename = ntlmPath; m.loaded = true; m.exports = require('./ntlmv2');
     require.cache[ntlmPath] = m;
     SMB2 = require('@marsaud/smb2');
+    patchPendingResponses(require(path.join(smbDir, 'lib/tools/smb2-forge')), require(path.join(smbDir, 'lib/tools/smb2-message')));
   }
   return SMB2;
+}
+/* @marsaud/smb2 dispatches the first reply it sees for a MessageId. An SMB2 server may first send an
+ * interim STATUS_PENDING reply (async), then the real one, so the client failed with STATUS_PENDING.
+ * Samba does this under parallel reads. Interim replies are now dropped, and the final reply is delivered. */
+function patchPendingResponses(Forge, SMB2Message) {
+  if (Forge.__hhPatched) return; Forge.__hhPatched = true;
+  Forge.response = function (c) {
+    c.responses = {}; c.responsesCB = {}; c.responseBuffer = Buffer.alloc(0);
+    return function (chunk) {
+      c.responseBuffer = Buffer.concat([c.responseBuffer, chunk]);
+      while (c.responseBuffer.length >= 4) {
+        var len = (c.responseBuffer.readUInt8(1) << 16) + c.responseBuffer.readUInt16BE(2);
+        if (c.responseBuffer.length < len + 4) break;
+        var r = c.responseBuffer.slice(4, len + 4);
+        c.responseBuffer = c.responseBuffer.slice(len + 4);
+        if (r.length >= 64 && r.readUInt32LE(8) === 0x00000103 && (r.readUInt32LE(16) & 0x2)) continue;   // interim async STATUS_PENDING
+        var message = new SMB2Message(); message.parseBuffer(r);
+        var mId = message.getHeaders().MessageId.toString('hex');
+        if (c.responsesCB[mId]) { var cb = c.responsesCB[mId]; delete c.responsesCB[mId]; cb(message); } else c.responses[mId] = message;
+      }
+    };
+  };
 }
 function ftpLib() { if (!ftp) ftp = require('basic-ftp'); return ftp; }
 

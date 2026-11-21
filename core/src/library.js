@@ -16,14 +16,21 @@
     corrections = corrections || {};
     var titles = {}, byItem = {};
     files.forEach(function (f) {
-      if (byItem[f.itemId]) { byItem[f.itemId].locators.push(f); return; }      // same content, second location
+      if (byItem[f.itemId]) {                                                     // same content, second location
+        var ex = byItem[f.itemId]; ex.locators.push(f);
+        if (!ex.dlna && f.dlna) ex.dlna = f.dlna;
+        if ((!ex.subs || !ex.subs.length) && f.subs) ex.subs = f.subs;
+        return;
+      }
       var p = naming.parse(f.path || f.name || '');
       var c = corrections[f.itemId];
       if (c) for (var k in c) if (k !== 'itemId' && c[k] !== undefined && c[k] !== null && ['kind', 'title', 'year', 'season', 'episodes', 'absolute', 'tmdbId'].indexOf(k) >= 0) p[k] = c[k];
       var kind = p.kind === 'anime' ? 'anime' : (p.season || p.episodes || p.absolute) && p.kind !== 'movie' ? (p.kind === 'anime' ? 'anime' : 'show') : p.kind === 'show' ? 'show' : 'movie';
       var tkey = kind + ':' + naming.showKey(p.title) + (kind === 'movie' && p.year ? ':' + p.year : '');
-      var entry = { itemId: f.itemId, locators: [f], parsed: p, kind: kind, titleKey: tkey, corrected: !!c,
-        fileName: String(f.path || f.name || '').split(/[\\\/]/).pop(), sortKey: sortKey(p), durationMs: f.durationMs || null };
+      var entry = {};
+      for (var fk in f) entry[fk] = f[fk];          // keep per-client fields such as dlna, subs and size
+      entry.itemId = f.itemId; entry.locators = [f]; entry.parsed = p; entry.kind = kind; entry.titleKey = tkey; entry.corrected = !!c;
+      entry.fileName = String(f.path || f.name || '').split(/[\\\/]/).pop(); entry.sortKey = sortKey(p); entry.durationMs = f.durationMs || null;
       byItem[f.itemId] = entry;
       var t = titles[tkey] || (titles[tkey] = { key: tkey, kind: kind, title: p.title, year: p.year || null, entries: [], tmdbId: p.tmdbId || null });
       t.entries.push(entry);

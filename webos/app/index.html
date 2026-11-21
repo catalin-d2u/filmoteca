@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, height=1080">
+  <title>Filmoteca</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app">
+    <div id="screen"></div>
+    <div id="player" class="hidden">
+      <video id="video" preload="auto"></video>
+      <div id="subs-overlay" aria-live="off"></div>
+      <div id="osd" class="hidden">
+        <div class="osd-top"><div id="osd-title"></div><div id="osd-sync" class="sync"></div></div>
+        <div class="osd-bottom">
+          <div class="bar"><div id="osd-buffer"></div><div id="osd-progress"></div></div>
+          <div class="osd-row"><span id="osd-time">00:00:00</span><span id="osd-hint"></span><span id="osd-dur">00:00:00</span></div>
+          <div class="osd-actions" id="osd-actions"></div>
+        </div>
+      </div>
+      <div id="player-menu" class="menu hidden"></div>
+    </div>
+    <div id="toast" class="hidden"></div>
+  </div>
+  <!-- shared core (copied from /core/src at build time) -->
+  <script src="core/sha256.js"></script>
+  <script src="core/codepages.js"></script>
+  <script src="core/naming.js"></script>
+  <script src="core/identity.js"></script>
+  <script src="core/store.js"></script>
+  <script src="core/progress.js"></script>
+  <script src="core/subtitles.js"></script>
+  <script src="core/xml.js"></script>
+  <script src="core/dlna.js"></script>
+  <script src="core/library.js"></script>
+  <script src="core/profiles.js"></script>
+  <script src="core/redact.js"></script>
+  <script src="core/mkv.js"></script>
+  <script src="core/probe.js"></script>
+  <!-- app -->
+  <script src="js/i18n.js"></script>
+  <script src="js/luna.js"></script>
+  <script src="js/nav.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/diag.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>

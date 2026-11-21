@@ -1,0 +1,514 @@
+{
+ "note": "Shared clip matrix for tools/make-test-clips.sh (Linux/CI) and tools/windows/Make-TestClips.ps1. Dolby Vision and PGS cannot be synthesised with stock ffmpeg; use your own samples for those rows.",
+ "clips": [
+  {
+   "path": "Seriale/Proba/Season 1/Proba.S01E01.mkv",
+   "seconds": 180,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-profile:v",
+    "high",
+    "-pix_fmt",
+    "yuv420p",
+    "-b:v",
+    "800k",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "96k"
+   ],
+   "sidecars": {
+    "Proba.S01E01.ro.srt": "ro-cp1250.srt",
+    "Proba.S01E01.en.srt": "en-utf8.srt"
+   },
+   "group": "acceptance",
+   "expect": "H.264 High 8-bit / AAC stereo, MKV"
+  },
+  {
+   "path": "Seriale/Proba/Season 1/Proba.S01E02.mkv",
+   "seconds": 60,
+   "video": "testsrc2=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-b:v",
+    "600k",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "96k"
+   ],
+   "group": "acceptance",
+   "expect": "next episode"
+  },
+  {
+   "path": "Seriale/Proba Web/Season 1/Proba.Web.S01E01.webm",
+   "seconds": 180,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libvpx-vp9",
+    "-b:v",
+    "500k",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
+    "-c:a",
+    "libopus",
+    "-b:a",
+    "64k"
+   ],
+   "sidecars": {
+    "Proba.Web.S01E01.ro.srt": "ro-cp1250.srt"
+   },
+   "group": "acceptance",
+   "expect": "VP9/Opus WebM (also used for browser tests)"
+  },
+  {
+   "path": "Seriale/Alt Serial/Season 1/Episode 01.mkv",
+   "seconds": 10,
+   "video": "smptebars=size=640x360:rate=25",
+   "audio": "sine=frequency=880:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac"
+   ],
+   "group": "identity",
+   "expect": "distinct from the other Episode 01"
+  },
+  {
+   "path": "Seriale/Proba/Season 2/Episode 01.mkv",
+   "seconds": 10,
+   "video": "testsrc2=size=640x360:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac"
+   ],
+   "group": "identity",
+   "expect": "distinct from the other Episode 01"
+  },
+  {
+   "path": "Filme/Proba Film (2024).mp4",
+   "seconds": 120,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-b:v",
+    "700k",
+    "-c:a",
+    "aac",
+    "-movflags",
+    "+faststart"
+   ],
+   "sidecars": {
+    "Proba Film (2024).srt": "ro-utf8.srt",
+    "Proba Film (2024).en.srt": "en-utf8.srt"
+   },
+   "group": "library",
+   "expect": "film + Movie.srt / Movie.en.srt"
+  },
+  {
+   "path": "Anime/[Test] Proba Anime - 01.mkv",
+   "seconds": 60,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-c:s",
+    "ass",
+    "-metadata:s:s:0",
+    "language=rum"
+   ],
+   "embed_subs": [
+    "styled.ass"
+   ],
+   "group": "subtitles",
+   "expect": "embedded styled ASS"
+  },
+  {
+   "path": "Compatibilitate/h264-aac.mp4",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-movflags",
+    "+faststart"
+   ],
+   "group": "compat",
+   "expect": "MP4 H.264/AAC"
+  },
+  {
+   "path": "Compatibilitate/h264-aac.m4v",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-f",
+    "mp4"
+   ],
+   "group": "compat",
+   "expect": "M4V H.264/AAC"
+  },
+  {
+   "path": "Compatibilitate/h264-aac.mov",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac"
+   ],
+   "group": "compat",
+   "expect": "MOV H.264/AAC"
+  },
+  {
+   "path": "Compatibilitate/hevc-main10-ac3.mkv",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx265",
+    "-pix_fmt",
+    "yuv420p10le",
+    "-x265-params",
+    "log-level=error",
+    "-tag:v",
+    "hvc1",
+    "-c:a",
+    "ac3",
+    "-ac",
+    "6",
+    "-b:a",
+    "384k"
+   ],
+   "group": "compat",
+   "expect": "MKV HEVC Main10 / AC-3 5.1"
+  },
+  {
+   "path": "Compatibilitate/hevc-main10-hdr10.mkv",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx265",
+    "-pix_fmt",
+    "yuv420p10le",
+    "-x265-params",
+    "log-level=error:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400",
+    "-color_primaries",
+    "bt2020",
+    "-color_trc",
+    "smpte2084",
+    "-colorspace",
+    "bt2020nc",
+    "-c:a",
+    "eac3",
+    "-b:a",
+    "384k"
+   ],
+   "group": "compat",
+   "expect": "MKV HEVC Main10 HDR10 (PQ) / E-AC-3"
+  },
+  {
+   "path": "Compatibilitate/hevc-main10-ac3.mp4",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx265",
+    "-pix_fmt",
+    "yuv420p10le",
+    "-x265-params",
+    "log-level=error",
+    "-tag:v",
+    "hvc1",
+    "-c:a",
+    "ac3",
+    "-movflags",
+    "+faststart"
+   ],
+   "group": "compat",
+   "expect": "MP4 HEVC Main10 / AC-3"
+  },
+  {
+   "path": "Compatibilitate/vp9-opus.webm",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libvpx-vp9",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
+    "-b:v",
+    "600k",
+    "-c:a",
+    "libopus"
+   ],
+   "group": "compat",
+   "expect": "WebM VP9/Opus"
+  },
+  {
+   "path": "Compatibilitate/vp9-opus.mkv",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libvpx-vp9",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
+    "-b:v",
+    "600k",
+    "-c:a",
+    "libopus"
+   ],
+   "group": "compat",
+   "expect": "MKV VP9/Opus"
+  },
+  {
+   "path": "Compatibilitate/av1-opus.mkv",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libsvtav1",
+    "-preset",
+    "10",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "libopus"
+   ],
+   "group": "compat",
+   "expect": "MKV AV1/Opus"
+  },
+  {
+   "path": "Compatibilitate/av1-aac.mp4",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libsvtav1",
+    "-preset",
+    "10",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-movflags",
+    "+faststart"
+   ],
+   "group": "compat",
+   "expect": "MP4 AV1/AAC"
+  },
+  {
+   "path": "Compatibilitate/xvid-mp3.avi",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libxvid",
+    "-qscale:v",
+    "4",
+    "-c:a",
+    "libmp3lame",
+    "-b:a",
+    "128k"
+   ],
+   "group": "compat",
+   "expect": "AVI Xvid (MPEG-4 ASP)/MP3"
+  },
+  {
+   "path": "Compatibilitate/mpeg2-mp2.mpg",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "mpeg2video",
+    "-b:v",
+    "3M",
+    "-c:a",
+    "mp2",
+    "-f",
+    "mpeg"
+   ],
+   "group": "compat",
+   "expect": "MPEG-PS MPEG-2/MP2"
+  },
+  {
+   "path": "Compatibilitate/h264-ac3.ts",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "ac3",
+    "-f",
+    "mpegts"
+   ],
+   "group": "compat",
+   "expect": "MPEG-TS H.264/AC-3"
+  },
+  {
+   "path": "Compatibilitate/h264-aac.m2ts",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-f",
+    "mpegts",
+    "-mpegts_m2ts_mode",
+    "1"
+   ],
+   "group": "compat",
+   "expect": "M2TS H.264/AAC"
+  },
+  {
+   "path": "Compatibilitate/h264-eac3.mkv",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "eac3",
+    "-b:a",
+    "256k"
+   ],
+   "group": "compat",
+   "expect": "MKV H.264/E-AC-3"
+  },
+  {
+   "path": "Compatibilitate/h264-dts.mkv",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "dca",
+    "-strict",
+    "-2",
+    "-ar",
+    "48000"
+   ],
+   "group": "compat",
+   "expect": "MKV H.264/DTS core"
+  },
+  {
+   "path": "Compatibilitate/h264-2audio-srt-ass.mkv",
+   "seconds": 20,
+   "video": "testsrc=size=1280x720:rate=25",
+   "audio": "sine=frequency=440:sample_rate=48000",
+   "args": [
+    "-map",
+    "0:v",
+    "-map",
+    "1:a",
+    "-map",
+    "1:a",
+    "-map",
+    "2",
+    "-map",
+    "3",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a:0",
+    "aac",
+    "-c:a:1",
+    "ac3",
+    "-metadata:s:a:0",
+    "language=rum",
+    "-metadata:s:a:1",
+    "language=eng",
+    "-c:s:0",
+    "srt",
+    "-c:s:1",
+    "ass",
+    "-metadata:s:s:0",
+    "language=rum",
+    "-metadata:s:s:1",
+    "language=eng"
+   ],
+   "group": "compat",
+   "expect": "MKV H.264 + 2 audio (ro AAC, en AC-3) + embedded SRT + ASS",
+   "embed_subs": [
+    "ro-utf8.srt",
+    "styled.ass"
+   ],
+   "explicitMap": true
+  }
+ ]
+}

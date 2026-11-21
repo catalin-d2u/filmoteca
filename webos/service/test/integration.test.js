@@ -19,16 +19,20 @@ test('SMB: connect, list, exclusive create, read, range read, rename semantics, 
   var sem = await core.probe.renameSemantics(makeAdapter(H, cfg), 'HouseholdPlayer/v1/probe');
   console.log('rename semantics on Samba via @marsaud/smb2:', sem);
   await H.shareRemove({ cfg: cfg, path: name });
+  // Needs the synthetic clips (tools/make-test-clips.sh <share folder>) and HH_MEDIA_DIR = the share's local folder.
+  var MEDIA = process.env.HH_MEDIA_DIR || '/srv/hhsmb';
   var w = await H.shareWalk({ cfg: cfg, dir: '' });
-  var paths = w.files.map(function (f) { return f.path; }).sort();
-  assert.deepStrictEqual(paths, ['Movies/Movie (2020).mkv', 'Movies/Movie (2020).ro.srt', 'Seriale/Show/Show.S01E01.mkv']);
-  var fp = await H.shareFingerprint({ cfg: cfg, path: 'Movies/Movie (2020).mkv', size: w.files.filter(function (f) { return /Movie \(2020\)\.mkv/.test(f.path); })[0].size });
-  var local = fs.readFileSync(path.join(__dirname, '../../../core/test/fixtures/tiny.mkv'));
+  var paths = w.files.map(function (f) { return f.path; });
+  ['Filme/Proba Film (2024).mp4', 'Filme/Proba Film (2024).srt', 'Seriale/Proba/Season 1/Proba.S01E01.ro.srt', 'Anime/[Test] Proba Anime - 01.mkv'].forEach(function (p) { assert.ok(paths.indexOf(p) >= 0, p); });
+  assert.ok(!paths.some(function (p) { return /^HouseholdPlayer\//.test(p); }), 'app folder is not indexed');
+  var film = w.files.filter(function (f) { return f.path === 'Filme/Proba Film (2024).mp4'; })[0];
+  var fp = await H.shareFingerprint({ cfg: cfg, path: film.path, size: film.size });
+  var local = fs.readFileSync(path.join(MEDIA, film.path));
   var expect = await core.identity.fingerprintWith(local.length, function (s, e) { return Promise.resolve(new Uint8Array(local.subarray(s, e + 1))); });
   assert.strictEqual(fp.itemId, expect);
-  var srt = Buffer.from((await H.shareRead({ cfg: cfg, path: 'Movies/Movie (2020).ro.srt' })).base64, 'base64');
+  var srt = Buffer.from((await H.shareRead({ cfg: cfg, path: 'Seriale/Proba/Season 1/Proba.S01E01.ro.srt' })).base64, 'base64');
   var conv = core.subtitles.convert(new Uint8Array(srt), 'srt', { lang: 'ro' });
-  assert.strictEqual(conv.cues[0].text, 'Și țară'); assert.strictEqual(conv.encoding, 'windows-1250');
+  assert.strictEqual(conv.cues[0].text, 'Secunda 0 – Și țară, în câmpul ăsta'); assert.strictEqual(conv.encoding, 'windows-1250');
 });
 
 test('SMB: full cross-device probe + resume scenario through the service adapter', { skip: skip }, async function () {

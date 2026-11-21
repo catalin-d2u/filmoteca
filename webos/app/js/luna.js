@@ -1,0 +1,46 @@
+/* Luna bus calls. On the TV we use PalmServiceBridge (what webOSTV.js wraps). In a desktop
+ * browser the dev server (tools/dev-server.js) exposes the same service methods at /luna/<method>. */
+(function () {
+  'use strict';
+  var SERVICE = 'luna://com.household.player.service/';
+  var keep = {};   // hold bridges until they answer (prevents GC)
+  var seq = 0;
+  function bridgeCall(uri, params) {
+    return new Promise(function (resolve, reject) {
+      var id = ++seq, b = new window.PalmServiceBridge();
+      keep[id] = b;
+      b.onservicecallback = function (msg) {
+        delete keep[id];
+        var r; try { r = JSON.parse(msg); } catch (e) { return reject(new Error('bad luna reply')); }
+        if (r.returnValue === false) { var e2 = new Error(r.errorText || r.errorCode || 'luna error'); e2.code = r.errorCode; reject(e2); } else resolve(r);
+      };
+      b.call(uri, JSON.stringify(params || {}));
+    });
+  }
+  function devCall(uri, params) {
+    var m = /^luna:\/\/([^/]+)\/(.*)$/.exec(uri);
+    var url = m[1] === 'com.household.player.service' ? '/luna/' + m[2] : '/luna-sys/' + encodeURIComponent(m[1]) + '/' + m[2];
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params || {}) })
+      .then(function (r) { return r.json(); })
+      .then(function (r) { if (r.returnValue === false) { var e = new Error(r.errorText || 'error'); e.code = r.errorCode; throw e; } return r; });
+  }
+  var onTv = typeof window.PalmServiceBridge === 'function';
+  function call(uri, params, timeoutMs) {
+    var p = onTv ? bridgeCall(uri, params) : devCall(uri, params);
+    if (!timeoutMs) return p;
+    return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('timeout ' + uri)); }, timeoutMs); })]);
+  }
+  window.Luna = {
+    onTv: onTv,
+    svc: function (method, params, timeoutMs) { return call(SERVICE + method, params, timeoutMs || 60000); },
+    call: call,
+    systemInfo: function () {
+      return call('luna://com.webos.service.tv.systemproperty/getSystemInfo', { keys: ['modelName', 'firmwareVersion', 'sdkVersion', 'UHD'] }, 5000)
+        .catch(function () { return {}; })
+        .then(function (r) {
+          var ua = navigator.userAgent, m = /Chrome\/(\d+)/.exec(ua);
+          return { modelName: r.modelName || null, firmwareVersion: r.firmwareVersion || null, sdkVersion: r.sdkVersion || null, uhd: r.UHD || null, chromium: m ? m[1] : null, userAgent: ua };
+        });
+    }
+  };
+})();
