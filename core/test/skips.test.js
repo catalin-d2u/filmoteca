@@ -89,3 +89,29 @@ test('skip button window and when the next-episode card shows', function () {
   assert.strictEqual(K.upNextAt({ credits: { start: 100000 } }, 1420000), 1400000, 'credits in the first half are not credits');
   assert.strictEqual(K.upNextAt(null, 0), null);
 });
+
+test('mkv: embedded SRT and ASS subtitles are read from any point of the file, skipping video, fonts and index', function () {
+  var M = require('../src/mkv'), fs = require('fs'), path = require('path');
+  var buf = new Uint8Array(fs.readFileSync(path.join(__dirname, 'fixtures', 'subs.mkv')));   // ffmpeg: H.264 + Forced/en SRT + ro ASS + a 100 KB attachment
+  var pr = M.probe(buf.subarray(0, 65536));
+  var subs = pr.tracks.filter(function (t) { return t.type === 'subtitle'; });
+  assert.deepStrictEqual(subs.map(function (t) { return [t.number, t.subKind, t.lang, t.forced]; }), [[2, 'text', 'eng', true], [3, 'text', 'eng', false], [4, 'styled', 'rum', false]]);
+  assert.ok(pr.cuesOffset > 0 && pr.segmentStart > 0 && pr.timestampScale === 1000000);
+  function scan(from, chunk) {
+    var off = from, ctx = null, out = [];
+    for (var n = 0; off < buf.length && n < 2000; n++) {
+      var x = M.extractBlocks(buf.subarray(off, Math.min(buf.length, off + chunk)), off, [2, 3, 4], ctx);
+      assert.ok(x.next > off, 'progress at ' + off);
+      x.blocks.forEach(function (b) { out.push([b.track, b.ts, b.dur, M.subText(Buffer.from(b.data).toString('utf8'), b.track === 4)]); });
+      off = x.next; ctx = x.ctx;
+    }
+    return out;
+  }
+  var all = scan(pr.segmentStart, 4096);   // small pieces: blocks cut at the edges are read again, big elements skipped
+  assert.deepStrictEqual(all, [[3, 1000, 2500, 'Hello <i>world</i>'], [4, 2000, 2000, 'Stilizat\nRând doi'], [2, 5000, 1000, '[SIGN] Forced'],
+    [3, 10000, 2000, 'Second line\nwith two rows'], [4, 20000, 2000, 'Mai târziu'], [3, 25250, 1750, 'Third']]);
+  assert.deepStrictEqual(scan(pr.segmentStart, 1 << 20), all, 'one big piece gives the same result');
+  var pts = M.parseCues(buf.subarray(pr.cuesOffset), pr.segmentStart, pr.timestampScale);
+  var at15 = pts.filter(function (p) { return p.ms <= 15000; }).pop();
+  assert.deepStrictEqual(scan(at15.pos, 8192).map(function (c) { return c[1]; }), [20000, 25250], 'starting at the cluster for 0:15 finds what follows');
+});

@@ -19,7 +19,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var currentAudio: Int32 = -1
     @Published var currentSub: Int32 = -1
     @Published var ended = false
-    /// Intro and end credits of this episode (chapters, AniSkip or the household's marks).
+    /// Intro and end credits of this episode, found by the app itself (chapters in the file, AniSkip).
     @Published private(set) var skipTimes: Skips.Times? = nil
     @Published private(set) var subScale: Double = 1
     @Published private(set) var subDelayMs = 0
@@ -96,7 +96,6 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = UserDefaults.standard.integer(forKey: "hh.subDelay." + e.titleKey); subScale = Self.savedScale
         updateSkips()
-        if !AppModel.isDemo { await SkipService.shared.refresh(e, model: m); updateSkips() }
         guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = "Neconectat"; return }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         subPref = localPref("hh.subPref.\(pid).\(e.titleKey)")
@@ -349,11 +348,6 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         completed = true
         _ = try? await session?.complete()
     }
-    func mark(_ m: Skips.Mark) async {
-        guard let e = entry else { return }
-        await SkipService.shared.mark(e, m, durationMs: lengthMs, model: model)
-        updateSkips()
-    }
 
     func background() { inBackground = true; if player.isPlaying { player.pause() }; Task { try? await session?.background(Int64(player.time.intValue)) } }
     func foreground() {
@@ -393,8 +387,6 @@ struct PlayerView: View {
     @Environment(\.scenePhase) private var phase
     @State private var showControls = true
     @State private var showTracks = false
-    @State private var showMarks = false
-    @State private var markStart: Int64? = nil
     @State private var scrub: Double? = nil
     @State private var hideTask: Task<Void, Never>? = nil
     @State private var skipFlash = 0
@@ -414,7 +406,7 @@ struct PlayerView: View {
         let name = meta.episode(entry)?.name ?? entry.parsed.episodeTitle
         return Library.episodeLabel(entry) + (name.map { " · " + $0 } ?? "")
     }
-    var showSkipIntro: Bool { (demoSkip || Skips.inIntro(pc.skipTimes, pc.timeMs)) && upNextLeft == nil && !showTracks && !showMarks }
+    var showSkipIntro: Bool { (demoSkip || Skips.inIntro(pc.skipTimes, pc.timeMs)) && upNextLeft == nil && !showTracks }
 
     var body: some View {
         ZStack {
@@ -424,13 +416,9 @@ struct PlayerView: View {
             if skipFlash != 0 { skipBadge.transition(.opacity) }
             if showControls { controls.transition(.opacity) }
             if showSkipIntro { skipIntroButton.transition(.opacity) }
-            if upNextLeft != nil, let nx = next, !showTracks, !showMarks { upNextCard(nx).transition(.move(edge: .trailing).combined(with: .opacity)) }
+            if upNextLeft != nil, let nx = next, !showTracks { upNextCard(nx).transition(.move(edge: .trailing).combined(with: .opacity)) }
             if showTracks {
                 TrackPanel(pc: pc) { withAnimation(.easeInOut(duration: 0.2)) { showTracks = false }; scheduleHide() }
-                    .transition(.opacity)
-            }
-            if showMarks {
-                MarksPanel(pc: pc, entry: entry, markStart: $markStart) { withAnimation(.easeInOut(duration: 0.2)) { showMarks = false }; scheduleHide() }
                     .transition(.opacity)
             }
         }
@@ -494,7 +482,7 @@ struct PlayerView: View {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, pc.isPlaying, !showTracks, !showMarks, scrub == nil else { return }
+            guard !Task.isCancelled, pc.isPlaying, !showTracks, scrub == nil else { return }
             withAnimation(.easeInOut(duration: 0.3)) { showControls = false }
         }
     }
@@ -709,7 +697,6 @@ struct PlayerView: View {
                     withAnimation(.easeInOut(duration: 0.2)) { showTracks = true }
                 }
                 pill("arrow.counterclockwise", "De la început") { pc.startOver(); scheduleHide() }
-                pill("flag.fill", "Intro") { hideTask?.cancel(); withAnimation(.easeInOut(duration: 0.2)) { showMarks = true } }
                 Spacer(minLength: 0)
                 if let nx = next { pill("forward.end.fill", Theme.isPhone ? "Următorul" : "Episodul următor") { playNext(nx) } }
             }
@@ -735,7 +722,7 @@ struct PlayerView: View {
         Task {
             await pc.close()
             entry = nx
-            upNextDismissed = false; markStart = nil
+            upNextDismissed = false
             await pc.open(nx, model: model, meta: meta.meta(key: nx.titleKey), fromStart: false)
             withAnimation { showControls = true }
             scheduleHide()
@@ -844,76 +831,3 @@ struct TrackPanel: View {
     }
 }
 
-/// "Intro și generic": mark where the intro starts and ends and where the end credits start. One mark serves the whole
-/// season on every device (saved on the stick); files with chapters or anime known to AniSkip need no marks.
-struct MarksPanel: View {
-    @ObservedObject var pc: PlayerController
-    let entry: Entry
-    @Binding var markStart: Int64?
-    let close: () -> Void
-
-    var info: String {
-        let src = ["mark": "marcat pe acest episod", "chapters": "din capitolele fișierului", "aniskip": "din AniSkip", "season": "marcat pe alt episod din sezon"]
-        let intro = pc.skipTimes?.intro.map { "Intro: \(formatClock($0.start)) – \(formatClock($0.end)) (\(src[$0.source] ?? ""))" } ?? "Intro: necunoscut"
-        let credits = pc.skipTimes?.credits.map { "Generic de final: \(formatClock($0.start)) (\(src[$0.source] ?? ""))" }
-            ?? "Generic de final: necunoscut (cardul apare cu 20 s înainte de final)"
-        return intro + "\n" + credits
-    }
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture(perform: close)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label("Intro și generic", systemImage: "flag.fill").font(.title3.bold())
-                    Spacer()
-                    Button(action: close) {
-                        Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
-                            .frame(width: 36, height: 36).background(.white.opacity(0.15), in: Circle())
-                    }
-                }
-                Text(info).font(.footnote).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 4) {
-                    row("Introul începe acum · \(formatClock(pc.timeMs))", icon: "flag") { markStart = pc.timeMs; close() }
-                    if let s = markStart, pc.timeMs > s + 5000 {
-                        row("Introul se termină acum · \(formatClock(pc.timeMs)) (început \(formatClock(s)))", icon: "flag.checkered") {
-                            let end = pc.timeMs
-                            Task { await pc.mark(.intro(s, end)) }
-                            markStart = nil; close()
-                        }
-                    }
-                    row("Genericul de final începe acum · \(formatClock(pc.timeMs))", icon: "forward.end") {
-                        let t = pc.timeMs
-                        Task { await pc.mark(.credits(t)) }
-                        close()
-                    }
-                    if SkipService.shared.hasOwnMarks(entry) {
-                        row("Șterge marcajele acestui episod", icon: "trash") { Task { await pc.mark(.clear) }; markStart = nil; close() }
-                    }
-                }
-                Text(markStart != nil ? "Început marcat la \(formatClock(markStart!)). Lasă introul să ruleze și apasă din nou „Intro” când se termină."
-                     : "Marchezi o dată și se folosește pentru tot sezonul, pe toate dispozitivele. Unde fișierul are capitole sau AniSkip știe timpii, nu trebuie să marchezi nimic.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(22)
-            .frame(maxWidth: 620)
-            .background(Color(white: 0.11).opacity(0.97), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.08)))
-            .padding(20)
-            .foregroundStyle(.white)
-        }
-    }
-    func row(_ text: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.subheadline.bold()).foregroundStyle(Theme.accent).frame(width: 22)
-                Text(text).font(.body).lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 10).padding(.horizontal, 10)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}

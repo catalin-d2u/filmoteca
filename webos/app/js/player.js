@@ -23,7 +23,7 @@
     entry = e; profile = p; opts = o || {};
     state = { userSeekTarget: null, seekTimer: null, programmaticSeek: false, firstFrame: false, retryTimer: null, startWall: Date.now(), subs: [], subIndex: -1, overlayCues: null,
       subToken: 0, userPickedSub: false, subPrefKey: 'hh.subPref.' + p.profileId + '.' + (e.titleKey || ''),
-      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, upnext: null, upnextDismissed: false, completed: false, markStart: null };
+      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, upnext: null, upnextDismissed: false, completed: false };
     state.subDelayMs = Data.lsGet(state.delayKey, 0) || 0;
     state.subPref = HH.subtitles.newerPref(Data.lsGet(state.subPrefKey, null), null);
     loadSharedSubPref();
@@ -67,6 +67,7 @@
     };
     if (v.textTracks) v.textTracks.onaddtrack = function () { if (session && !state.closing) scanInband(); };
     v.onplaying = function () {
+      paintToggle();
       if (!session || state.closing) return;
       if (!state.firstFrame) {
         state.firstFrame = true;
@@ -77,19 +78,21 @@
     };
     v.onseeked = function () {
       if (!session || state.closing) return;
+      embedSeek();
       if (state.programmaticSeek) { state.programmaticSeek = false; return; }
       session.seeked(v.currentTime * 1000).catch(onSaveError);
     };
-    v.onpause = function () { if (session && !v.ended && !state.closing) session.pause(v.currentTime * 1000).catch(onSaveError); };
+    v.onpause = function () { paintToggle(); if (session && !v.ended && !state.closing) session.pause(v.currentTime * 1000).catch(onSaveError); };
+    v.onplay = paintToggle;
     v.ontimeupdate = function () {
       if (!session || state.closing) return;
       var t = v.currentTime, d = v.duration || 0;
       if (!v.paused && !v.seeking && state.firstFrame) session.tick(t * 1000).catch(onSaveError);
-      $('osd-time').textContent = fmt(state.userSeekTarget !== null ? state.userSeekTarget : t);
-      $('osd-progress').style.width = d ? (100 * (state.userSeekTarget !== null ? state.userSeekTarget : t) / d) + '%' : '0';
+      paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : t);
       try { if (v.buffered.length) $('osd-buffer').style.width = d ? (100 * v.buffered.end(v.buffered.length - 1) / d) + '%' : '0'; } catch (e2) { /* ignore */ }
       renderOverlay(t);
       tickSkips(t);
+      embedTick(t);
     };
     v.onended = function () {
       if (!session || state.closing) return;
@@ -120,14 +123,22 @@
     ((entry.dlna && entry.dlna.captions) || []).forEach(function (c) { var f = /ass|ssa/i.test(c.type) ? 'ass' : /vtt/i.test(c.type) ? 'vtt' : 'srt'; list.push({ label: 'DLNA · ' + f.toUpperCase(), lang: null, format: f, kind: 'text', flags: [], src: 'dlna', url: c.url }); });
     state.subs = list;
     // Embedded tracks are probed for the panel. If the TV hands them to the app as text tracks, scanInband() makes them selectable.
+    var st0 = state;
     if (/matroska|webm|mkv/i.test(entry.dlna.mime || entry.path)) Luna.svc('probeUrl', { url: entry.dlna.url, size: entry.size }).then(function (pr) {
+      if (state !== st0 || st0.closing) return;   // another episode started meanwhile
       state.probe = pr;
       if (pr.chapters && pr.chapters.length) { state.chapters = pr.chapters; updateSkips(); Diag.log('info', 'Chapters: ' + pr.chapters.map(function (c) { return (c.name || '?') + ' ' + fmt(c.start / 1000); }).join(', ')); }
       if (state.subs.some(function (s) { return s.inband; })) return;
+      // text tracks (SRT/ASS) are read from the file by the service; bitmap ones (PGS/VobSub) cannot be shown
       (pr.tracks || []).filter(function (t) { return t.type === 'subtitle'; }).forEach(function (t) {
-        state.subs.push({ label: (t.name || t.lang || 'und') + ' · ' + t.codec + ' · ' + (t.subKind === 'bitmap' ? T.bitmapSub : T.embeddedNotExposed), lang: HH.subtitles.langOf(t.lang), kind: t.subKind, embedded: true, disabled: true });
+        var readable = t.subKind !== 'bitmap' && !!t.number && !!pr.segmentStart, forced = !!t.forced || HH.subtitles.isForcedTrackName(t.name || '');
+        var name = t.name ? t.name + (t.lang && t.lang !== 'und' ? ' (' + t.lang + ')' : '') : (t.lang || 'und');
+        state.subs.push({ label: name + ' · ' + t.codec + ' · ' + (t.subKind === 'bitmap' ? T.bitmapSub : readable ? T.embedded : T.embeddedNotExposed),
+          lang: HH.subtitles.langOf(t.lang) || HH.subtitles.langOfTrackName(t.name || ''), kind: t.subKind, flags: forced ? ['forced'] : [], embedded: true,
+          disabled: !readable, mkv: readable ? { track: t.number, ass: t.subKind === 'styled' } : null });
       });
       Diag.log('info', 'Tracks: ' + Diag.trackSummary(pr));
+      autoChooseSubtitle();
     }).catch(function () {});
     autoChooseSubtitle();
   }
@@ -185,12 +196,13 @@
   }
   function b64(s) { var bin = atob(s), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
   function selectSubtitle(i, auto) {
-    clearTracks(); state.overlayCues = null; state.subConv = null; overlay.innerHTML = ''; state.subIndex = i; showInband(null);
+    clearTracks(); stopEmbedded(); state.overlayCues = null; state.subConv = null; overlay.innerHTML = ''; state.subIndex = i; showInband(null);
     var token = ++state.subToken;
     if (!auto) { state.userPickedSub = true; saveSubPref(i); }
     if (i < 0) return;
     var s = state.subs[i]; if (!s || s.disabled) return;
     if (s.inband) { showInband(s.inband); return; }
+    if (s.mkv) { startEmbedded(s); return; }
     fetchBytes(s).then(function (bytes) {
       if (token !== state.subToken || !session) return;   // another track was picked meanwhile
       var conv = HH.subtitles.convert(bytes, s.format, { lang: s.lang });
@@ -239,6 +251,98 @@
     }, 350);
   }
   function fmtDelay(ms) { var x = (ms / 1000).toFixed(1).replace('.', ','); return (ms > 0 ? '+' : ms < 0 ? '' : '') + x.replace('-', '−') + ' s'; }
+  // ---------- subtitles inside the MKV ----------
+  // The TV's player shows embedded subtitles only in LG's own apps, so the service reads them from the file (4 MB at a time,
+  // skipping video and fonts): from a few seconds before the current spot, up to 5 minutes ahead of the picture, then it
+  // waits and goes on when 3 minutes are left. That keeps the extra reading on the stick close to the film's own pace, so the
+  // router is not kept busy for the share. A seek to a part not read yet moves the reading there. Lines appear as they arrive.
+  var EMBED_CHUNK = 4194304;
+  function stopEmbedded() { if (state) state.embedActive = null; }
+  function startEmbedded(s) {
+    state.embed = state.embed || {};
+    var j = state.embed[s.mkv.track] || (state.embed[s.mkv.track] = { track: s.mkv.track, ass: s.mkv.ass, cues: [], seen: {}, ranges: [], cursor: null, ctx: null, jump: null, running: false, done: false, atEnd: false, resumeAt: null, errors: 0 });
+    state.overlayCues = { cues: j.cues }; state.overlayStyles = {}; state.embedActive = j;
+    renderOverlay(v.currentTime);
+    var p = state.mkvIndex ? posFor(v.currentTime * 1000 - 5000) : null;   // picked again after a seek elsewhere: read here first
+    if (p !== null && !j.running && !embedCovered(j, p)) { j.cursor = p; j.ctx = null; j.atEnd = false; j.resumeAt = null; }
+    pumpEmbedded(j);
+  }
+  function mkvIndex() {
+    var pr = state.probe, st = state;
+    if (st.mkvIndex !== undefined) return Promise.resolve(st.mkvIndex);
+    if (!pr || !pr.cuesOffset) { st.mkvIndex = null; return Promise.resolve(null); }
+    return Luna.svc('mkvCues', { url: entry.dlna.url, offset: pr.cuesOffset, segmentStart: pr.segmentStart, scale: pr.timestampScale }, 30000)
+      .then(function (r) { st.mkvIndex = r.points && r.points.length ? r.points : null; return st.mkvIndex; },
+        function (e) { Diag.log('warn', 'MKV cluster index not readable: ' + e.message); st.mkvIndex = null; return null; });
+  }
+  function posFor(ms) {
+    var idx = state.mkvIndex, p = null; if (!idx) return null;
+    for (var i = 0; i < idx.length && idx[i].ms <= ms; i++) p = idx[i].pos;
+    return p !== null ? p : idx[0].pos;
+  }
+  function embedCovered(j, pos) { return j.ranges.some(function (r) { return pos >= r[0] && pos < r[1]; }); }
+  function embedAddRange(j, a, b, ctx) {
+    j.ranges.push([a, b, ctx]); j.ranges.sort(function (x, y) { return x[0] - y[0]; });
+    var out = [];
+    j.ranges.forEach(function (r) { var last = out[out.length - 1]; if (last && r[0] <= last[1]) { if (r[1] > last[1]) { last[1] = r[1]; last[2] = r[2]; } } else out.push(r.slice()); });
+    j.ranges = out;
+  }
+  function embedAddCue(j, c) {
+    var key = c.start + '|' + c.text; if (j.seen[key]) return; j.seen[key] = 1;
+    var cue = { start: c.start, end: c.end || c.start + 4000, text: c.text }, lo = 0, hi = j.cues.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (j.cues[mid].start <= cue.start) lo = mid + 1; else hi = mid; }
+    j.cues.splice(lo, 0, cue);
+  }
+  /** Where to read next: past what is already read. At the end of the file reading stops; earlier parts not read yet
+   *  are read only if the viewer goes back there (embedSeek). */
+  function embedAdvance(j, next, ctx) {
+    j.cursor = next; j.ctx = ctx;
+    for (var moved = true; moved;) { moved = false; j.ranges.forEach(function (r) { if (j.cursor >= r[0] && j.cursor < r[1]) { j.cursor = r[1]; j.ctx = r[2]; moved = true; } }); }
+    if (j.cursor < entry.size) return;
+    j.atEnd = true;
+    var first = state.mkvIndex ? state.mkvIndex[0].pos : (state.probe.segmentStart || 0);
+    j.done = j.ranges.length === 1 && j.ranges[0][0] <= first && j.ranges[0][1] >= entry.size;
+  }
+  function pumpEmbedded(j) {
+    if (j.running || j.done) return;
+    var st = state, ass = {}; ass[j.track] = j.ass; j.running = true;
+    mkvIndex().then(function () {
+      if (j.cursor === null) { j.cursor = posFor(v.currentTime * 1000 - 5000) || st.probe.segmentStart || 0; j.ctx = null; }
+      loop();
+    });
+    function loop() {
+      if (state !== st || st.closing || st.embedActive !== j) { j.running = false; return; }
+      var off = j.cursor;
+      Luna.svc('mkvText', { url: entry.dlna.url, size: entry.size, offset: off, tracks: [j.track], ass: ass, ctx: j.ctx, scale: st.probe.timestampScale, bytes: window.__hhEmbedChunk || EMBED_CHUNK }, 60000).then(function (r) {
+        if (state !== st) return;
+        j.errors = 0;
+        r.cues.forEach(function (c) { embedAddCue(j, c); });
+        embedAddRange(j, off, r.next, r.ctx);
+        var jumped = j.jump !== null;
+        if (jumped) { j.cursor = j.jump; j.ctx = null; j.jump = null; } else embedAdvance(j, r.next, r.ctx);
+        if (st.embedActive === j) renderOverlay(v.currentTime);
+        if (j.done || j.atEnd) { j.running = false; Diag.log('ok', 'Embedded subtitles read from the file: ' + j.cues.length + ' lines so far (track ' + j.track + ')'); return; }
+        if (!jumped && r.lastMs !== null && r.lastMs > v.currentTime * 1000 + 300000) { j.running = false; j.resumeAt = r.lastMs - 180000; return; }   // 5 min ahead: wait
+        setTimeout(loop, 0);
+      }, function (e) {
+        Diag.log('warn', 'Embedded subtitles at byte ' + off + ': ' + e.message);
+        if (++j.errors > 4) { j.running = false; if (st.embedActive === j) App.toast(T.embeddedFailed); return; }
+        setTimeout(loop, 2000);
+      });
+    }
+  }
+  /** After a seek into a part not read yet, read there first. */
+  function embedSeek() {
+    var j = state.embedActive; if (!j || j.done || !state.mkvIndex) return;
+    var p = posFor(v.currentTime * 1000 - 5000); if (p === null || embedCovered(j, p)) return embedTick(v.currentTime);
+    if (j.running) j.jump = p; else { j.cursor = p; j.ctx = null; j.atEnd = false; j.resumeAt = null; pumpEmbedded(j); }
+  }
+  /** Reading paused 5 minutes ahead goes on once the picture is 3 minutes from the last line read. */
+  function embedTick(t) {
+    var j = state.embedActive;
+    if (j && !j.running && !j.done && !j.atEnd && j.resumeAt !== null && t * 1000 >= j.resumeAt) { j.resumeAt = null; pumpEmbedded(j); }
+  }
+
   function renderOverlay(t) {
     if (state.inband && offsetMs() && !state.overlayCues) return renderInbandShifted(t);
     if (!state.overlayCues) return;
@@ -271,7 +375,7 @@
   function showOsd(autohide) {
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
     var intro = HH.skips.inIntro(state.skip, v.currentTime * 1000);
-    osd.classList.remove('hidden'); hideSkip();
+    osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
     var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId);
     $('osd-actions').innerHTML = [
       intro ? '<span class="pill skip" data-f data-act="skip">' + Icon.x('skip') + ' ' + T.skipIntro + '</span>' : '',
@@ -281,22 +385,26 @@
       '<span class="gap"></span>',
       '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audio + ' și ' + T.subtitles.toLowerCase() + '</span>',
       '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',
-      '<span class="pill" data-f data-act="marks">' + Icon.x('flag') + ' ' + T.introMarks + '</span>',
       nx ? '<span class="pill" data-f data-act="next">' + Icon.x('next') + ' ' + T.next + '</span>' : ''
     ].join('');
     Nav.setLayer(osd);
-    Nav.focus($('osd-actions').querySelector('[data-act="' + (keep || (intro ? 'skip' : 'toggle')) + '"]') || $('osd-actions').querySelector('[data-act="toggle"]'));
+    Nav.focus(osd.querySelector('[data-act="' + (keep || (intro ? 'skip' : 'seek')) + '"]') || $('osd-seek'));
     Array.prototype.forEach.call($('osd-actions').querySelectorAll('[data-act]'), function (b) { b.onclick = function () { act(b.dataset.act); }; });
+    $('osd-seek').onclick = function (ev) {   // Magic Remote pointer: jump to the clicked spot
+      if (!ev.detail || !v.duration) return;
+      var r = this.querySelector('.bar').getBoundingClientRect(), x = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      userSeek(x * v.duration - (state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime));
+    };
+    paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime);
     clearTimeout(osdTimer);
     if (autohide) osdTimer = setTimeout(hideOsd, 5000);
   }
-  function hideOsd() { osd.classList.add('hidden'); Nav.setLayer(document.getElementById('player')); if (v) tickSkips(v.currentTime); }
+  function hideOsd() { osd.classList.add('hidden'); $('player').classList.remove('osd-on'); Nav.setLayer(document.getElementById('player')); if (v) tickSkips(v.currentTime); }
   function act(a) {
     if (a === 'toggle') { if (v.paused) { refreshThenPlay(); } else v.pause(); showOsd(true); }
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
     else if (a === 'tracks') { listAudio(); showMenu('tracks'); }
     else if (a === 'skip') { skipIntro(); hideOsd(); }
-    else if (a === 'marks') showMenu('marks');
     else if (a === 'startover') { state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); v.play(); }
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
   }
@@ -310,11 +418,35 @@
   function userSeek(delta) {
     var base = state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime;
     state.userSeekTarget = Math.max(0, Math.min((v.duration || 1e9) - 1, base + delta));
-    $('osd-time').textContent = fmt(state.userSeekTarget);
-    $('osd-progress').style.width = v.duration ? (100 * state.userSeekTarget / v.duration) + '%' : '0';
-    osd.classList.remove('hidden'); clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 4000);
+    if (osd.classList.contains('hidden')) showOsd(false);
+    paintSeek(state.userSeekTarget);
+    clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 5000);
     clearTimeout(state.seekTimer);
-    state.seekTimer = setTimeout(function () { var t = state.userSeekTarget; state.userSeekTarget = null; v.currentTime = t; }, 700);   // 'seeked' then saves
+    state.seekTimer = setTimeout(commitSeek, 900);   // 'seeked' then saves
+  }
+  function commitSeek() {
+    clearTimeout(state.seekTimer);
+    if (state.userSeekTarget === null) return;
+    var t = state.userSeekTarget; state.userSeekTarget = null; v.currentTime = t; paintSeek(t);
+  }
+  /** Netflix-style scrubbing on the focused bar: 10 s per press, faster while the key is held (up to 1/40 of the file). */
+  var scrub = { n: 0, last: 0, dir: 0 };
+  function scrubStep(dir) {
+    var now = Date.now();
+    if (now - scrub.last > 650 || dir !== scrub.dir) scrub.n = 0;
+    scrub.n++; scrub.last = now; scrub.dir = dir;
+    var n = scrub.n, step = n <= 3 ? 10 : n <= 8 ? 20 : n <= 16 ? 45 : 90;
+    if (v.duration) step = Math.min(step, Math.max(10, Math.round(v.duration / 40)));
+    userSeek(dir * step);
+  }
+  /** The big round button shows pause while the video plays and play while it is paused. */
+  function paintToggle() { var b = $('osd-actions') && $('osd-actions').querySelector('[data-act="toggle"]'); if (b && v) b.innerHTML = Icon.x(v.paused ? 'play' : 'pause'); }
+  function paintSeek(t) {
+    var d = v.duration || 0, pct = d ? Math.max(0, Math.min(100, 100 * t / d)) : 0, b = $('osd-bubble');
+    $('osd-progress').style.width = pct + '%'; $('osd-knob').style.left = pct + '%';
+    $('osd-time').textContent = fmt(t);
+    b.textContent = fmt(t) + (d ? '  ·  −' + fmt(d - t) : ''); b.style.left = Math.max(6, Math.min(94, pct)) + '%';
+    b.classList.toggle('hidden', state.userSeekTarget === null);
   }
   function showMenu(kind, arg) {
     var html = '', focusSel = null;
@@ -335,19 +467,6 @@
         '<div class="col"><h3>' + Icon.x('captions') + ' ' + T.subtitles + '</h3><div class="list">' + subs + '</div>' + adj + '</div></div></div>';
       menu.className = 'panel-wrap';
       focusSel = arg ? '[data-id="' + arg + '"]' : '.col:last-child .item.sel[data-f]';
-    } else if (kind === 'marks') {
-      var now = v.currentTime * 1000, sk = state.skip || {}, own = Skips.marksFor(entry), mine = own && own.items && own.items[entry.itemId];
-      var src = { mark: 'marcat pe acest episod', chapters: 'din capitolele fișierului', aniskip: 'din AniSkip', season: 'marcat pe alt episod din sezon' };
-      var info = (sk.intro ? 'Intro: ' + fmt(sk.intro.start / 1000) + ' – ' + fmt(sk.intro.end / 1000) + ' (' + src[sk.intro.source] + ')' : 'Intro: necunoscut') + '<br>' +
-        (sk.credits ? 'Generic de final: ' + fmt(sk.credits.start / 1000) + ' (' + src[sk.credits.source] + ')' : 'Generic de final: necunoscut (cardul apare cu 20 s înainte de final)');
-      html = '<div class="panel marks"><h2>' + Icon.x('flag') + ' Intro și generic</h2><div class="hint">' + info + '</div><div class="list">' +
-        item(false, 'data-f data-m="introStart" data-id="m1"', 'Introul începe acum · ' + fmt(now / 1000)) +
-        (state.markStart !== null && now > state.markStart + 5000 ? item(false, 'data-f data-m="introEnd" data-id="m2"', 'Introul se termină acum · ' + fmt(now / 1000) + ' (început ' + fmt(state.markStart / 1000) + ')') : '') +
-        item(false, 'data-f data-m="credits" data-id="m3"', 'Genericul de final începe acum · ' + fmt(now / 1000)) +
-        (mine ? item(false, 'data-f data-m="clear" data-id="m4"', 'Șterge marcajele acestui episod') : '') +
-        '</div><div class="hint">Marchezi o dată și se folosește pentru tot sezonul, pe toate dispozitivele. Unde fișierul are capitole sau AniSkip știe timpii, nu trebuie să marchezi nimic.</div></div>';
-      menu.className = 'panel-wrap';
-      focusSel = state.markStart !== null ? '[data-m="introEnd"]' : null;
     }
     menu.innerHTML = html; menu.classList.remove('hidden'); hideOsd();
     Nav.setLayer(menu);
@@ -355,7 +474,6 @@
     Array.prototype.forEach.call(menu.querySelectorAll('[data-f]'), function (el) {
       el.onclick = function () {
         var i = el.dataset.i;
-        if (kind === 'marks') return doMark(el.dataset.m);
         if (el.dataset.adj === 'size') changeSize(+el.dataset.d);
         if (el.dataset.adj === 'delay') changeDelay(+el.dataset.d);
         if (el.dataset.k === 's') selectSubtitle(+i);
@@ -422,15 +540,6 @@
     var done = state.completed ? Promise.resolve() : (state.completed = true, session.complete().catch(function () {}));   // credits count as watched
     done.then(function () { playNext(nx); });
   }
-  function doMark(what) {
-    var now = v.currentTime * 1000, d = durMs(), msg;
-    if (what === 'introStart') { state.markStart = now; msg = 'Început intro marcat la ' + fmt(now / 1000) + '. Când se termină introul, deschide din nou „Intro”.'; }
-    else if (what === 'introEnd') { Skips.mark(entry, 'intro', [state.markStart, now], d); msg = 'Intro marcat: ' + fmt(state.markStart / 1000) + ' – ' + fmt(now / 1000) + ', pentru tot sezonul'; state.markStart = null; }
-    else if (what === 'credits') { Skips.mark(entry, 'credits', now, d); msg = 'Generic de final marcat la ' + fmt(now / 1000) + ', pentru tot sezonul'; }
-    else if (what === 'clear') { Skips.mark(entry, 'clear', null, d); msg = 'Marcajele acestui episod au fost șterse'; state.markStart = null; }
-    updateSkips(); menu.classList.add('hidden'); hideOsd(); App.toast(msg);
-  }
-
   function stopSession() {
     if (state.closing) return state.closingPromise || Promise.resolve();
     state.closing = true;
@@ -440,12 +549,18 @@
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
     return p;
   }
+  /** Leaves the player at once; the last position is saved in the background (a slow stick must not freeze the remote),
+   *  and the screen behind is drawn again when the save is done so "Continuă" shows the new spot. */
   function close() {
     if (state.closing) return state.closingPromise || Promise.resolve();   // Back pressed twice: save once
-    state.closingPromise = stopSession().then(function () {
-      clearTracks(); session = null; overlay.innerHTML = ''; menu.classList.add('hidden'); osd.classList.add('hidden');
-      $('player').classList.add('hidden'); $('screen').classList.remove('hidden');
-      Nav.setLayer(null); App.back(true);
+    var saving = stopSession(), closed = state;
+    stopEmbedded();
+    clearTracks(); overlay.innerHTML = ''; menu.classList.add('hidden'); osd.classList.add('hidden'); $('player').classList.remove('osd-on');
+    $('player').classList.add('hidden'); $('screen').classList.remove('hidden');
+    Nav.setLayer(null); App.back(true);
+    state.closingPromise = saving.then(function () {
+      if (state === closed) session = null;
+      if (!Player.isOpen() && App.refresh) App.refresh();
     });
     return state.closingPromise;
   }
@@ -468,8 +583,14 @@
     if (k === K.PLAYPAUSE) { act('toggle'); return true; }
     if (k === K.STOP) { close(); return true; }
     if (k === K.REW) { userSeek(-30); return true; } if (k === K.FF) { userSeek(30); return true; }
+    if (osdOpen && !menuOpen && Nav.current() === $('osd-seek')) {
+      if (k === K.LEFT || k === K.RIGHT) { scrubStep(k === K.LEFT ? -1 : 1); return true; }
+      if (k === K.OK) { if (state.userSeekTarget !== null) { commitSeek(); if (v.paused) refreshThenPlay(); } else act('toggle'); return true; }
+      if (k === K.DOWN) { Nav.focus($('osd-actions').querySelector('[data-act="toggle"]')); clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 6000); return true; }
+    }
     if (menuOpen || osdOpen) { if (osdOpen) { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 6000); } return false; }
-    if (k === K.LEFT) { userSeek(-SEEK_STEP); return true; } if (k === K.RIGHT) { userSeek(SEEK_STEP); return true; }
+    // OSD hidden: the arrows bring up the bar already focused, left/right also move 10 s like on Netflix
+    if (k === K.LEFT || k === K.RIGHT) { showOsd(true); scrubStep(k === K.LEFT ? -1 : 1); return true; }
     if (k === K.OK) { act('toggle'); return true; }
     if (k === K.UP || k === K.DOWN) { showOsd(true); return true; }
     return false;
@@ -483,5 +604,6 @@
   window.addEventListener('beforeunload', function () { if (session && v) session.background(v.currentTime * 1000).catch(function () {}); });
 
   window.Player = { open: open, close: close, onKey: onKey, isOpen: function () { return !$('player').classList.contains('hidden'); }, fmt: fmt, session: function () { return session; },
-    preview: { skip: showSkip, upNext: showUpNext, hide: function () { hideSkip(); hideUpNext(); } } };   // for the demo screenshots (tools/dev/tv-demo.js)
+    preview: { skip: showSkip, upNext: showUpNext, hide: function () { hideSkip(); hideUpNext(); } },   // for the demo screenshots (tools/dev/tv-demo.js)
+    embedded: function () { var j = state && state.embedActive; return j && { lines: j.cues.length, ranges: j.ranges.map(function (r) { return [r[0], r[1]]; }), resumeAt: j.resumeAt, atEnd: j.atEnd, running: j.running }; } };   // browser test
 })();

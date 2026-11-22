@@ -53,26 +53,87 @@ function clean(p) {
 function join(cfg, p) { var r = clean(cfg.root), q = clean(p); return r && q ? r + '/' + q : r || q; }
 
 // ---------- SMB ----------
+/* Three things in @marsaud/smb2 made the app hang until the 60 s call timeout ("Folderul partajat nu răspunde"):
+ *  - two calls on a connection that is not open yet each start their own login on the same socket and never get an answer
+ *    (always the case after an idle pause, when several reads and writes start together);
+ *  - a connection the router closes or drops stays "connected" and calls on it wait forever;
+ *  - nothing has a time limit.
+ * So: the first call opens the connection while the others wait for it, a closed or silent connection is thrown away
+ * (its waiting calls fail at once and reads are retried on a new connection), and every call has a time limit. */
+var IDLE_MS = 20000, OP_MS = +process.env.HH_SMB_OP_MS || 20000;   // env only for tests
 function smbClient(cfg) {
-  var k = poolKey(cfg);
-  if (pool[k]) { clearTimeout(pool[k].t); pool[k].t = setTimeout(function () { try { pool[k].c.disconnect(); } catch (e) {} delete pool[k]; }, 20000); return pool[k].c; }
+  var k = poolKey(cfg), ent = pool[k];
+  if (ent && !ent.dead) return ent;
   var S = smbLib();
   var c = new S({ share: '\\\\' + cfg.host + '\\' + cfg.share, domain: cfg.domain || 'WORKGROUP', username: cfg.username || 'guest', password: cfg.password || '', port: cfg.port || 445, autoCloseTimeout: 0 });
-  pool[k] = { c: c, t: setTimeout(function () { try { c.disconnect(); } catch (e) {} delete pool[k]; }, 20000) };
-  return c;
+  ent = { k: k, c: c, dead: false, active: 0, pending: [], gate: null, t: null };
+  ent.die = function (why) {
+    if (ent.dead) return; ent.dead = true; clearTimeout(ent.t);
+    if (pool[k] === ent) delete pool[k];
+    try { c.connected = false; c.socket.destroy(); } catch (e) { /* ignore */ }
+    var waiting = ent.pending; ent.pending = [];
+    waiting.forEach(function (rej) { var e = new Error('SMB connection lost (' + why + ')'); e.code = 'HH_SMB_LOST'; rej(e); });
+  };
+  if (c.socket) {
+    c.socket.on('end', function () { ent.die('closed by the router'); });
+    c.socket.on('close', function () { ent.die('closed'); });
+    c.socket.on('error', function (e) { ent.die(e && (e.code || e.message) || 'socket error'); });
+  }
+  pool[k] = ent; idle(ent);
+  return ent;
+}
+function idle(ent) {
+  clearTimeout(ent.t);
+  if (ent.dead || ent.active) return;
+  ent.t = setTimeout(function () {
+    if (ent.active || ent.dead) return;
+    ent.dead = true; if (pool[ent.k] === ent) delete pool[ent.k];
+    try { ent.c.disconnect(); } catch (e) { /* ignore */ }
+  }, IDLE_MS);
+}
+/** Runs fn(client) on ent with a time limit; a call that gets no answer throws the connection away. */
+function guarded(ent, fn, ms) {
+  return new Promise(function (resolve, reject) {
+    var done = false, timer;
+    function finish(ok, v) {
+      if (done) return; done = true; clearTimeout(timer);
+      var i = ent.pending.indexOf(fail); if (i >= 0) ent.pending.splice(i, 1);
+      ent.active--; idle(ent);
+      (ok ? resolve : reject)(v);
+    }
+    function fail(e) { finish(false, e); }
+    ent.active++; clearTimeout(ent.t); ent.pending.push(fail);
+    timer = setTimeout(function () {
+      var e = new Error('the router did not answer for ' + Math.round(ms / 1000) + ' s'); e.code = 'HH_SMB_TIMEOUT';
+      finish(false, e); ent.die('no answer');
+    }, ms);
+    Promise.resolve().then(function () { return fn(ent.c); }).then(function (v) { finish(true, v); }, fail);
+  });
 }
 function smbPath(cfg, p) { return join(cfg, p).replace(/\//g, '\\'); }
-function dropPool(cfg) { var k = poolKey(cfg); if (pool[k]) { try { pool[k].c.disconnect(); } catch (e) {} clearTimeout(pool[k].t); delete pool[k]; } }
+function dropPool(cfg) { var e = pool[poolKey(cfg)]; if (e) e.die('dropped'); }
 function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-function withSmb(cfg, fn, attempt) {
-  attempt = attempt || 0;
-  return Promise.resolve().then(function () { return fn(smbClient(cfg)); })
-    .catch(function (e) {
-      // A handle closed a moment ago (e.g. right after readFile) can still block delete/open briefly.
-      if (/SHARING_VIOLATION|DELETE_PENDING/.test(String(e && (e.code || e.message))) && attempt < 4) return delay(150 * (attempt + 1)).then(function () { return withSmb(cfg, fn, attempt + 1); });
-      throw e;
-    })
-    .catch(function (e) { if (/EPIPE|ECONNRESET|closed|STATUS_USER_SESSION_DELETED|STATUS_NETWORK_NAME_DELETED/.test(String(e && (e.code || e.message)))) dropPool(cfg); throw e; });
+/** opts.retry: the call can safely run twice (reads, listing, creating folders) and is retried once on a new connection. */
+function withSmb(cfg, fn, opts, attempt) {
+  opts = opts || {}; attempt = attempt || 0;
+  var ent = smbClient(cfg), run;
+  if (ent.c.connected) run = guarded(ent, fn, opts.ms || OP_MS);
+  else if (!ent.gate) {   // this call logs in; a failed login throws the connection away so the next call starts afresh
+    run = guarded(ent, fn, opts.ms || OP_MS);
+    var opened = function () { if (!ent.c.connected) ent.die('login failed'); };
+    ent.gate = run.then(opened, function (e) { ent.gateErr = e; opened(); });
+  } else run = ent.gate.then(function () {
+    if (ent.dead || !ent.c.connected) { if (ent.gateErr) throw ent.gateErr; var e = new Error('SMB connection could not be opened'); e.code = 'HH_SMB_LOST'; throw e; }
+    return guarded(ent, fn, opts.ms || OP_MS);
+  });
+  return run.catch(function (e) {
+    var code = String(e && (e.code || e.message));
+    // A handle closed a moment ago (e.g. right after readFile) can still block delete/open briefly.
+    if (/SHARING_VIOLATION|DELETE_PENDING/.test(code) && attempt < 4) return delay(150 * (attempt + 1)).then(function () { return withSmb(cfg, fn, opts, attempt + 1); });
+    if (/EPIPE|ECONNRESET|EALREADY|closed|STATUS_USER_SESSION_DELETED|STATUS_NETWORK_NAME_DELETED/.test(code)) ent.die(code);
+    if (opts.retry && attempt < 1 && (ent.dead || /HH_SMB_/.test(code))) return withSmb(cfg, fn, opts, attempt + 1);
+    throw e;
+  });
 }
 
 var smb = {
@@ -81,7 +142,7 @@ var smb = {
       return c.readdir(smbPath(cfg, dir), { stats: true }).then(function (list) {
         return list.map(function (s) { return { name: s.name, isDir: s.isDirectory(), size: s.size, mtime: s.mtime ? s.mtime.getTime() : null }; });
       }, function (e) { if (/STATUS_OBJECT_(NAME|PATH)_NOT_FOUND/.test(e.code || e.message)) return []; throw e; });
-    });
+    }, { retry: true });
   },
   read: function (cfg, p, start, end) {
     return withSmb(cfg, function (c) {
@@ -92,7 +153,7 @@ var smb = {
           var chunks = []; rs.on('data', function (d) { chunks.push(d); }); rs.on('end', function () { resolve(Buffer.concat(chunks)); }); rs.on('error', reject);
         });
       });
-    });
+    }, { retry: true, ms: 45000 });
   },
   writeNew: function (cfg, p, buf) { return withSmb(cfg, function (c) { return c.writeFile(smbPath(cfg, p), buf, { flag: 'wx' }); }); },
   remove: function (cfg, p) { return withSmb(cfg, function (c) { return c.unlink(smbPath(cfg, p)); }); },
@@ -106,7 +167,7 @@ var smb = {
           return c.exists(full).then(function (ex) { if (!ex) return c.mkdir(full).catch(function (e) { if (!/COLLISION|EXISTS/.test(e.code || e.message)) throw e; }); });
         });
       }, Promise.resolve());
-    });
+    }, { retry: true });
   }
 };
 

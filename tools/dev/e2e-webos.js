@@ -12,6 +12,20 @@ var MEDIA = process.env.HH_MEDIA_DIR || '/srv/hhsmb';
 var cfg = { proto: 'smb', host: '127.0.0.1', port: +process.env.HH_SMB_PORT, share: 'usb', root: '', username: process.env.HH_SMB_USER, password: process.env.HH_SMB_PASS };
 var shots = process.env.HH_SHOTS || path.join(__dirname, '../../dist/e2e');
 fs.mkdirSync(shots, { recursive: true });
+// an MKV whose subtitles are only inside the file (Forced/en SRT, Romanian ASS), like the episodes on the household stick
+var embDir = path.join(MEDIA, 'Seriale', 'Incorporate', 'Season 1');
+fs.mkdirSync(embDir, { recursive: true });
+fs.copyFileSync(path.join(__dirname, '../../core/test/fixtures/subs.mkv'), path.join(embDir, 'Incorporate.S01E01.mkv'));
+// a 15-minute episode with a Romanian line every 30 s, to check that reading stays about 5 minutes ahead of the picture
+var longMkv = path.join(embDir, 'Incorporate.S01E02.mkv');
+if (!fs.existsSync(longMkv)) {
+  var srt = '', cp = require('child_process');
+  for (var q = 0; q < 30; q++) { var a0 = q * 30 + 1; srt += (q + 1) + '\n' + hms(a0) + ',000 --> ' + hms(a0 + 4) + ',000\nLinia ' + (q + 1) + ' la ' + (q * 30 + 1) + ' s\n\n'; }
+  var srtPath = path.join(shots, 'long.ro.srt'); fs.writeFileSync(srtPath, srt);
+  cp.execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=96x54:r=4:d=900', '-i', srtPath, '-map', '0', '-map', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '40',
+    '-c:s', 'srt', '-metadata:s:s:0', 'language=rum', longMkv]);
+}
+function hms(t) { return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map(function (x) { return (x < 10 ? '0' : '') + x; }).join(':'); }
 function listen(s) { return new Promise(function (r) { if (s.listening) r(); else s.on('listening', r); }); }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 var results = [];
@@ -114,7 +128,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var bSess = new core.progress.ProgressSession({ store: tvStore }, B.profileId, item, 180000);
     var bStart = await bSess.start();
     step('profile B: same episode starts at 0', bStart.resumeMs === 0, String(bStart.resumeMs));
-    // ---- skip intro (chapters in the file), subtitle size and delay, next-episode countdown, intro marks ----
+    // ---- skip intro (chapters in the file), subtitle size and delay, next-episode countdown ----
     var capKey = await page.evaluate(function () { var t = Data.lib().shows.filter(function (s) { return s.title === 'Capitole'; })[0]; return t && t.key; });
     assert.ok(capKey, 'Capitole show in library');
     await page.evaluate(function (k) { App.go('detail', { key: k }); }, capKey);
@@ -152,21 +166,6 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       card.t >= 119.5 && card.t < 124 && card.buttons === 1 && /Redă acum/.test(card.text) && /Începe în/.test(card.text) && e1 && e1.watched === true,
       'card at ' + card.t.toFixed(1) + ' s: "' + card.text.replace(/\s+/g, ' ').trim() + '"; E01 watched=' + (e1 && e1.watched) + ' (' + (e1 && e1.event) + ')');
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 1 && !v.paused; }, null, { timeout: 20000 });
-    await page.evaluate(function () { document.getElementById('video').currentTime = 30; });
-    await sleep(800);
-    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
-    await page.click('[data-act="marks"]'); await page.click('[data-m="introStart"]');
-    await sleep(6500);
-    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
-    await page.click('[data-act="marks"]');
-    await page.screenshot({ path: path.join(shots, '11-intro-marks.png') });
-    await page.click('[data-m="introEnd"]');
-    await sleep(1500);
-    var marksAll = await new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('checker')).getAll('marks');
-    var mk = Object.keys(marksAll).map(function (k) { return marksAll[k]; }).filter(function (r) { return r.titleKey === capKey; })[0];
-    var own = mk && mk.items && mk.items[capIds[1]];
-    step('intro marks: "Introul începe / se termină acum" saved on the share for the season', !!own && own.intro[0] >= 29000 && own.intro[0] < 32500 && own.intro[1] - own.intro[0] >= 5500 && mk.season === 1 && !!mk.intro,
-      own ? 'intro ' + own.intro.join('–') + ' ms, season ' + mk.season : JSON.stringify(Object.keys(marksAll)));
     if (await page.evaluate(function () { var m = document.getElementById('player-menu'); return !!m && !m.classList.contains('hidden'); })) await page.keyboard.press('Escape');
     // ---- the subtitle choice is shared through the stick: "Off" on the TV, then Romanian chosen later on the phone ----
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
@@ -184,6 +183,66 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     step('subtitles: choice saved on the stick ("Off" from the TV) and a newer choice from the phone (Romanian) wins on the next start',
       tvPref && tvPref.sub === 'off' && tvPref.titleKey === capKey && !!reopened && /Rom/.test(reopened),
       'stick after TV: ' + (tvPref && tvPref.sub) + ' (' + (tvPref && tvPref.device) + '); after phone: track "' + reopened + '"' + (reopened ? '' : ' DEBUG ' + JSON.stringify(await page.evaluate(function () { var o = {}; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (/subPref/.test(k)) o[k] = localStorage.getItem(k); } o.log = Data.lsGet('hh.diag.log', []).slice(-6).map(function (x) { return x.msg; }); o.tracks = Array.prototype.map.call(document.querySelectorAll('#video track'), function (t) { return t.label; }); return o; }))));
+    // ---- Netflix-style seeking: the controls open on the bar, right moves 10 s per press, down goes to the buttons; the icon follows play/pause ----
+    await page.evaluate(function () { document.getElementById('video').currentTime = 25; });
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return Math.abs(v.currentTime - 25) < 2 && !v.seeking && !v.paused; }, null, { timeout: 15000 });
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    var seekUi = await page.evaluate(function () { var b = document.querySelector('#osd-actions [data-act="toggle"]'); return { focus: Nav.current() && Nav.current().dataset.act, pauseIcon: !!b && /^M6 5h4/.test(b.querySelector('path').getAttribute('d')) }; });
+    var t0 = await page.evaluate(function () { return document.getElementById('video').currentTime; });
+    for (var kk = 0; kk < 5; kk++) await page.keyboard.press('ArrowRight');
+    var bubble = await page.textContent('#osd-bubble');
+    await page.screenshot({ path: path.join(shots, '12-seek-bar.png') });
+    await sleep(1600);
+    var t1 = await page.evaluate(function () { return document.getElementById('video').currentTime; });
+    await page.keyboard.press('Enter'); await sleep(400);
+    var pausedIcon = await page.evaluate(function () { var b = document.querySelector('#osd-actions [data-act="toggle"]'), v = document.getElementById('video'); return { paused: v.paused, playIcon: !!b && /^M8 5v14/.test(b.querySelector('path').getAttribute('d')) }; });
+    await page.keyboard.press('ArrowDown');
+    var downFocus = await page.evaluate(function () { return Nav.current() && Nav.current().dataset.act; });
+    step('seeking: controls open on the bar, 5 × right jumps ~50 s, down reaches the buttons; play/pause icon follows the video',
+      seekUi.focus === 'seek' && t1 - t0 >= 45 && t1 - t0 <= 58 && downFocus === 'toggle' && seekUi.pauseIcon && pausedIcon.paused && pausedIcon.playIcon,
+      'focus ' + seekUi.focus + ', bubble "' + bubble.trim() + '", ' + t0.toFixed(1) + ' → ' + t1.toFixed(1) + ' s, down → ' + downFocus + ', pause icon while playing ' + seekUi.pauseIcon + ', play icon after pausing ' + pausedIcon.playIcon);
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await page.waitForSelector('#player.hidden', { state: 'attached' });
+    // ---- subtitles inside the MKV: the TV does not hand them to apps, so the service reads them from the file ----
+    var embKey = await page.evaluate(function () { var t = Data.lib().shows.filter(function (s) { return s.title === 'Incorporate'; })[0]; return t && t.key; });
+    assert.ok(embKey, 'Incorporate show in library');
+    await page.evaluate(function (k) { App.go('detail', { key: k }); }, embKey);
+    await page.waitForSelector('[data-ep]');
+    await page.click('[data-ep]');
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return !document.getElementById('player').classList.contains('hidden') && v.readyState >= 2; }, null, { timeout: 20000 });
+    await page.evaluate(function () { var v = document.getElementById('video'); v.pause(); v.currentTime = 2.5; });
+    var roLine = await page.waitForFunction(function () { var o = document.getElementById('subs-overlay'); return /Rând doi/.test(o.textContent) && o.innerHTML; }, null, { timeout: 20000 }).then(function (h) { return h.jsonValue(); }, function () { return null; });
+    await page.screenshot({ path: path.join(shots, '13-embedded-subtitles.png') });
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    await page.click('[data-act="tracks"]');
+    var embItems = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-k="s"]'), function (el) { return el.dataset.i + ':' + el.textContent.trim(); }); });
+    var enIdx = embItems.filter(function (x) { return /^\d+:eng · /.test(x); }).map(function (x) { return x.split(':')[0]; })[0];
+    if (enIdx !== undefined) await page.click('[data-k="s"][data-i="' + enIdx + '"]');
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await page.evaluate(function () { document.getElementById('video').currentTime = 10.5; });
+    var enLine = await page.waitForFunction(function () { var o = document.getElementById('subs-overlay'); return /Second line/.test(o.textContent) && o.innerHTML; }, null, { timeout: 20000 }).then(function (h) { return h.jsonValue(); }, function () { return null; });
+    step('subtitles inside the MKV: Romanian ASS shown by default, English SRT after picking it, read from the file over DLNA',
+      !!roLine && /Stilizat<br>Rând doi/.test(roLine) && !!enLine && /Second line<br>with two rows/.test(enLine),
+      'ro: ' + roLine + '; en (' + enIdx + '): ' + enLine + '; panel: ' + embItems.join(' | ') + (roLine && enLine ? '' : ' LOG ' + JSON.stringify(await page.evaluate(function () { return Data.lsGet('hh.diag.log', []).slice(-6).map(function (x) { return x.msg; }); }))));
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await page.waitForSelector('#player.hidden', { state: 'attached' });
+    // the long episode: read in small pieces here so the 5-minute window shows; a seek past it reads there at once
+    await page.evaluate(function () { window.__hhEmbedChunk = 32768; });
+    await page.evaluate(function (k) { App.go('detail', { key: k }); }, embKey);
+    await page.waitForSelector('[data-ep]');
+    var longEp = await page.evaluate(function () { var l = document.querySelectorAll('[data-ep]'); return l[l.length - 1].dataset.ep; });
+    await page.click('[data-ep="' + longEp + '"]');
+    await page.waitForFunction(function () { var e = Player.embedded(); return e && e.resumeAt !== null; }, null, { timeout: 30000 });
+    var w1 = await page.evaluate(function () { var e = Player.embedded(), t = document.getElementById('video').currentTime; return { lines: e.lines, resumeAt: e.resumeAt, t: t, last: e.ranges[e.ranges.length - 1][1] }; });
+    await page.evaluate(function () { var v = document.getElementById('video'); v.pause(); v.currentTime = 200; });   // past the resume point: reading goes on
+    await page.waitForFunction(function () { var e = Player.embedded(); return e && e.resumeAt !== null && e.resumeAt > 300000; }, null, { timeout: 30000 });
+    var w2 = await page.evaluate(function () { var e = Player.embedded(); return { lines: e.lines, resumeAt: e.resumeAt }; });
+    await page.evaluate(function () { document.getElementById('video').currentTime = 841.5; });   // far past what is read: jump there
+    var farLine = await page.waitForFunction(function () { var o = document.getElementById('subs-overlay'); return /Linia 29 la 841/.test(o.textContent) && o.textContent; }, null, { timeout: 20000 }).then(function (h) { return h.jsonValue(); }, function () { return null; });
+    step('subtitles inside the MKV: reading stays ~5 min ahead of the picture, goes on as it plays, and a far seek reads there first',
+      w1.resumeAt >= 120000 && w1.resumeAt <= 200000 && w1.lines >= 9 && w1.lines <= 13 && w2.lines > w1.lines && !!farLine,
+      'at ' + w1.t.toFixed(0) + ' s: ' + w1.lines + ' lines, waits until ' + (w1.resumeAt / 1000).toFixed(0) + ' s; at 200 s: ' + w2.lines + ' lines, waits until ' + (w2.resumeAt / 1000).toFixed(0) + ' s; at 841 s: "' + farLine + '"');
+    await page.evaluate(function () { window.__hhEmbedChunk = 0; });
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await page.waitForSelector('#player.hidden', { state: 'attached' });
     // ---- old-session late update from the browser is refused ----

@@ -9,7 +9,7 @@ window.T = {
   discover: 'Caută automat', testShare: 'Testează accesul', name: 'Nume', avatar: 'Avatar', create: 'Creează', back: 'Înapoi',
   unmatched: 'Nepotrivit', emptyLibrary: 'Biblioteca e goală. Apasă „Rescanează biblioteca”.', scanning: 'Se scanează…',
   watched: 'Văzut', markWatched: 'Marchează ca văzut', markUnwatched: 'Marchează ca nevăzut', correct: 'Corectează titlul',
-  plainFallback: 'text simplu (stil ASS pierdut)', embeddedNotExposed: 'încorporată – televizorul nu o expune aplicațiilor',
+  plainFallback: 'text simplu (stil ASS pierdut)', embeddedNotExposed: 'încorporată – televizorul nu o expune aplicațiilor', embedded: 'încorporată', embeddedFailed: 'Subtitrarea din fișier nu a putut fi citită',
   bitmapSub: 'imagine (PGS/VobSub) – nu poate fi convertită', notOnDlna: 'Fișierul nu apare pe serverul media',
   restart: 'Repornește', startOver: 'De la început', resumeAt: 'Continuă de la', playError: 'Redarea a eșuat',
   skipIntro: 'Sari peste intro', playNow: 'Redă acum', startsIn: 'Începe în', subSize: 'Mărime', subDelay: 'Decalaj',

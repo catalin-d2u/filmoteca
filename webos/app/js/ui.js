@@ -18,13 +18,18 @@
     render();
   }
   function back(fromPlayer) {
-    if (fromPlayer) { render(true); return; }
+    if (fromPlayer) { shown = null; render(true); return; }
     if (stack.length <= 1) { if (window.webOS && webOS.platformBack) webOS.platformBack(); else if (window.PalmSystem && PalmSystem.platformBack) PalmSystem.platformBack(); return; }
     stack.pop(); render(true);
   }
+  var shown = null;
   function render(restore) {
     var top = stack[stack.length - 1]; Nav.setLayer(null);
     SCREENS[top.name](top.params);
+    // a new screen fades in (forward slides up a little, back slides down); redrawing the same screen does not
+    var id = top.name + ':' + (top.params.key || ''), el = screenEl.firstElementChild;
+    if (el && id !== shown) el.classList.add(restore ? 'screen-back' : 'screen-in');
+    shown = id;
     if (restore) Nav.restore(top.name); else Nav.first();
   }
   function titleFor(entry) {
@@ -307,19 +312,29 @@
     };
   };
 
-  Meta.onChange(function () {
+  // New artwork redraws the screen, but never while the remote is in use: that waits until 2.5 s without a key press.
+  var lastKey = 0, artTimer = null;
+  document.addEventListener('keydown', function () { lastKey = Date.now(); }, true);
+  function artworkChanged() {
+    clearTimeout(artTimer);
+    var quiet = Date.now() - lastKey;
+    if (quiet < 2500) { artTimer = setTimeout(artworkChanged, 2500 - quiet); return; }
     var top = stack[stack.length - 1]; if (!top || Player.isOpen()) return;
     if (top.name === 'home' && homeRedraw) homeRedraw();
     else if (top.name === 'detail') { Nav.remember('detail'); render(true); }
-  });
+  }
+  Meta.onChange(artworkChanged);
 
   // ---------- keys ----------
   Nav.on('key', function (e) { return Player.onKey(e); });
   Nav.on('back', function () { if (!Player.isOpen()) back(); });
 
   // ---------- boot ----------
-  window.App = { go: go, back: back, toast: toast, titleFor: titleFor };
+  /** Draws the current screen again with fresh progress, keeping the focus where it was. */
+  function refresh() { var top = stack[stack.length - 1]; if (!top) return; Nav.remember(top.name); render(true); }
+  window.App = { go: go, back: back, toast: toast, titleFor: titleFor, refresh: refresh };
   document.addEventListener('webOSRelaunch', function () { if (Player.isOpen()) return; });
+  Luna.holdService();
   Data.flushLeftovers().catch(function () {});
   setInterval(function () { if (Data.pendingCount()) Data.flushLeftovers().catch(function () {}); }, 20000);
   if (!S.dlna && !S.share) go('setup');

@@ -30,8 +30,23 @@
     if (!timeoutMs) return p;
     return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('timeout ' + uri)); }, timeoutMs); })]);
   }
+  /** Keeps the service running while the app is open (see keepAlive in the service). The bridge is held for the app's
+   *  lifetime; if the service restarts anyway, the subscription is made again. */
+  var keeper = null;
+  function holdService() {
+    if (!onTv) return;
+    try {
+      keeper = new window.PalmServiceBridge();
+      keeper.onservicecallback = function (msg) {
+        var r = {}; try { r = JSON.parse(msg); } catch (e) { /* ignore */ }
+        if (r.returnValue === false || r.subscribed === false) setTimeout(holdService, 5000);
+      };
+      keeper.call(SERVICE + 'keepAlive', JSON.stringify({ subscribe: true }));
+    } catch (e) { /* the app still works, the first call after a pause is just slower */ }
+  }
   window.Luna = {
     onTv: onTv,
+    holdService: holdService,
     svc: function (method, params, timeoutMs) { return call(SERVICE + method, params, timeoutMs || 60000); },
     call: call,
     systemInfo: function () {

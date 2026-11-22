@@ -14,24 +14,48 @@
     if (current) current.classList.remove('focus');
     current = el; el.classList.add('focus');
     if (el.tagName === 'INPUT') el.focus(); else if (document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
-    ensureVisible(el);
+    ensureVisible(el, !!(opts && opts.instant));
     if (!(opts && opts.silent) && el.dataset.onfocus && handlers.focus) handlers.focus(el);
   }
-  function ensureVisible(el) {
+  /* Rows and pages glide to the focused item instead of jumping. Each container keeps its own target, so a held arrow key
+   * keeps moving smoothly: every press re-aims the running animation from where the picture is now. */
+  var GLIDE_MS = 280;
+  function ease(t) { return 1 - Math.pow(1 - t, 3); }
+  function target(el, prop) { var a = el._glide && el._glide[prop]; return a ? a.to : el[prop]; }
+  function glide(el, prop, to, instant) {
+    var max = prop === 'scrollLeft' ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+    to = Math.max(0, Math.min(max, Math.round(to)));
+    var g = el._glide || (el._glide = {});
+    if (instant || to === el[prop]) { delete g[prop]; el[prop] = to; return; }
+    g[prop] = { from: el[prop], to: to, t0: Date.now() };
+    if (g.raf) return;
+    (function frame() {
+      var busy = false, now = Date.now();
+      ['scrollLeft', 'scrollTop'].forEach(function (k) {
+        var a = g[k]; if (!a) return;
+        var t = Math.min(1, (now - a.t0) / GLIDE_MS);
+        el[k] = Math.round(a.from + (a.to - a.from) * ease(t));
+        if (t < 1) busy = true; else delete g[k];
+      });
+      g.raf = busy ? requestAnimationFrame(frame) : 0;
+    })();
+  }
+  function ensureVisible(el, instant) {
     var track = el.closest('.row-track');
     if (track) {
-      var pad = parseInt(window.getComputedStyle(track).paddingLeft, 10) || 6;
+      var pad = parseInt(window.getComputedStyle(track).paddingLeft, 10) || 6, cur = target(track, 'scrollLeft');
       var left = el.offsetLeft - pad, right = el.offsetLeft + el.offsetWidth + pad;
-      if (left < track.scrollLeft) track.scrollLeft = left;
-      else if (right > track.scrollLeft + track.clientWidth) track.scrollLeft = right - track.clientWidth;
+      if (left < cur) glide(track, 'scrollLeft', left, instant);
+      else if (right > cur + track.clientWidth) glide(track, 'scrollLeft', right - track.clientWidth, instant);
     }
     var sc = el.closest('.scroll, .menu, .list, .episodes-wrap, .log-wrap');
     if (sc) {
-      if (el.hasAttribute('data-top')) { sc.scrollTop = 0; return; }   // hero / title buttons: show the whole picture
-      var box = el.closest('[data-vis]') || el, top = +box.getAttribute('data-vis') || 40;
-      var r = box.getBoundingClientRect(), s = sc.getBoundingClientRect();
-      if (r.top < s.top + top) sc.scrollTop -= (s.top + top - r.top);
-      else if (r.bottom > s.bottom - (+box.getAttribute('data-visb') || 40)) sc.scrollTop += (r.bottom - s.bottom + (+box.getAttribute('data-visb') || 40));
+      if (el.hasAttribute('data-top')) { glide(sc, 'scrollTop', 0, instant); return; }   // hero / title buttons: show the whole picture
+      var box = el.closest('[data-vis]') || el, top = +box.getAttribute('data-vis') || 40, bottom = +box.getAttribute('data-visb') || 40;
+      var r = box.getBoundingClientRect(), s = sc.getBoundingClientRect(), now = sc.scrollTop, cur = target(sc, 'scrollTop');
+      var y0 = r.top - s.top + now, y1 = r.bottom - s.top + now;   // position inside the scrolled content
+      if (y0 - cur < top) glide(sc, 'scrollTop', y0 - top, instant);
+      else if (y1 - cur > sc.clientHeight - bottom) glide(sc, 'scrollTop', y1 - sc.clientHeight + bottom, instant);
     }
   }
   function move(dir) {
@@ -80,7 +104,7 @@
     restore: function (screen, fallbackSelector) {
       var id = memory[screen], el = id ? rootEl().querySelector('[data-id="' + cssEsc(id) + '"]') : null;
       if (!el && fallbackSelector) el = rootEl().querySelector(fallbackSelector);
-      if (el) setFocus(el); else window.Nav.first();
+      if (el) setFocus(el, { instant: true }); else window.Nav.first();
     },
     forget: function (screen) { delete memory[screen]; }
   };

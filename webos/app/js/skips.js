@@ -1,23 +1,23 @@
-/* Intro and end-credits times on the TV (rules in core/skips.js). Marks made on any device and AniSkip answers are
- * shared through the stick (collections "marks" and "skips"); AniSkip is asked in the background, per title, for every
- * episode in the library, never when an episode starts playing. */
+/* Intro and end-credits times on the TV (rules in core/skips.js), found by the app itself: chapters in the file, then
+ * AniSkip. AniSkip answers are shared through the stick (collection "skips"); AniSkip is asked in the background, per
+ * title, for every episode in the library, never when an episode starts playing. Hand-made marks were dropped. */
 (function () {
   'use strict';
   var HH = window.HH, K = HH.skips;
-  var marks = Data.lsGet('hh.marks', {}), skips = Data.lsGet('hh.skips', {}), loaded = false, busy = false;
+  var skips = Data.lsGet('hh.skips', {}), loaded = false, busy = false;
+  try { localStorage.removeItem('hh.marks'); } catch (e) { /* ignore */ }
   var PER_PASS = 120;   // AniSkip questions per app start at most; the rest follow on the next start
 
   function shared() { return !!(Data.settings.share && Data.settings.share.host); }
   function clean(r) { var o = {}; for (var k in r) if (['hlc', 'crc', 'device', 'key', 'schema'].indexOf(k) < 0) o[k] = r[k]; return o; }
-  function save() { Data.lsSet('hh.marks', marks); Data.lsSet('hh.skips', skips); }
+  function save() { Data.lsSet('hh.skips', skips); }
   function load() {
     if (loaded || !shared()) return Promise.resolve();
-    return Promise.all([Data.store.getAll('marks'), Data.store.getAll('skips')]).then(function (r) {
+    return Data.store.getAll('skips').then(function (r) {
       loaded = true;
-      Object.keys(r[0]).forEach(function (k) { marks[k] = clean(r[0][k]); });
-      Object.keys(r[1]).forEach(function (k) { var x = r[1][k]; if (x && x.titleKey) skips[x.titleKey] = clean(x); });
+      Object.keys(r).forEach(function (k) { var x = r[k]; if (x && x.titleKey) skips[x.titleKey] = clean(x); });
       save();
-    }, function (e) { if (window.Diag) Diag.log('warn', 'intro marks not readable from the stick: ' + e.message); });
+    }, function (e) { if (window.Diag) Diag.log('warn', 'intro times not readable from the stick: ' + e.message); });
   }
 
   /** Background AniSkip lookups for anime that has a MyAnimeList id (after the artwork pass). */
@@ -47,22 +47,13 @@
     }).then(function () { busy = false; }, function () { busy = false; });
   }
 
-  function marksFor(entry) { return marks[K.marksKey(entry.titleKey, K.seasonOf(entry))] || null; }
   function aniskipFor(entry) {
     var m = Meta.get(entry.titleKey), n = K.aniskipEpisode(m, entry), rec = skips[entry.titleKey];
     return n && rec && rec.malId === m.malId && rec.eps && rec.eps[n] ? rec.eps[n].r : null;
   }
   /** {intro, credits} for an entry; chapters come from the file probe when it has them. */
   function forEntry(entry, chapters, durationMs) {
-    return K.resolve(entry, { marks: marksFor(entry), chapters: chapters, aniskip: aniskipFor(entry), durationMs: durationMs });
+    return K.resolve(entry, { marks: null, chapters: chapters, aniskip: aniskipFor(entry), durationMs: durationMs });
   }
-  /** what: "intro" ([start, end] ms), "credits" (start ms) or "clear". Saved on this TV at once, then on the stick. */
-  function mark(entry, what, value, durationMs) {
-    var key = K.marksKey(entry.titleKey, K.seasonOf(entry));
-    marks[key] = K.applyMark(marks[key], entry, what, value, durationMs); save();
-    if (!shared()) return Promise.resolve();
-    return Data.store.put('marks', key, marks[key]).then(function () {}, function (e) { if (window.Diag) Diag.log('warn', 'intro mark not saved on the stick: ' + e.message); });
-  }
-
-  window.Skips = { load: load, prefetch: prefetch, forEntry: forEntry, mark: mark, marksFor: marksFor };
+  window.Skips = { load: load, prefetch: prefetch, forEntry: forEntry };
 })();

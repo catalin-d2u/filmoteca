@@ -7,7 +7,7 @@ try { core = require('./core'); } catch (e) { core = require('../../core/src'); 
 var httpx = require('./lib/http');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.1';
+var VERSION = '0.3.2';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -71,6 +71,35 @@ var handlers = {
           res.chapters = core.mkv.probe(new Uint8Array(r3.bytes), { chaptersOnly: true }).chapters; return res;
         }, function () { return res; });
       });
+    });
+  },
+
+  /** Cluster index of an MKV (where each few seconds start in the file), so embedded subtitles can be read from the
+   *  spot being watched first. */
+  mkvCues: function (p) {
+    var off = num(p.offset, -1); if (off < 0) throw new Error('offset required');
+    return httpx.getRange(p.url, off, off + 31).then(function (h) {
+      var b = new Uint8Array(h.bytes), id = core.mkv.readVint(b, 0, true), sz = id && core.mkv.readVint(b, id.length, false);
+      if (!id || id.value !== 0x1c53bb6b || !sz || sz.unknown) throw new Error('no Cues at ' + off);
+      var total = id.length + sz.length + sz.value; if (total > 8 * 1024 * 1024) throw new Error('Cues too large');
+      return httpx.getRange(p.url, off, off + total - 1).then(function (r) { return { points: core.mkv.parseCues(new Uint8Array(r.bytes), num(p.segmentStart, 0), num(p.scale, 1000000)) }; });
+    });
+  },
+
+  /** Text of embedded MKV subtitles (SRT/ASS) in one piece of the file: the TV's player does not hand them to apps.
+   *  p: {url, size, offset, tracks:[n], ass:{n:true}, ctx, scale, bytes}. Call again from `next` until done. */
+  mkvText: function (p) {
+    var off = num(p.offset, -1), size = num(p.size, Infinity), want = (p.tracks || []).map(Number), ass = p.ass || {};
+    if (off < 0 || off >= size) return Promise.resolve({ cues: [], next: off, done: true, lastMs: null });
+    var end = Math.min(off + Math.min(num(p.bytes, 4194304), 8388608), size) - 1;
+    return httpx.getRange(p.url, off, end).then(function (r) {
+      var x = core.mkv.extractBlocks(new Uint8Array(r.bytes), off, want, p.ctx || null), k = num(p.scale, 1000000) / 1e6;
+      if (x.next <= off) throw new Error('no progress at ' + off);
+      var cues = x.blocks.map(function (bl) {
+        var start = Math.round(bl.ts * k);
+        return { track: bl.track, start: start, end: bl.dur ? start + Math.round(bl.dur * k) : null, text: core.mkv.subText(Buffer.from(bl.data).toString('utf8'), !!ass[bl.track]) };
+      }).filter(function (c) { return !!c.text; });
+      return { cues: cues, next: x.next, ctx: x.ctx, done: x.next >= size, lastMs: typeof x.ctx.ts === 'number' ? Math.round(x.ctx.ts * k) : null };
     });
   },
 
@@ -171,12 +200,33 @@ function wrap(name) {
   };
 }
 
+/* webOS stops a JS service that has been idle for a few seconds; the next call then waits for Node to start again and
+ * for a new login on the share, which felt like a slow remote after leaving the TV alone. While the app is open it holds
+ * a "keepAlive" subscription, and the service stays up; when the app closes, the subscription ends and so does that. */
+function keepAlive(service) {
+  var subs = {}, activity = null;
+  function count() { return Object.keys(subs).length; }
+  service.register('keepAlive', function (message) {
+    if (message.isSubscription) {
+      subs[message.uniqueToken] = message;
+      if (!activity && service.activityManager) {
+        try { service.activityManager.create('hhKeepAlive', function (a) { activity = a; }); } catch (e) { /* older firmware: the subscription alone */ }
+      }
+    }
+    message.respond({ returnValue: true, subscribed: !!message.isSubscription, version: VERSION });
+  }, function (message) {
+    delete subs[message.uniqueToken];
+    if (!count() && activity) { try { service.activityManager.complete(activity, function () {}); } catch (e) { /* ignore */ } activity = null; }
+  });
+}
+
 if (require.main === module || process.env.HH_SERVICE_TEST !== '1') {
   var Service;
   try { Service = require('webos-service'); } catch (e) { Service = null; }
   if (Service) {
     var service = new Service('com.household.player.service');
     Object.keys(handlers).forEach(function (n) { service.register(n, wrap(n)); });
+    keepAlive(service);
   }
 }
-module.exports = { handlers: handlers, wrap: wrap, sniff: sniff };
+module.exports = { handlers: handlers, wrap: wrap, sniff: sniff, keepAlive: keepAlive };

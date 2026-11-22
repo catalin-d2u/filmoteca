@@ -9,9 +9,10 @@
     Colour: 0x55b0, BitsPerChannel: 0x55b2, Transfer: 0x55ba, Audio: 0xe1, Channels: 0x9f, BitDepth: 0x6264,
     BlockAdditionMapping: 0x41e4, BlockAddIDType: 0x41e7, Cluster: 0x1f43b675, DocType: 0x4282,
     Chapters: 0x1043a770, EditionEntry: 0x45b9, ChapterAtom: 0xb6, ChapterTimeStart: 0x91, ChapterTimeEnd: 0x92, ChapterFlagHidden: 0x98,
-    ChapterDisplay: 0x80, ChapString: 0x85 };
+    ChapterDisplay: 0x80, ChapString: 0x85, Info: 0x1549a966, TimestampScale: 0x2ad7b1, Cues: 0x1c53bb6b, CuePoint: 0xbb, CueTime: 0xb3,
+    CueTrackPositions: 0xb7, CueClusterPosition: 0xf1, Timestamp: 0xe7, SimpleBlock: 0xa3, BlockGroup: 0xa0, Block: 0xa1, BlockDuration: 0x9b };
   var MASTER = [IDS.Segment, IDS.SeekHead, IDS.Seek, IDS.Tracks, IDS.TrackEntry, IDS.Video, IDS.Colour, IDS.Audio, IDS.BlockAdditionMapping, IDS.EBML,
-    IDS.Chapters, IDS.EditionEntry, IDS.ChapterAtom, IDS.ChapterDisplay];
+    IDS.Chapters, IDS.EditionEntry, IDS.ChapterAtom, IDS.ChapterDisplay, IDS.Info, IDS.Cues, IDS.CuePoint, IDS.CueTrackPositions];
 
   function readVint(b, o, keepMarker) {
     var first = b[o]; if (first === undefined) return null;
@@ -54,16 +55,19 @@
     var tracksOnly = opts && (opts.tracksOnly || opts.chaptersOnly);
     if (!tracksOnly && uint(b, 0, 4) !== IDS.EBML) return { container: null, error: 'not EBML' };
     var res = { container: 'matroska', docType: null, tracks: [], complete: false, chapters: null }, cur = null, sub = null, segStart = null, tracksPos = null, seek = null;
-    var chaptersPos = null, editions = 0, chap = null;
+    var chaptersPos = null, editions = 0, chap = null, cuesPos = null;
+    res.timestampScale = 1000000;
     walk(b, 0, b.length, function (id, ds, size) {
       switch (id) {
         case IDS.EBML: return true;
         case IDS.DocType: res.docType = str(b, ds, size); if (res.docType === 'webm') res.container = 'webm'; return false;
-        case IDS.Segment: segStart = ds; return true;
+        case IDS.Segment: segStart = ds; res.segmentStart = ds; return true;
+        case IDS.Info: return true;
+        case IDS.TimestampScale: res.timestampScale = uint(b, ds, size) || 1000000; return false;
         case IDS.SeekHead: case IDS.Tracks: if (id === IDS.Tracks) res.complete = ds + size <= b.length; return true;
         case IDS.Seek: seek = {}; return true;
         case IDS.SeekID: seek.id = uint(b, ds, size); return false;
-        case IDS.SeekPosition: seek.pos = uint(b, ds, size); if (seek.id === IDS.Tracks) tracksPos = seek.pos; if (seek.id === IDS.Chapters) chaptersPos = seek.pos; return false;
+        case IDS.SeekPosition: seek.pos = uint(b, ds, size); if (seek.id === IDS.Tracks) tracksPos = seek.pos; if (seek.id === IDS.Chapters) chaptersPos = seek.pos; if (seek.id === IDS.Cues) cuesPos = seek.pos; return false;
         case IDS.Chapters: res.chapters = res.chapters || []; return true;
         case IDS.EditionEntry: editions++; return editions === 1;
         case IDS.ChapterAtom: chap = { start: 0, end: null, name: null, hidden: false }; res.chapters.push(chap); return true;
@@ -104,8 +108,74 @@
     if (!res.tracks.length && tracksPos !== null && segStart !== null) res.needOffset = segStart + tracksPos;
     if (res.chapters) res.chapters = res.chapters.filter(function (c) { return !c.hidden; }).map(function (c) { return { start: c.start, end: c.end, name: c.name }; });
     else if (chaptersPos !== null && segStart !== null) res.chaptersOffset = segStart + chaptersPos;
+    if (cuesPos !== null && segStart !== null) res.cuesOffset = segStart + cuesPos;
     return res;
   }
-  var api = { probe: probe, readVint: readVint, CODEC_NAMES: CODEC_NAMES };
+
+  /** The Cues element (bytes start at its ID) -> [{ms, pos}]: where each indexed cluster starts in the file. */
+  function parseCues(b, segStart, scale) {
+    var out = [], pt = null, k = (scale || 1000000) / 1e6;
+    walk(b, 0, b.length, function (id, ds, size) {
+      if (id === IDS.Cues || id === IDS.CueTrackPositions) return true;
+      if (id === IDS.CuePoint) { pt = { ms: 0, pos: null }; out.push(pt); return true; }
+      if (id === IDS.CueTime && pt) { pt.ms = Math.round(uint(b, ds, size) * k); return false; }
+      if (id === IDS.CueClusterPosition && pt && pt.pos === null) { pt.pos = segStart + uint(b, ds, size); return false; }
+      return false;
+    });
+    return out.filter(function (p) { return p.pos !== null; }).sort(function (a, c) { return a.ms - c.ms; });
+  }
+
+  function blockHead(b, o, end) {
+    var tn = readVint(b, o, false); if (!tn || o + tn.length + 3 > Math.min(end, b.length)) return null;
+    var rel = b[o + tn.length] * 256 + b[o + tn.length + 1]; if (rel >= 0x8000) rel -= 0x10000;
+    return { track: tn.value, rel: rel, flags: b[o + tn.length + 2], data: o + tn.length + 3 };
+  }
+  /**
+   * Subtitle blocks of the wanted tracks in a piece of the file (b starts at file offset `base`), for subtitles the TV's
+   * player keeps to itself. Everything else (video, audio, fonts, tags) is skipped by its size. Returns
+   * {blocks:[{track, ts, dur, data}], next, ctx}: `next` is where to continue (a block cut by the end of the piece is read
+   * again from its start) and ctx carries the cluster timestamp into the next call. ts and dur are in TimestampScale units.
+   */
+  function extractBlocks(b, base, tracks, ctx) {
+    var want = {}; (tracks || []).forEach(function (n) { want[n] = 1; });
+    var out = [], o = 0, ts = ctx && typeof ctx.ts === 'number' ? ctx.ts : null;
+    while (o < b.length) {
+      var id = readVint(b, o, true); if (!id) break;
+      var sz = readVint(b, o + id.length, false); if (!sz) break;
+      var ds = o + id.length + sz.length, v = id.value;
+      if (v === IDS.Segment || v === IDS.Cluster) { if (v === IDS.Cluster) ts = null; o = ds; continue; }
+      if (sz.unknown) { o = ds; continue; }
+      var end = ds + sz.value, full = end <= b.length;
+      if (v === IDS.Timestamp) { if (!full) break; ts = uint(b, ds, sz.value); o = end; continue; }
+      if (v === IDS.SimpleBlock || v === IDS.BlockGroup) {
+        var bh = null, dur = null, bend = end;
+        if (v === IDS.SimpleBlock) bh = blockHead(b, ds, end);
+        else {
+          for (var p = ds, gEnd = Math.min(end, b.length); p < gEnd;) {
+            var cid = readVint(b, p, true); if (!cid) break;
+            var csz = readVint(b, p + cid.length, false); if (!csz) break;
+            var cds = p + cid.length + csz.length;
+            if (cid.value === IDS.Block) { bh = blockHead(b, cds, cds + csz.value); bend = cds + csz.value; }
+            else if (cid.value === IDS.BlockDuration && cds + csz.value <= b.length) dur = uint(b, cds, csz.value);
+            p = cds + csz.value;
+          }
+        }
+        if (!bh) break;                                  // header not in this piece yet
+        if (!want[bh.track]) { o = end; continue; }      // video/audio: skip, even past the end of the piece
+        if (!full) break;                                // a wanted block cut by the end: read it again
+        if (!((bh.flags >> 1) & 3) && ts !== null) out.push({ track: bh.track, ts: ts + bh.rel, dur: dur, data: b.subarray(bh.data, bend) });
+        o = end; continue;
+      }
+      o = end;                                           // SeekHead, Info, Tracks, Attachments, Cues, Tags, cluster extras
+    }
+    return { blocks: out, next: base + o, ctx: { ts: ts } };
+  }
+  /** Block text -> what to show: ASS events keep only their text field, without override tags. */
+  function subText(s, ass) {
+    s = String(s || '');
+    if (ass) { var parts = s.split(','); if (parts.length >= 9) s = parts.slice(8).join(','); s = s.replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' '); }
+    return s.replace(/\r/g, '').trim();
+  }
+  var api = { probe: probe, readVint: readVint, parseCues: parseCues, extractBlocks: extractBlocks, subText: subText, CODEC_NAMES: CODEC_NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else { g.HH = g.HH || {}; g.HH.mkv = api; }
 })(this);

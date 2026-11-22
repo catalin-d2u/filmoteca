@@ -106,12 +106,12 @@ Calea LG este trimiterea aplicației prin **LG Seller Lounge** (seller.lgappstv.
 
 ## 6. Instalarea aplicației pe televizoare
 
-`.ipk`-ul este deja construit: `com.household.player_0.3.1_all.ipk` **[verificat: împachetare]**. Îl poți instala direct:
+`.ipk`-ul este deja construit: `com.household.player_0.3.2_all.ipk` **[verificat: împachetare]**. Îl poți instala direct:
 
 ```powershell
-ares-install --device tv-oled .\com.household.player_0.3.1_all.ipk
+ares-install --device tv-oled .\com.household.player_0.3.2_all.ipk
 ares-launch  --device tv-oled com.household.player
-ares-install --device tv-qned .\com.household.player_0.3.1_all.ipk
+ares-install --device tv-qned .\com.household.player_0.3.2_all.ipk
 ```
 
 Sau îl reconstruiești din sursă și îl instalezi într-un singur pas:
@@ -129,7 +129,7 @@ Aplicația apare ca **Filmoteca**. Odată instalată, merge **fără laptop** ș
 3. **Testează accesul**, apoi **Salvează**. Televizorul scrie adresa DLNA în `HouseholdPlayer\config\dlna`, ca iPhone-ul și iPad-ul să o preia singure.
 4. **Profil nou** → nume și avatar. Apoi **Rescanează biblioteca**.
 
-Telecomanda: săgețile mută selecția, **OK** alege, **Înapoi** revine. În player: **OK** pune pauză sau pornește redarea, **stânga/dreapta** derulează cu 10 s, **⏪/⏩** cu 30 s, iar **sus/jos** afișează meniul (subtitrări, audio, de la început, episodul următor).
+Telecomanda: săgețile mută selecția, **OK** alege, **Înapoi** revine. În player, ca la Netflix: orice săgeată aduce bara de progres; **stânga/dreapta** derulează (ținut apăsat, tot mai repede), **OK** pune pauză sau pornește, **jos** duce la butoane (subtitrări, audio, de la început, episodul următor), iar **⏪/⏩** sar 30 s.
 
 ## 7. iPhone și iPad (fără Mac)
 
@@ -162,7 +162,7 @@ La prima pornire, iOS întreabă dacă aplicația poate accesa **rețeaua local�
 | Televizorul nu poate scrie pe SMB (router doar SMB1 sau alt răspuns neobișnuit) | televizorul nu salvează progresul pe stick, deci iPhone-ul nu poate continua de unde ai rămas la TV | încerc FTP local (`ftp://tplinkwifi.net`, același cont, tot doar în `HouseholdPlayer`) |
 | Nici SMB, nici FTP nu merg de pe televizor | redarea merge, dar continuarea TV → iPhone nu. iPhone → TV merge doar dacă televizorul poate măcar citi | **singura rezervă practică** ar fi o sincronizare opțională prin internet, doar pentru profiluri și marcaje. **Nu o adopt fără decizia ta.** Video-urile rămân oricum pe stick. |
 | DLNA nu permite derularea (fără HTTP Range) | nu poți continua de la mijloc pe televizor | raportul probei arată asta. Atunci caut altă cale de redare pe televizor |
-| Subtitrare încorporată invizibilă pe TV | webOS nu expune toate pistele încorporate aplicațiilor | folosește un fișier `.srt` alăturat (convertit automat în WebVTT). În meniu, pistele PGS/VobSub sunt marcate „imagine – nu poate fi convertită” |
+| Subtitrare încorporată invizibilă pe TV | webOS nu dă aplicațiilor pistele din MKV | de la 0.3.2 aplicația citește singură pistele text (SRT, ASS) din fișier; sunt marcate „încorporată”. Pistele PGS/VobSub (imagine) tot nu se pot afișa: folosește un `.srt` alăturat |
 
 Fără internet: biblioteca, progresul și redarea merg normal. Lipsesc doar metadatele TMDB noi; cele deja descărcate rămân în cache (etapa următoare).
 
