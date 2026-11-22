@@ -50,6 +50,13 @@ struct CardButtonStyle: ButtonStyle {
     }
 }
 
+/// Dark frosted capsule for labels that float over artwork.
+struct GlassCapsule: View {
+    var body: some View {
+        Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(.black.opacity(0.45))).environment(\.colorScheme, .dark)
+    }
+}
+
 /// Placeholder art while an image loads or when none exists: a tinted gradient with the title.
 struct ArtPlaceholder: View {
     let title: String

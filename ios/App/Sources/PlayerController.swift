@@ -24,11 +24,16 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var targetMs: Int64 = 0, startWall = Date(), sampled = false, closing = false, programmaticSeek = false
     private weak var model: AppModel?
     private var entry: Entry?
+    /// Subtitle choice remembered per profile and title, so every new episode starts with it (else Romanian when there is one).
+    private var subPrefKey: String?
+    private var userPickedSub = false
+    private var rememberedSub: String? { subPrefKey.flatMap { UserDefaults.standard.string(forKey: $0) } }
 
     func open(_ e: Entry, model m: AppModel, fromStart: Bool) async {
         model = m; entry = e; closing = false; sampled = false; ended = false; startWall = Date()
-        audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0
+        audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
         guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = "Neconectat"; return }
+        subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         let s = try? ProgressSession(store: store, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
         session = s
         let key = pid + "|" + e.id
@@ -49,8 +54,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         player.play()
     }
     private func attachSidecars(_ e: Entry, adapter: SMBShareAdapter) async {
-        let prefs = ["ro", "en"]
-        let pick = Subtitles.pickDefault(e.file.subtitles, prefs: prefs)
+        let pick = Subtitles.pickSidecar(e.file.subtitles, remembered: rememberedSub)
         for (i, t) in e.file.subtitles.enumerated() where t.kind != "bitmap" {
             let path = (t.dir.map { $0.isEmpty ? "" : $0 + "/" } ?? "") + t.name
             guard let raw = try? await adapter.read(path) else { continue }
@@ -99,6 +103,16 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         subtitleTracks = zip(player.videoSubTitlesIndexes as? [NSNumber] ?? [], player.videoSubTitlesNames as? [String] ?? [])
             .map { Track(id: $0.int32Value, name: $0.int32Value < 0 ? "Dezactivate" : Self.prettyTrack($1)) }
         currentAudio = player.currentAudioTrackIndex; currentSub = player.currentVideoSubTitleIndex
+        applyDefaultSubtitle()
+    }
+    /// Embedded tracks and sidecars show up a moment after playback starts, so this runs each time the list changes,
+    /// until the viewer picks a track themselves.
+    private func applyDefaultSubtitle() {
+        guard !userPickedSub, !subtitleTracks.isEmpty,
+              let want = Subtitles.chooseTrack(subtitleTracks.map { (id: $0.id, name: $0.name) }, remembered: rememberedSub),
+              want != currentSub, subtitleTracks.contains(where: { $0.id == want }) || want < 0 else { return }
+        player.currentVideoSubTitleIndex = want
+        currentSub = want
     }
     static func prettyTrack(_ s: String) -> String {
         // sidecar slaves can show up under their file name, which is the track label plus the format
@@ -122,7 +136,10 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     func startOver() { seek(to: 0, save: false); Task { try? await session?.startOver() } }
     func setAudio(_ i: Int32) { player.currentAudioTrackIndex = i; currentAudio = i }
-    func setSubtitle(_ i: Int32) { player.currentVideoSubTitleIndex = i; currentSub = i }
+    func setSubtitle(_ i: Int32) {
+        player.currentVideoSubTitleIndex = i; currentSub = i; userPickedSub = true
+        if let k = subPrefKey { UserDefaults.standard.set(Subtitles.preference(forTrackId: i, name: subtitleTracks.first { $0.id == i }?.name ?? ""), forKey: k) }
+    }
     func background() { if player.isPlaying { player.pause() }; Task { try? await session?.background(Int64(player.time.intValue)) } }
     func foreground() { Task { if let r = try? await session?.refresh(), r.changed, !player.isPlaying { seek(to: r.resumeMs, save: false) } } }
     func close() async {

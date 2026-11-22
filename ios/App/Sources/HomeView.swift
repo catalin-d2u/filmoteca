@@ -101,11 +101,11 @@ struct HomeView: View {
 
     var header: some View {
         HStack(spacing: 14) {
-            Text("FILMOTECA").font(.system(size: 20, weight: .black)).tracking(2.5).foregroundStyle(Theme.accent)
+            brand
             Spacer()
             if scanning || meta.busy {
-                HStack(spacing: 6) { ProgressView().tint(.white); Text(scanning ? scanText : "Imagini…").font(.caption) }
-                    .padding(.horizontal, 10).padding(.vertical, 6).background(.black.opacity(0.45), in: Capsule())
+                HStack(spacing: 6) { ProgressView().tint(.white); Text(scanning ? scanText : "Imagini…").font(.caption).lineLimit(1) }
+                    .padding(.horizontal, 12).frame(height: 32).background { GlassCapsule() }
             }
             Menu {
                 Button { model.profile = nil } label: { Label("Schimbă profilul", systemImage: "person.2") }
@@ -118,10 +118,27 @@ struct HomeView: View {
                     .font(.system(size: 20))
                     .frame(width: 38, height: 38)
                     .background(color(model.profile?["color"] as? String), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.28), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
             }
         }
-        .padding(.horizontal, 18).padding(.bottom, 10)
-        .background(LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+        .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 14)
+        .background(LinearGradient(stops: [.init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.45), location: 0.6), .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+    }
+
+    /// The name sits on a dark frosted pill with a thin amber edge, so it stays readable over any artwork.
+    var brand: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "play.rectangle.fill").font(.system(size: 14, weight: .bold))
+            Text("FILMOTECA").font(.system(size: 16, weight: .black)).tracking(2.4)
+        }
+        .foregroundStyle(Theme.accent)
+        .padding(.horizontal, 14).frame(height: 38)
+        .background { GlassCapsule() }
+        .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.4), lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 10, y: 3)
+        .accessibilityAddTraits(.isHeader)
     }
 
     var emptyState: some View {

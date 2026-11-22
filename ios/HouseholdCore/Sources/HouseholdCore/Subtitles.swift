@@ -56,6 +56,46 @@ public enum Subtitles {
         return nil
     }
 
+    // MARK: choosing a track in the player
+    /// Language of a track as the player names it: "Romanian", "Track 2 - [Română]", "rum", "Română · stilizate", "eng (SDH)".
+    /// Whole words win over two-letter codes, so "Subtitrare de Ion" is not taken as German.
+    public static func langOfTrackName(_ name: String) -> String? {
+        let words = name.lowercased().precomposedStringWithCanonicalMapping.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
+        for w in words where w.count >= 3 { if let l = langOf(w) { return l } }
+        for w in words where w.count == 2 { if let l = langOf(w) { return l } }
+        return nil
+    }
+    public static func isForcedTrackName(_ name: String) -> Bool {
+        let n = name.lowercased().precomposedStringWithCanonicalMapping
+        return n.contains("forced") || n.contains("forțate") || n.contains("fortate")
+    }
+    /// What to remember after the viewer picks a subtitle track: "off", a language code ("ro"), or "name:<track name>" when the language is unknown.
+    public static func preference(forTrackId id: Int32, name: String) -> String {
+        if id < 0 { return "off" }
+        return langOfTrackName(name) ?? ("name:" + name)
+    }
+    /// The subtitle track to turn on. `remembered` is what the viewer chose earlier for this title (see `preference`),
+    /// then `prefs` are tried in order. Returns -1 to turn subtitles off, a track id, or nil to leave the player's own choice.
+    public static func chooseTrack(_ tracks: [(id: Int32, name: String)], remembered: String?, prefs: [String] = ["ro"]) -> Int32? {
+        let real = tracks.filter { $0.id >= 0 }
+        if remembered == "off" { return -1 }
+        if let r = remembered, r.hasPrefix("name:"), let t = real.first(where: { $0.name == String(r.dropFirst(5)) }) { return t.id }
+        var order = [String]()
+        for l in [remembered].compactMap({ $0 }) + prefs where !l.hasPrefix("name:") && !order.contains(l) { order.append(l) }
+        for l in order {
+            let same = real.filter { langOfTrackName($0.name) == l }
+            if let t = same.first(where: { !isForcedTrackName($0.name) }) { return t.id }
+        }
+        return nil
+    }
+    /// The sidecar file to load as the active one, following the same rules (remembered choice first, then Romanian, then English).
+    public static func pickSidecar(_ tracks: [SubtitleTrack], remembered: String?) -> Int? {
+        if remembered == "off" { return nil }
+        var prefs = ["ro", "en"]
+        if let r = remembered, langs.contains(where: { $0.0 == r }) { prefs.removeAll { $0 == r }; prefs.insert(r, at: 0) }
+        return pickDefault(tracks, prefs: prefs)
+    }
+
     // MARK: decoding
     public static func decode(_ data: Data, hintLang: String? = nil) -> (text: String, encoding: String) {
         let b = [UInt8](data)
