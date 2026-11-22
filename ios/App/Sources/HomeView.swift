@@ -93,7 +93,7 @@ struct HomeView: View {
             guard AppModel.isDemo, let screen = AppModel.demoScreen else { return }
             try? await Task.sleep(for: .seconds(6))
             if screen == "detail" { demoDetail = model.library.titles.values.first { $0.title == "Bleach" } }
-            if ["player", "tracks", "upnext"].contains(screen) { demoPlayer = model.library.byItem["f1_demo0"] }
+            if ["player", "tracks", "upnext"].contains(screen) || screen.hasPrefix("subsize") { demoPlayer = model.library.byItem["f1_demo0"] }
         }
         .navigationDestination(item: $demoDetail) { t in TitleDetailView(title: t) }
         .navigationDestination(item: $demoPlayer) { e in PlayerView(entry: e, fromStart: false) }

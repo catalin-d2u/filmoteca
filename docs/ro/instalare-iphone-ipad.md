@@ -52,7 +52,9 @@ Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
 
 - Cât rulează introul, apare butonul alb **Sari peste intro** în dreapta-jos. Îl apeși dacă vrei, altfel introul merge mai departe.
 - La genericul de final apare cardul **Episodul următor** cu **Redă acum** și o numărătoare de 10 secunde. La zero pornește singur episodul următor, iar cel curent se marchează ca văzut. **X** închide cardul. După 3 episoade pornite singure fără să atingi ecranul, cardul așteaptă să apeși tu.
-- În **Audio și subtitrări** reglezi **Mărimea** (A− / A+) și **Decalajul** subtitrării, în pași de 0,5 s (**+** = apare mai târziu). Subtitrările cu stil (ASS, des la anime) își păstrează mărimea lor.
+- Subtitrarea în română pornește singură când există, altfel cea în engleză. Ce alegi tu (inclusiv **Dezactivate**) se salvează pe stick pentru serialul respectiv, deci telefonul, tableta și televizoarele pornesc următorul episod cu aceeași subtitrare.
+- Dacă te oprești sau ieși din aplicație înainte de ultimele 30 de secunde, episodul **nu** se marchează ca văzut și continuă de unde ai rămas, chiar dacă erai în genericul de final.
+- În **Audio și subtitrări** reglezi **Mărimea** (A− / A+) și **Decalajul** subtitrării, în pași de 0,5 s (**+** = apare mai târziu). Fiecare dispozitiv își ține mărimea lui: la început e 80% pe telefon și 70% pe tabletă. La o mărime nouă imaginea se oprește cam o secundă și filmul continuă din același loc, cu aceeași subtitrare. Subtitrările cu stil (ASS, des la anime) își păstrează mărimea lor.
 - Butonul **Intro** marchează unde începe și unde se termină introul, și unde începe genericul de final, când fișierul nu are capitole și AniSkip nu știe serialul. Marcajul se salvează pe stick și merge pentru tot sezonul, pe toate dispozitivele.
 
 ## Dacă ceva nu merge

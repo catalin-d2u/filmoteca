@@ -7,7 +7,7 @@ try { core = require('./core'); } catch (e) { core = require('../../core/src'); 
 var httpx = require('./lib/http');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.0';
+var VERSION = '0.3.1';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {

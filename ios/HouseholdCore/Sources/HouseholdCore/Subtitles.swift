@@ -76,7 +76,7 @@ public enum Subtitles {
     }
     /// The subtitle track to turn on. `remembered` is what the viewer chose earlier for this title (see `preference`),
     /// then `prefs` are tried in order. Returns -1 to turn subtitles off, a track id, or nil to leave the player's own choice.
-    public static func chooseTrack(_ tracks: [(id: Int32, name: String)], remembered: String?, prefs: [String] = ["ro"]) -> Int32? {
+    public static func chooseTrack(_ tracks: [(id: Int32, name: String)], remembered: String?, prefs: [String] = ["ro", "en"]) -> Int32? {
         let real = tracks.filter { $0.id >= 0 }
         if remembered == "off" { return -1 }
         if let r = remembered, r.hasPrefix("name:"), let t = real.first(where: { $0.name == String(r.dropFirst(5)) }) { return t.id }
@@ -88,6 +88,12 @@ public enum Subtitles {
         }
         return nil
     }
+    /// The choice for a title is shared through the stick (collection prefs/<profileId>), same keys as core/src/subtitles.js.
+    public static func prefCollection(_ profileId: String) throws -> String {
+        guard profileId.range(of: "^[a-z0-9]{4,32}$", options: .regularExpression) != nil else { throw CoreError.invalid("bad profileId") }
+        return "prefs/" + profileId
+    }
+    public static func prefKey(_ titleKey: String) -> String { "u" + String(SHA256Hasher.hex(titleKey).prefix(24)) }
     /// The sidecar file to load as the active one, following the same rules (remembered choice first, then Romanian, then English).
     public static func pickSidecar(_ tracks: [SubtitleTrack], remembered: String?) -> Int? {
         if remembered == "off" { return nil }

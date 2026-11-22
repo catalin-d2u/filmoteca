@@ -7,9 +7,10 @@ public enum ProgressRules {
         guard profileId.range(of: "^[a-z0-9]{4,32}$", options: .regularExpression) != nil else { throw CoreError.invalid("bad profileId") }
         return "progress/" + profileId
     }
+    /// Watched only in the last 30 s (or last 5% of a short clip); see core/src/progress.js.
     public static func isWatched(_ pos: Int64, _ dur: Int64) -> Bool {
         guard dur > 0 else { return false }
-        return Double(pos) >= Double(dur) * 0.92 || Double(dur - pos) <= min(60_000, Double(dur) * 0.08)
+        return Double(dur - pos) <= min(30_000, Double(dur) * 0.05)
     }
     public static func resumePoint(_ rec: Record?) -> Int64 {
         guard let r = rec, (r["watched"] as? Bool) != true else { return 0 }

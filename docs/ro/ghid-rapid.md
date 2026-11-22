@@ -106,12 +106,12 @@ Calea LG este trimiterea aplicației prin **LG Seller Lounge** (seller.lgappstv.
 
 ## 6. Instalarea aplicației pe televizoare
 
-`.ipk`-ul este deja construit: `com.household.player_0.3.0_all.ipk` **[verificat: împachetare]**. Îl poți instala direct:
+`.ipk`-ul este deja construit: `com.household.player_0.3.1_all.ipk` **[verificat: împachetare]**. Îl poți instala direct:
 
 ```powershell
-ares-install --device tv-oled .\com.household.player_0.3.0_all.ipk
+ares-install --device tv-oled .\com.household.player_0.3.1_all.ipk
 ares-launch  --device tv-oled com.household.player
-ares-install --device tv-qned .\com.household.player_0.3.0_all.ipk
+ares-install --device tv-qned .\com.household.player_0.3.1_all.ipk
 ```
 
 Sau îl reconstruiești din sursă și îl instalezi într-un singur pas:

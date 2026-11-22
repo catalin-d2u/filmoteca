@@ -19,9 +19,14 @@ final class SubtitleChoiceTests: XCTestCase {
     func testRomanianByDefaultSkippingForced() {
         XCTAssertEqual(Subtitles.chooseTrack(tracks, remembered: nil), 4)
     }
-    func testNoRomanianLeavesPlayerChoice() {
-        XCTAssertNil(Subtitles.chooseTrack([(-1, "Dezactivate"), (2, "English")], remembered: nil))
+    func testEnglishWhenNoRomanian() {
+        XCTAssertEqual(Subtitles.chooseTrack([(-1, "Dezactivate"), (2, "English"), (3, "English (Forced)")], remembered: nil), 2)
+        XCTAssertNil(Subtitles.chooseTrack([(-1, "Dezactivate"), (4, "Français")], remembered: nil))
         XCTAssertNil(Subtitles.chooseTrack([], remembered: nil))
+    }
+    func testSharedPreferenceKeysMatchJavaScript() {
+        XCTAssertEqual(Subtitles.prefKey("anime:fairy tail"), "u048962be237052a4984ab38f")   // node: subtitles.prefKey('anime:fairy tail')
+        XCTAssertEqual(try Subtitles.prefCollection("profilea"), "prefs/profilea")
     }
     func testRememberedChoiceWins() {
         XCTAssertEqual(Subtitles.chooseTrack(tracks, remembered: "en"), 2)

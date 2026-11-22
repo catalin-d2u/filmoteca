@@ -91,6 +91,21 @@
     if (!track) return 'off';
     return track.lang || langOfTrackName(track.label || track.name) || 'name:' + (track.label || track.name || '');
   }
+  /** The subtitle choice for a title is shared through the stick (collection prefs/<profileId>, one key per title),
+   *  so the phone, the tablet and the TVs all start the next episode with it. Body: { titleKey, sub, at }. */
+  function prefCollection(profileId) {
+    if (!/^[a-z0-9]{4,32}$/.test(profileId)) throw new Error('bad profileId');
+    return 'prefs/' + profileId;
+  }
+  function prefKey(titleKey) { var sha = isNode ? require('./sha256') : g.HH.sha256; return 'u' + sha.sha256Hex(String(titleKey || '')).slice(0, 24); }
+  /** The newer of two saved choices ({sub, at}); a plain string is an older local copy. */
+  function newerPref(a, b) {
+    if (typeof a === 'string') a = { sub: a, at: 0 };
+    if (typeof b === 'string') b = { sub: b, at: 0 };
+    if (!a || !a.sub) return b && b.sub ? b : null;
+    if (!b || !b.sub) return a;
+    return (b.at || 0) > (a.at || 0) ? b : a;
+  }
   /** Track to turn on: the choice remembered for this title first, then prefs in order. Returns an index, or -1 for off.
    *  tracks: [{lang?, label, kind?, flags?, disabled?}] */
   function chooseTrack(tracks, remembered, prefs) {
@@ -266,7 +281,7 @@
   }
 
   var api = { findSidecars: findSidecars, pickDefault: pickDefault, langOf: langOf, langOfTrackName: langOfTrackName, isForcedTrackName: isForcedTrackName,
-    preference: preference, chooseTrack: chooseTrack, decodeText: decodeText, fixRomanianCedilla: fixRomanianCedilla,
+    preference: preference, chooseTrack: chooseTrack, prefCollection: prefCollection, prefKey: prefKey, newerPref: newerPref, decodeText: decodeText, fixRomanianCedilla: fixRomanianCedilla,
     parseSrt: parseSrt, parseAss: parseAss, parseVtt: parseVtt, toVtt: toVtt, convert: convert, activeCues: activeCues,
     parseTime: parseTime, fmtVtt: fmtVtt, SUB_EXT: SUB_EXT, kindOf: kindOf };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.subtitles = api; }

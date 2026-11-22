@@ -98,3 +98,14 @@ test('subtitles: Romanian by default, remembered choice per title wins', functio
   assert.strictEqual(S.langOfTrackName('Track 2 - [Romanian]'), 'ro'); assert.strictEqual(S.langOfTrackName('Subtitrare de Ion - [Romanian]'), 'ro');
   assert.strictEqual(S.langOfTrackName('Track 1'), null);
 });
+
+test('subtitles: English when there is no Romanian; the choice is shared per profile and title', function () {
+  assert.strictEqual(S.chooseTrack([{ label: 'English (Forced)', lang: 'en', kind: 'text', flags: ['forced'] }, { label: 'English', lang: 'en', kind: 'text', flags: [] }], null), 1);
+  assert.strictEqual(S.chooseTrack([{ label: 'Français', lang: 'fr', kind: 'text', flags: [] }], null), -1);
+  assert.strictEqual(S.prefCollection('profilea'), 'prefs/profilea');
+  assert.throws(function () { S.prefCollection('../x'); });
+  assert.strictEqual(S.prefKey('anime:fairy tail'), 'u048962be237052a4984ab38f');   // same value in SubtitleChoiceTests.swift
+  assert.deepStrictEqual(S.newerPref('ro', { sub: 'en', at: 5 }), { sub: 'en', at: 5 }, 'any shared choice beats an old local string');
+  assert.deepStrictEqual(S.newerPref({ sub: 'off', at: 9 }, { sub: 'en', at: 5 }), { sub: 'off', at: 9 });
+  assert.strictEqual(S.newerPref(null, null), null);
+});

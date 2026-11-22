@@ -25,6 +25,8 @@
       subToken: 0, userPickedSub: false, subPrefKey: 'hh.subPref.' + p.profileId + '.' + (e.titleKey || ''),
       delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, upnext: null, upnextDismissed: false, completed: false, markStart: null };
     state.subDelayMs = Data.lsGet(state.delayKey, 0) || 0;
+    state.subPref = HH.subtitles.newerPref(Data.lsGet(state.subPrefKey, null), null);
+    loadSharedSubPref();
     state.skip = Skips.forEntry(e, null, e.durationMs || 0);
     applySubStyle(); hideSkip(); hideUpNext();
     v = $('video'); osd = $('osd'); menu = $('player-menu'); overlay = $('subs-overlay');
@@ -129,8 +131,25 @@
     }).catch(function () {});
     autoChooseSubtitle();
   }
-  /** Romanian by default; a track the viewer picked for this title (or turning subtitles off) is remembered for the next episodes. */
-  function rememberedSub() { return Data.lsGet(state.subPrefKey, null); }
+  /** Romanian by default, else English; a track the viewer picked for this title (or turning subtitles off) is remembered
+   *  for the next episodes, on every device: the choice is saved on the stick (prefs/<profileId>), newest wins. */
+  function rememberedSub() { return state.subPref ? state.subPref.sub : null; }
+  function loadSharedSubPref() {
+    var st = state, e = entry, p = profile;
+    if (!e.titleKey || !Data.settings.share || !Data.settings.share.host) return;
+    Data.store.get(HH.subtitles.prefCollection(p.profileId), HH.subtitles.prefKey(e.titleKey)).then(function (r) {
+      if (state !== st) return;
+      var n = HH.subtitles.newerPref(st.subPref, r);
+      if (n !== st.subPref) { st.subPref = n; Data.lsSet(st.subPrefKey, n); autoChooseSubtitle(); }
+    }, function (err) { Diag.log('warn', 'subtitle choice not readable from the stick: ' + err.message); });
+  }
+  function saveSubPref(i) {
+    var pref = { titleKey: entry.titleKey || '', sub: HH.subtitles.preference(i < 0 ? null : state.subs[i]), at: Date.now() };
+    state.subPref = pref; Data.lsSet(state.subPrefKey, pref);
+    if (!entry.titleKey || !Data.settings.share || !Data.settings.share.host) return;
+    Data.store.put(HH.subtitles.prefCollection(profile.profileId), HH.subtitles.prefKey(entry.titleKey), pref)
+      .catch(function (err) { Diag.log('warn', 'subtitle choice not saved on the stick: ' + err.message); });
+  }
   function autoChooseSubtitle() {
     if (state.userPickedSub) return;
     var idx = HH.subtitles.chooseTrack(state.subs, rememberedSub(), Data.settings.subtitlePrefs);
@@ -168,7 +187,7 @@
   function selectSubtitle(i, auto) {
     clearTracks(); state.overlayCues = null; state.subConv = null; overlay.innerHTML = ''; state.subIndex = i; showInband(null);
     var token = ++state.subToken;
-    if (!auto) { state.userPickedSub = true; Data.lsSet(state.subPrefKey, HH.subtitles.preference(i < 0 ? null : state.subs[i])); }
+    if (!auto) { state.userPickedSub = true; saveSubPref(i); }
     if (i < 0) return;
     var s = state.subs[i]; if (!s || s.disabled) return;
     if (s.inband) { showInband(s.inband); return; }

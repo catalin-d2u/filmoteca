@@ -138,13 +138,25 @@
       ]
     },
     {
-      "name": "completed episode is marked watched and resumes from start",
+      "name": "stopping in the last 30 seconds marks it watched and resumes from start",
       "devices": { "tv": { "id": "lgb3" } },
       "steps": [
         { "device": "tv", "op": "start", "profile": "profilea", "item": "f1_w", "durationMs": 1400000 },
-        { "device": "tv", "op": "stop", "profile": "profilea", "item": "f1_w", "pos": 1360 },
+        { "device": "tv", "op": "stop", "profile": "profilea", "item": "f1_w", "pos": 1385 },
         { "device": "tv", "op": "read", "profile": "profilea", "item": "f1_w", "expect": { "watched": true } },
         { "device": "tv", "op": "start", "profile": "profilea", "item": "f1_w", "expect": { "resumeMs": 0 } }
+      ]
+    },
+    {
+      "name": "backgrounding two minutes before the end keeps the spot (also during the end credits)",
+      "devices": { "phone": { "id": "ip17pm" }, "tablet": { "id": "ipad10" } },
+      "steps": [
+        { "device": "phone", "op": "start", "profile": "profilea", "item": "f1_e", "durationMs": 1440000 },
+        { "device": "phone", "op": "tick", "profile": "profilea", "item": "f1_e", "pos": 1300 },
+        { "device": "phone", "op": "background", "profile": "profilea", "item": "f1_e", "pos": 1320 },
+        { "device": "phone", "op": "read", "profile": "profilea", "item": "f1_e", "expect": { "watched": false, "positionSec": 1320 } },
+        { "op": "advance", "ms": 60000 },
+        { "device": "tablet", "op": "start", "profile": "profilea", "item": "f1_e", "expect": { "resumeMs": 1320000 } }
       ]
     }
   ]

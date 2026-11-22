@@ -25,8 +25,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published private(set) var subDelayMs = 0
     /// Episodes started by the countdown with nobody touching the screen; after 3 the countdown waits for someone.
     static var autoChain = 0
-    static let sizes: [Double] = [0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2]
-    static var savedScale: Double { let x = UserDefaults.standard.double(forKey: "hh.subScale"); return sizes.contains(x) ? x : 1 }
+    static let sizes: [Double] = [0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2]
+    /// Each device keeps its own size. Until someone changes it: smaller than VLC's own size (1 = 1/16 of the picture
+    /// height) on the phone, and smaller still on the tablet, whose picture is much taller.
+    static var defaultScale: Double { UIDevice.current.userInterfaceIdiom == .pad ? 0.7 : 0.8 }
+    static var savedScale: Double { let x = UserDefaults.standard.double(forKey: "hh.subScale"); return sizes.contains(x) ? x : defaultScale }
     /// Replaced when the subtitle size changes: libVLC reads the text size only when its instance starts.
     private(set) var player: VLCMediaPlayer
     /// Shown in the subtitle panel while the player restarts with a new subtitle size.
@@ -44,7 +47,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// Subtitle choice remembered per profile and title, so every new episode starts with it (else Romanian when there is one).
     private var subPrefKey: String?
     private var userPickedSub = false
-    private var rememberedSub: String? { subPrefKey.flatMap { UserDefaults.standard.string(forKey: $0) } }
+    /// The subtitle choice for this title ({sub, at}): shared on the stick by every device of this profile, newest wins,
+    /// with a copy on this device for when the stick can't be reached.
+    private var subPref: [String: Any]?
+    private var rememberedSub: String? { subPref?["sub"] as? String }
+    private var inBackground = false, reopenCount = 0
     private var titleMeta: TitleMeta?
     private var chapters: [Skips.Chapter] = [], chapterTries = 0, lastChapterTry = Date.distantPast
     private(set) var completed = false
@@ -86,12 +93,14 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         model = m; entry = e; closing = false; sampled = false; ended = false; startWall = Date()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
         titleMeta = meta; chapters = []; chapterTries = 0; completed = false
-        sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []
+        sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = UserDefaults.standard.integer(forKey: "hh.subDelay." + e.titleKey); subScale = Self.savedScale
         updateSkips()
         if !AppModel.isDemo { await SkipService.shared.refresh(e, model: m); updateSkips() }
         guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = "Neconectat"; return }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
+        subPref = localPref("hh.subPref.\(pid).\(e.titleKey)")
+        if let c = try? Subtitles.prefCollection(pid), let r = try? await store.get(c, Subtitles.prefKey(e.titleKey)) { subPref = Self.newerPref(subPref, r) }
         let s = try? ProgressSession(store: store, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
         session = s
         let key = pid + "|" + e.id
@@ -147,9 +156,23 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         case .paused:
             if !closing { Task { try? await session?.pause(Int64(player.time.intValue)) } }
         case .ended:
+            if !closing, lengthMs > 0, timeMs > 0, lengthMs - timeMs > 30_000, reopenCount < 2 {
+                // Not the real end: the stream stopped early (the connection to the stick dropped, often while the app
+                // was in the background). Keep the spot and open the file again there instead of counting it as watched.
+                reopenCount += 1
+                Diagnostics.shared.log("Redarea s-a oprit la \(formatClock(timeMs)) din \(formatClock(lengthMs)); fișierul se redeschide acolo")
+                reopen(at: timeMs, playing: !inBackground)
+                return
+            }
             ended = true
             if !completed { completed = true; Task { try? await session?.complete() } }
         case .error:
+            if !closing, timeMs > 0, reopenCount < 2 {
+                reopenCount += 1
+                Diagnostics.shared.log("Eroare de redare la \(formatClock(timeMs)); fișierul se redeschide acolo")
+                reopen(at: timeMs, playing: !inBackground)
+                return
+            }
             syncText = "Redarea a eșuat"
         default: break
         }
@@ -220,7 +243,25 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func setAudio(_ i: Int32) { player.currentAudioTrackIndex = i; currentAudio = i }
     func setSubtitle(_ i: Int32) {
         player.currentVideoSubTitleIndex = i; currentSub = i; userPickedSub = true
-        if let k = subPrefKey { UserDefaults.standard.set(Subtitles.preference(forTrackId: i, name: subtitleTracks.first { $0.id == i }?.name ?? ""), forKey: k) }
+        let pref: [String: Any] = ["titleKey": entry?.titleKey ?? "", "sub": Subtitles.preference(forTrackId: i, name: subtitleTracks.first { $0.id == i }?.name ?? ""),
+                                   "at": Int(Date().timeIntervalSince1970 * 1000)]
+        subPref = pref
+        if let k = subPrefKey { UserDefaults.standard.set(pref, forKey: k) }
+        // shared so the tablet, the other phone and the TVs start the next episode with the same subtitles
+        if let store = model?.store, let pid = model?.profile?["profileId"] as? String, let c = try? Subtitles.prefCollection(pid), let t = entry?.titleKey {
+            Task { _ = try? await store.put(c, Subtitles.prefKey(t), pref) }
+        }
+    }
+    private func localPref(_ k: String) -> [String: Any]? {
+        if let d = UserDefaults.standard.dictionary(forKey: k), d["sub"] is String { return d }
+        if let s = UserDefaults.standard.string(forKey: k) { return ["sub": s, "at": 0] }   // saved by 0.3.0 and earlier
+        return nil
+    }
+    /// Same rule as subtitles.newerPref in the JS core.
+    static func newerPref(_ a: [String: Any]?, _ b: [String: Any]?) -> [String: Any]? {
+        guard let a, a["sub"] is String else { return b?["sub"] is String ? b : nil }
+        guard let b, b["sub"] is String else { return a }
+        return ProgressRules.int64(b["at"]) > ProgressRules.int64(a["at"]) ? b : a
     }
     // MARK: subtitle size and delay
     func changeSize(_ dir: Int) {
@@ -238,8 +279,14 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// continues from the same spot with the same tracks and delay (about a second of black picture).
     private func restartForSize() {
         guard !closing, !ended, playerScale != subScale, player.media != nil else { return }
-        let wasPlaying = player.isPlaying
         let pos = Int64(player.time.intValue)
+        applyingSize = true
+        Diagnostics.shared.log("Mărime subtitrare \(Int((subScale * 100).rounded()))%: player repornit la \(formatClock(pos))")
+        reopen(at: pos, playing: player.isPlaying)
+    }
+    /// Opens the same file again in a new player at `pos`, with the same audio and subtitle tracks and delay.
+    private func reopen(at pos: Int64, playing: Bool) {
+        guard !closing, mediaURL != nil else { return }
         restoreSub = currentSub < 0 ? "off" : subtitleTracks.first { $0.id == currentSub }?.name
         restoreAudio = audioTracks.first { $0.id == currentAudio }?.name
         restoreUntil = Date().addingTimeInterval(10)
@@ -247,10 +294,9 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         install(Self.makePlayer(scale: subScale), scale: subScale)
         player.media = makeMedia(startMs: pos)
         for f in sidecarFiles { player.addPlaybackSlave(f, type: .subtitle, enforce: false) }
-        pauseAfterStart = !wasPlaying
-        applyingSize = true
+        pauseAfterStart = !playing
         audioTracks = []; subtitleTracks = []
-        Diagnostics.shared.log("Mărime subtitrare \(Int((subScale * 100).rounded()))%: player repornit la \(formatClock(pos))")
+        ended = false; timeMs = pos
         player.play()
     }
     func changeDelay(_ dir: Int) {
@@ -309,8 +355,13 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         updateSkips()
     }
 
-    func background() { if player.isPlaying { player.pause() }; Task { try? await session?.background(Int64(player.time.intValue)) } }
-    func foreground() { Task { if let r = try? await session?.refresh(), r.changed, !player.isPlaying { seek(to: r.resumeMs, save: false) } } }
+    func background() { inBackground = true; if player.isPlaying { player.pause() }; Task { try? await session?.background(Int64(player.time.intValue)) } }
+    func foreground() {
+        inBackground = false
+        // the connection to the stick may have dropped while in the background: open the file again at the same spot
+        if !ended, !closing, timeMs > 0, player.state == .error || player.state == .stopped { reopen(at: timeMs, playing: false) }
+        Task { if let r = try? await session?.refresh(), r.changed, !player.isPlaying { seek(to: r.resumeMs, save: false) } }
+    }
     func close() async {
         guard !closing else { return }; closing = true
         sizeTask?.cancel()

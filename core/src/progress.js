@@ -24,15 +24,17 @@
   var isNode = typeof module !== 'undefined' && module.exports;
   var S = isNode ? require('./store') : g.HH.store;
 
-  var TICK_MS = 10000, LIVE_WINDOW_MS = 30000, WATCHED_FRACTION = 0.92, MIN_RESUME_MS = 5000, END_GUARD_MS = 60000;
+  var TICK_MS = 10000, LIVE_WINDOW_MS = 30000, MIN_RESUME_MS = 5000, END_GUARD_MS = 30000;
 
   function collectionFor(profileId) {
     if (!/^[a-z0-9]{4,32}$/.test(profileId)) throw new Error('bad profileId');
     return 'progress/' + profileId;
   }
+  /** Counted as watched only in the last 30 s (or last 5% of a short clip). Stopping earlier, even during the end
+   *  credits, keeps the spot; the next-episode countdown, "Redă acum" and the real end of the file mark it watched. */
   function isWatched(positionMs, durationMs) {
     if (!durationMs) return false;
-    return positionMs >= durationMs * WATCHED_FRACTION || durationMs - positionMs <= Math.min(END_GUARD_MS, durationMs * 0.08);
+    return durationMs - positionMs <= Math.min(END_GUARD_MS, durationMs * 0.05);
   }
   /** Where to start playback for a stored record. */
   function resumePointMs(rec) {

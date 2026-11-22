@@ -167,7 +167,24 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var own = mk && mk.items && mk.items[capIds[1]];
     step('intro marks: "Introul începe / se termină acum" saved on the share for the season', !!own && own.intro[0] >= 29000 && own.intro[0] < 32500 && own.intro[1] - own.intro[0] >= 5500 && mk.season === 1 && !!mk.intro,
       own ? 'intro ' + own.intro.join('–') + ' ms, season ' + mk.season : JSON.stringify(Object.keys(marksAll)));
-    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    if (await page.evaluate(function () { var m = document.getElementById('player-menu'); return !!m && !m.classList.contains('hidden'); })) await page.keyboard.press('Escape');
+    // ---- the subtitle choice is shared through the stick: "Off" on the TV, then Romanian chosen later on the phone ----
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    await page.click('[data-act="tracks"]'); await page.click('[data-k="s"][data-i="-1"]');
+    await sleep(1500);
+    var prefStore = new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('ip17pm'));
+    var tvPref = await prefStore.get(core.subtitles.prefCollection(A.profileId), core.subtitles.prefKey(capKey));
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await page.waitForSelector('#player.hidden', { state: 'attached' });
+    await prefStore.put(core.subtitles.prefCollection(A.profileId), core.subtitles.prefKey(capKey), { titleKey: capKey, sub: 'ro', at: Date.now() + 1000 });
+    await page.evaluate(function (k) { App.go('detail', { key: k }); }, capKey);
+    await page.waitForSelector('[data-ep]');
+    await page.click('[data-ep="' + capIds[0] + '"]');   // E01 has the Romanian sidecar
+    var reopened = await page.waitForFunction(function () { var t = document.querySelector('#video track'); return t && t.track.cues && t.track.cues.length > 30 && t.label; }, null, { timeout: 20000 }).then(function (h) { return h.jsonValue(); }, function () { return null; });
+    step('subtitles: choice saved on the stick ("Off" from the TV) and a newer choice from the phone (Romanian) wins on the next start',
+      tvPref && tvPref.sub === 'off' && tvPref.titleKey === capKey && !!reopened && /Rom/.test(reopened),
+      'stick after TV: ' + (tvPref && tvPref.sub) + ' (' + (tvPref && tvPref.device) + '); after phone: track "' + reopened + '"' + (reopened ? '' : ' DEBUG ' + JSON.stringify(await page.evaluate(function () { var o = {}; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (/subPref/.test(k)) o[k] = localStorage.getItem(k); } o.log = Data.lsGet('hh.diag.log', []).slice(-6).map(function (x) { return x.msg; }); o.tracks = Array.prototype.map.call(document.querySelectorAll('#video track'), function (t) { return t.label; }); return o; }))));
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await page.waitForSelector('#player.hidden', { state: 'attached' });
     // ---- old-session late update from the browser is refused ----
     await page.evaluate(function () { /* nothing */ });
