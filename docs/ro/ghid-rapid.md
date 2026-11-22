@@ -129,12 +129,14 @@ Telecomanda: săgețile mută selecția, **OK** alege, **Înapoi** revine. În p
 
 ## 7. iPhone și iPad (fără Mac)
 
+**Varianta aleasă, gratuită:** build `.ipa` nesemnat pe GitHub, apoi semnare și instalare de pe Windows cu Sideloadly și Apple ID-ul tău gratuit (aplicația trebuie reînnoită la 7 zile). Pașii exacți sunt în [instalare-iphone-ipad.md](instalare-iphone-ipad.md). Tabelul de mai jos rămâne ca referință.
+
 Codul aplicației iOS/iPadOS (una singură, universală) este gata. **Nu a fost compilat încă**, pentru că am nevoie de un Mac sau de un runner macOS **[așteaptă hardware/CI]**. Variantele, de la gratuit la plătit:
 
 | Variantă | Cost | Ce obții | Limite |
 |---|---|---|---|
 | A. CI macOS, build pentru **simulator** | gratuit (GitHub Actions, în limita minutelor gratuite) | confirmarea că totul compilează și testele Swift trec | nu se instalează pe un iPhone real |
-| B. **Cont Apple gratuit** (Personal Team) | gratuit | instalare pe dispozitivele tale | are nevoie de Xcode pe un Mac, interactiv; aplicația expiră după **7 zile**; max. 3 dispozitive și 3 aplicații pe dispozitiv; fără TestFlight |
+| B. **Cont Apple gratuit** + Sideloadly pe Windows | gratuit | instalare pe dispozitivele tale, fără Mac | aplicația expiră după **7 zile** (Sideloadly o poate reînnoi automat); max. 3 dispozitive și 3 aplicații pe dispozitiv; fără TestFlight |
 | C. **Apple Developer Program** | taxă anuală **[decizia ta]** (de obicei 99 USD/an; o verific când decizi) | build semnat din CI, fără Mac | vezi mai jos |
 
 **Varianta C, pas cu pas, doar de pe Windows** (doar după decizia ta):
@@ -145,7 +147,7 @@ Codul aplicației iOS/iPadOS (una singură, universală) este gata. **Nu a fost 
 5. Rulezi workflow-ul **iOS build** cu `mode: device`. Primești un `.ipa`. Instalarea pe dispozitive se face fie prin **TestFlight**, fie printr-o pagină de instalare OTA (cere găzduire HTTPS).
 6. Cu **TestFlight**, fiecare build merge **90 de zile**. Până la 100 de testeri interni (trebuie să fie utilizatori în App Store Connect ai contului tău) sau până la 10.000 de testeri externi (primul build extern poate trece printr-o recenzie Apple). Așa funcționează și dacă membrii familiei au conturi Apple diferite. Încărcarea în TestFlight este dezactivată implicit în workflow (`upload_testflight: false`).
 
-Pentru oricare variantă cu CI trebuie un depozit GitHub privat. Îl poți conecta aici: [Connect GitHub](https://claude.ai/connect-github).
+Pentru oricare variantă cu CI trebuie un depozit GitHub (workflow-ul **ios**, modurile `unsigned`, `simulator` sau `device`).
 
 La prima pornire, iOS întreabă dacă aplicația poate accesa **rețeaua locală**. Apasă **Permite**, altfel nu vede routerul. Configurarea are aceleași câmpuri ca pe televizor. URL-ul DLNA poate rămâne gol, pentru că aplicația îl preia din `HouseholdPlayer\config\dlna`.
 

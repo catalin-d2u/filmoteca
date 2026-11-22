@@ -4,7 +4,7 @@ Plays media from the USB stick in a TP-Link Archer AX73 and resumes to the secon
 Media and viewing history never leave the home network. Media files are only read; all app data lives in
 `HouseholdPlayer/` on the share.
 
-Romanian quick start: [docs/ro/ghid-rapid.md](docs/ro/ghid-rapid.md). Home test sheet: [docs/ro/fisa-test-acasa.md](docs/ro/fisa-test-acasa.md).
+Romanian quick start: [docs/ro/ghid-rapid.md](docs/ro/ghid-rapid.md). iPhone/iPad without a Mac: [docs/ro/instalare-iphone-ipad.md](docs/ro/instalare-iphone-ipad.md). Home test sheet: [docs/ro/fisa-test-acasa.md](docs/ro/fisa-test-acasa.md).
 Compatibility table: [docs/compatibility.md](docs/compatibility.md).
 
 ## Layout
@@ -16,7 +16,7 @@ Compatibility table: [docs/compatibility.md](docs/compatibility.md).
 | `webos/service/` | webOS JS service: SSDP, DLNA SOAP (avoids CORS), HTTP Range fingerprinting, SMB2 with NTLMv2 and FTP access to the share, restricted to `HouseholdPlayer/` for writes. |
 | `ios/` | Universal SwiftUI app (XcodeGen), MobileVLCKit playback, AMSMB2 share access, Keychain secrets. `ios/HouseholdCore` is the Swift port of the core, tested against the same vectors. |
 | `tools/` | Windows PowerShell scripts (router probe, .ipk build, test clips), Linux equivalents, dev server with fake DLNA, browser E2E, compatibility table generator. |
-| `.github/workflows/` | `ci.yml` (core + service tests, Node 12 smoke, .ipk artifact); `ios.yml` (manual: simulator build, or signed device build with secrets; TestFlight upload off by default). |
+| `.github/workflows/` | `ci.yml` (core + service tests, Node 12 smoke, .ipk artifact); `ios.yml` (manual: unsigned .ipa for Sideloadly, simulator build, or signed device build with secrets; TestFlight upload off by default). |
 
 ## Key design points
 

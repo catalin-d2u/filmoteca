@@ -1,17 +1,19 @@
 # Manually triggered macOS build. Start it from GitHub (Actions → ios → Run workflow); no Mac needed.
 # mode=simulator : unsigned Simulator build + core tests (free, no Apple account).
+# mode=unsigned  : unsigned device .ipa for sideloading from Windows with Sideloadly + a free Apple ID (re-sign every 7 days).
 # mode=device    : signed .ipa for your own devices (needs the secrets below; see docs/ro/ghid-rapid.md §6).
 # upload_testflight is off by default and must stay off until you decide to publish to TestFlight.
 name: ios
 on:
   workflow_dispatch:
     inputs:
-      mode: { type: choice, options: [simulator, device], default: simulator }
+      mode: { type: choice, options: [unsigned, simulator, device], default: unsigned }
       export_method: { type: choice, options: [development, release-testing], default: development }
       upload_testflight: { type: boolean, default: false }
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 40   # protects the free monthly macOS allowance
     steps:
       - uses: actions/checkout@v4
       - name: Core tests (Swift, same JSON vectors as the JS core)
@@ -32,6 +34,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: inputs.mode == 'simulator'
         with: { name: Filmoteca-simulator, path: ios/Filmoteca-simulator.zip }
+      # ---- unsigned device build: Sideloadly/AltStore re-sign it with your free Apple ID ----
+      - name: Unsigned device build (.ipa)
+        if: inputs.mode == 'unsigned'
+        run: |
+          cd ios
+          xcodebuild -project Filmoteca.xcodeproj -scheme Filmoteca -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          APP=build/Build/Products/Release-iphoneos/Filmoteca.app
+          test -d "$APP"
+          rm -rf build/ipa && mkdir -p build/ipa/Payload && cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../../Filmoteca-unsigned.ipa Payload)
+          ls -lh Filmoteca-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        if: inputs.mode == 'unsigned'
+        with: { name: Filmoteca-unsigned-ipa, path: ios/Filmoteca-unsigned.ipa, retention-days: 30 }
       # ---- signed device build (paid Apple Developer Program or free personal team; see guide) ----
       - name: Import signing certificate and profile
         if: inputs.mode == 'device'

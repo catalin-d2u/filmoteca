@@ -1,0 +1,58 @@
+# Instalare pe iPhone și iPad fără Mac și fără cost (Sideloadly + Apple ID gratuit)
+
+Aplicația iOS se compilează gratuit pe GitHub, pe un calculator macOS din cloud. Rezultatul este un fișier
+`Filmoteca-unsigned.ipa`. De pe laptopul cu Windows îl semnezi cu **Apple ID-ul tău obișnuit, gratuit**,
+folosind **Sideloadly**, și îl instalezi prin cablu USB. Nu plătești nimic.
+
+## Limitele contului gratuit (de știut dinainte)
+
+- **Aplicația funcționează 7 zile.** După aceea nu mai pornește până nu o semnezi din nou. Reinstalarea peste ea durează un minut.
+- **Progresul și profilurile nu se pierd** la expirare, pentru că stau pe stick, în `HouseholdPlayer\`. Dacă reinstalezi peste aplicația existentă, rămân și setările de pe telefon (inclusiv parola din Keychain).
+- Maximum **3 aplicații instalate astfel** pe un dispozitiv și **10 ID-uri de aplicație la 7 zile** pe un Apple ID. Pentru Filmoteca pe 3 dispozitive ajunge.
+- Sideloadly are un serviciu de fundal (*Sideloadly Daemon*) care reîmprospătează aplicația automat când se apropie expirarea. Condiția e ca laptopul să fie pornit și telefonul să fie văzut prin Wi-Fi (aceeași rețea, ecranul aprins) sau prin USB.
+- Varianta fără limita de 7 zile este contul Apple Developer plătit (o semnătură ține până la un an). **Nu o folosim** decât dacă decizi tu altfel.
+
+## 1. Descarcă aplicația compilată
+
+1. Pe GitHub, în depozitul proiectului: **Actions → ios → Run workflow**, cu `mode: unsigned` (este valoarea implicită). Pot porni eu build-ul pentru tine.
+2. După aproximativ 10–15 minute, deschide rularea terminată și descarcă artefactul **Filmoteca-unsigned-ipa**. Este un `.zip` care conține `Filmoteca-unsigned.ipa`. Dezarhivează-l.
+
+Cost: zero. Pentru un depozit privat, GitHub Free include lunar o sumă de calcul (12 USD, adică aproximativ 190 de minute macOS). Un build durează în jur de 10–15 minute. Fără card înregistrat, la epuizare build-urile se opresc până luna următoare. **Nu ți se taxează nimic.** Pentru un depozit public, build-urile macOS standard sunt gratuite fără limită.
+
+## 2. Pregătește laptopul (o singură dată)
+
+1. Dacă ai iTunes sau iCloud din **Microsoft Store**, dezinstalează-le.
+2. Instalează **iTunes** și **iCloud** în versiunea „web”, de pe site-ul Apple (apple.com/itunes/download/win64 și pagina iCloud pentru Windows). Sideloadly cere explicit aceste versiuni.
+3. Instalează **Sideloadly** de pe sideloadly.io.
+
+Notă de siguranță: Sideloadly îți cere Apple ID-ul și parola ca să semneze aplicația. Dacă preferi, poți folosi un Apple ID secundar, creat doar pentru asta. Merge la fel.
+
+## 3. Pregătește fiecare iPhone/iPad (o singură dată)
+
+1. Conectează dispozitivul prin cablu la laptop, deblochează-l și apasă **Ai încredere în acest computer**.
+2. Pe dispozitiv: **Configurări → Confidențialitate și securitate → Mod dezvoltator** → activează → dispozitivul repornește → confirmă **Activează**. Apple cere asta din iOS 16 pentru aplicațiile instalate în afara App Store.
+
+## 4. Instalează
+
+1. Deschide Sideloadly. Dispozitivul apare sus. Trage `Filmoteca-unsigned.ipa` în fereastră.
+2. Scrie Apple ID-ul la **Apple account** și apasă **Start**. La cerere, introdu parola și codul de verificare în doi pași.
+3. Pe dispozitiv: **Configurări → General → VPN și gestionare dispozitiv** → atinge adresa ta de e-mail → **Ai încredere**.
+4. Deschide **Filmoteca**. La întrebarea despre **rețeaua locală**, apasă **Permite**. Fără ea, aplicația nu vede routerul.
+5. Configurează folderul partajat (ghid, pasul 7). URL-ul DLNA poate rămâne gol, pentru că se preia de la televizor.
+
+Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
+
+## 5. Reînnoirea la 7 zile
+
+- **Automat:** în Sideloadly, activează reîmprospătarea automată (*auto-refresh*) și lasă *Sideloadly Daemon* pornit. Dacă vrei să meargă prin Wi-Fi, conectează o dată fiecare dispozitiv prin USB pentru împerechere. Telefonul trebuie să fie în aceeași rețea, cu ecranul aprins.
+- **Manual:** repetă pasul 4, punctele 1–2, cu același `.ipa` și același Apple ID, înainte să treacă cele 7 zile. Dacă a expirat deja, procedezi la fel. Datele de pe stick rămân neatinse.
+
+## Dacă ceva nu merge
+
+| Mesaj | Ce faci |
+|---|---|
+| Dispozitivul nu apare în Sideloadly | reinstalează iTunes și iCloud în versiunea web, repornește laptopul, deblochează telefonul |
+| „maximum App ID limit” | ai atins 10 ID-uri în 7 zile; aștepți sau folosești alt Apple ID |
+| „only have 3 sideloaded apps” | șterge o altă aplicație instalată prin Sideloadly |
+| Aplicația nu pornește după o săptămână | semnătura a expirat; refaci pasul 4 |
+| Aplicația nu vede routerul | **Configurări → Confidențialitate → Rețea locală → Filmoteca** pornit |
