@@ -66,12 +66,14 @@ struct ArtImage<Placeholder: View>: View {
     }
 
     var body: some View {
-        ZStack {
-            placeholder()
-            if let image {
-                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
+        // Color.clear takes exactly the space offered; the picture fills it as an overlay and is clipped,
+        // so a wide backdrop can never make the screen wider than the device (it used to push text off-screen).
+        Color.clear
+            .overlay { placeholder() }
+            .overlay {
+                if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity) }
             }
-        }
+            .clipped()
         .task(id: url) {
             guard let url else { image = nil; return }
             if image != nil, ArtCache.shared.cached(url) === image { return }
