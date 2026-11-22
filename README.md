@@ -4,7 +4,7 @@ Plays media from the USB stick in a TP-Link Archer AX73 and resumes to the secon
 Media and viewing history never leave the home network. Media files are only read; all app data lives in
 `HouseholdPlayer/` on the share.
 
-Romanian quick start: [docs/ro/ghid-rapid.md](docs/ro/ghid-rapid.md). iPhone/iPad without a Mac: [docs/ro/instalare-iphone-ipad.md](docs/ro/instalare-iphone-ipad.md). Home test sheet: [docs/ro/fisa-test-acasa.md](docs/ro/fisa-test-acasa.md).
+Romanian quick start: [docs/ro/ghid-rapid.md](docs/ro/ghid-rapid.md). iPhone/iPad without a Mac: [docs/ro/instalare-iphone-ipad.md](docs/ro/instalare-iphone-ipad.md). LG TVs step by step: [docs/ro/instalare-televizor-lg.md](docs/ro/instalare-televizor-lg.md). Home test sheet: [docs/ro/fisa-test-acasa.md](docs/ro/fisa-test-acasa.md).
 Compatibility table: [docs/compatibility.md](docs/compatibility.md).
 
 ## Layout

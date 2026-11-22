@@ -71,6 +71,10 @@ Vei obține, printre altele, `TestFilmoteca\Seriale\Proba\Season 1\Proba.S01E01.
 
 ## 5. Televizoarele LG: Developer Mode
 
+> **Cea mai simplă cale**, fără linie de comandă: `instalare-televizor-lg.md` (pas cu pas, cu webOS Dev Manager). Mai jos sunt aceiași pași cu instrumentele oficiale LG.
+>
+> **Două televizoare = două conturi LG Developer.** Cu același cont, Developer Mode rămâne activ pe un singur televizor (după ghidul comunitar webosbrew).
+
 Faci asta o dată pe fiecare televizor (OLED65B33LA și 43QNED70A6A).
 
 1. Creează un cont gratuit pe **developer.lge.com** (LG Developer).
@@ -102,12 +106,12 @@ Calea LG este trimiterea aplicației prin **LG Seller Lounge** (seller.lgappstv.
 
 ## 6. Instalarea aplicației pe televizoare
 
-`.ipk`-ul este deja construit: `com.household.player_0.1.0_all.ipk` **[verificat: împachetare]**. Îl poți instala direct:
+`.ipk`-ul este deja construit: `com.household.player_0.2.0_all.ipk` **[verificat: împachetare]**. Îl poți instala direct:
 
 ```powershell
-ares-install --device tv-oled .\com.household.player_0.1.0_all.ipk
+ares-install --device tv-oled .\com.household.player_0.2.0_all.ipk
 ares-launch  --device tv-oled com.household.player
-ares-install --device tv-qned .\com.household.player_0.1.0_all.ipk
+ares-install --device tv-qned .\com.household.player_0.2.0_all.ipk
 ```
 
 Sau îl reconstruiești din sursă și îl instalezi într-un singur pas:

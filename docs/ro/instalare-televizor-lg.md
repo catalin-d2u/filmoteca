@@ -1,0 +1,136 @@
+# Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
+
+Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
+`com.household.player_0.2.0_all.ipk`.
+
+Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
+Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
+
+Numele din meniuri sunt în engleză. Dacă televizorul e în română, între paranteze e varianta în română.
+
+---
+
+## Ce îți trebuie
+
+- Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
+- Fișierul `com.household.player_0.2.0_all.ipk`, pe care ți l-am trimis.
+- Un **cont LG Developer** gratuit.
+
+> **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
+
+---
+
+## Pasul 1. Contul LG Developer (pe laptop, o dată pentru fiecare cont)
+
+1. Deschide **https://webostv.developer.lge.com** și apasă **Sign In** (dreapta sus).
+2. Apasă **CREATE ACCOUNT**. Alege țara (Romania) și apasă **CONFIRM**.
+3. Bifează termenii și apasă **AGREE**.
+4. Scrie e-mailul și o parolă, apoi **CONFIRM**.
+5. Deschide e-mailul primit de la LG și apasă linkul de confirmare.
+
+Pentru al doilea televizor repetă pașii cu alt e-mail.
+
+---
+
+## Pasul 2. Developer Mode pe televizor (o dată pe fiecare televizor)
+
+1. Pe televizor deschide magazinul **LG Content Store** (pe unele modele apare ca **Apps**).
+2. Caută **Developer Mode** și apasă **Install** (Instalare).
+3. Deschide aplicația **Developer Mode** și autentifică-te cu e-mailul și parola contului LG Developer.
+4. Pornește **Dev Mode Status**. Televizorul **repornește singur**.
+5. După repornire, deschide din nou **Developer Mode** și pornește **Key Server**.
+6. În colțul din **stânga-jos** al aplicației apare un cod de **6 caractere** (passphrase). Îl folosești la pasul 4. Contează literele mari și mici.
+
+### Adresa IP a televizorului
+
+Ai nevoie de ea la pasul 4. Pe televizor:
+**Settings (Setări) → All Settings (Toate setările) → General → Network (Rețea) → Wi-Fi Connection** sau **Wired Connection** (conexiunea pe care o folosești) → **Advanced Wi-Fi Settings / Advanced settings (Setări avansate)**. Acolo scrie **IP Address**, de exemplu `192.168.0.105`.
+
+O mai găsești și pe pagina routerului: **http://tplinkwifi.net** → **Network Map → Clients**.
+
+---
+
+## Pasul 3. webOS Dev Manager pe laptop (o singură dată)
+
+**webOS Dev Manager** este un program gratuit, open source, care instalează aplicații pe un televizor în Developer Mode fără linie de comandă.
+
+1. Deschide **https://github.com/webosbrew/dev-manager-desktop/releases**.
+2. La cea mai nouă versiune (**Latest**), deschide **Assets** și descarcă fișierul care se termină în **`_x64_en-US.msi`**.
+3. Rulează fișierul `.msi` și instalează. Dacă Windows afișează „Windows protected your PC”, apasă **More info → Run anyway**.
+
+---
+
+## Pasul 4. Adaugă televizorul în Dev Manager
+
+1. Pe televizor, aplicația **Developer Mode** trebuie să fie deschisă, cu **Key Server** pornit.
+2. În **webOS Dev Manager** alege adăugarea unui dispozitiv (**Add Device**).
+3. Completează:
+   - **Name:** `tv-oled` (sau `tv-qned` pentru al doilea televizor)
+   - **Address / IP:** adresa IP a televizorului, de la pasul 2
+   - **Port:** `9922` (lasă valoarea implicită)
+   - Tipul conexiunii: **Developer Mode**
+   - **Passphrase:** codul de 6 caractere din aplicația Developer Mode
+4. Salvează. Televizorul apare în listă.
+
+Am scris denumirile după descrierea programului. Etichetele exacte pot diferi puțin de la o versiune la alta.
+
+---
+
+## Pasul 5. Instalează Filmoteca
+
+1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.2.0_all.ipk`.
+3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
+
+**Actualizare** (de exemplu de la 0.1.0 la 0.2.0): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+
+---
+
+## Pasul 6. Prima configurare în Filmoteca
+
+1. Se deschide singur ecranul **Configurare**. Apasă **Caută automat**, ca să găsească serverul media (DLNA) al routerului.
+2. La **Folder partajat** alege **SMB** și completează:
+   - Adresa routerului: `192.168.0.1`
+   - Nume partajare / volum: `g`
+   - Utilizatorul și parola contului de partajare din router
+   - Numele acestui televizor, de exemplu „LG OLED sufragerie”
+3. Apasă **Testează accesul**, apoi **Salvează**.
+4. Alege profilul tău, sau creează unul cu **Profil nou**. Dacă biblioteca e goală, apasă **Rescanează biblioteca**.
+
+Posterele apar singure în câteva secunde. Dacă iPhone-ul a găsit deja imaginile, televizorul le ia de pe stick.
+
+### Telecomanda
+
+- **Săgețile** mută selecția, **OK** alege, **Înapoi** revine.
+- În player: **OK** pune pauză sau pornește redarea, **stânga/dreapta** derulează cu 10 s, iar **⏪/⏩** cu 30 s.
+- **Sus/jos** afișează butoanele. Acolo găsești **Audio și subtitrări**, **De la început** și **Episodul următor**.
+- Subtitrarea în română pornește singură când există. Dacă alegi alta sau le oprești, televizorul ține minte alegerea pentru serialul respectiv.
+
+---
+
+## Cât timp rămâne instalată
+
+- Developer Mode are o **sesiune limitată**. Timpul rămas apare în aplicația Developer Mode, la **Remain Session**. LG nu spune o durată fixă; ghidul comunitar webosbrew vorbește de **1000 de ore** (cam 41 de zile).
+- Ca să resetezi timpul, deschide **Developer Mode**, cu televizorul conectat la internet, și apasă **EXTEND**. **După ce timpul a expirat, nu se mai poate prelungi.**
+- Dacă sesiunea expiră și televizorul repornește, **Filmoteca se șterge** de pe el. Progresul și profilurile rămân pe stick. Reinstalezi de la pasul 5. Dacă Developer Mode s-a oprit, refaci și pasul 2.
+- **Recomandare:** pune-ți în telefon un memento lunar „EXTEND pe ambele televizoare”.
+
+---
+
+## Dacă ceva nu merge
+
+| Problemă | Ce faci |
+|---|---|
+| Dev Manager nu poate adăuga televizorul | Verifică trei lucruri: **Key Server** este pornit, laptopul e în aceeași rețea, codul e scris exact (litere mari și mici). |
+| Tot nu merge, deși televizorul răspunde | Ghidul webosbrew recomandă: **Settings → General → User Agreements (Acorduri utilizator)**, debifezi opțiunile (televizorul repornește), apoi pornești din nou **Key Server**. |
+| Adresa IP a televizorului s-a schimbat | În pagina routerului rezervă-i o adresă fixă (**Advanced → Network → DHCP Server → Address Reservation**), sau actualizează adresa în Dev Manager. |
+| Filmoteca a dispărut de pe televizor | Sesiunea Developer Mode a expirat. Refaci pasul 2 (dacă e nevoie) și pasul 5. |
+| Posterele nu apar | Televizorul are nevoie de internet pentru primele imagini. După ce le-a găsit iPhone-ul, televizorul le ia și de pe stick. |
+
+### Varianta din linie de comandă (rezervă)
+
+Dacă Dev Manager nu merge, ghidul rapid (`ghid-rapid.md`, secțiunile 2, 5 și 6) are aceiași pași cu instrumentele oficiale LG (`ares-setup-device`, `ares-install`).
+
+---
+
+*Surse: [LG – App Testing with Developer Mode App](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app), [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), [webosbrew – Developer Mode](https://www.webosbrew.org/devmode/).*
