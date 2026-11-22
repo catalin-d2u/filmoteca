@@ -51,6 +51,17 @@ jobs:
           echo "== running?"; xcrun simctl spawn "$UDID" launchctl list | grep -i filmoteca || echo "APP NOT RUNNING"
           echo "== crash reports"; for f in ~/Library/Logs/DiagnosticReports/Filmoteca*; do [ -f "$f" ] && head -120 "$f"; done || true
           xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Filmoteca" OR eventMessage CONTAINS "Filmoteca"' | tail -80 || true
+          # Screens with a fake library (launch argument -demoLibrary), printed as base64 so they can be reviewed from the log
+          for screen in home detail player; do
+            xcrun simctl terminate "$UDID" "$BID" || true
+            xcrun simctl launch "$UDID" "$BID" -demoLibrary -demoScreen "$screen"
+            sleep 24
+            echo "== demo $screen running?"; xcrun simctl spawn "$UDID" launchctl list | grep -i filmoteca || echo "APP NOT RUNNING ($screen)"
+            xcrun simctl io "$UDID" screenshot "shot-$screen.png"
+            sips -Z 1100 -s format jpeg -s formatOptions 70 "shot-$screen.png" --out "small-$screen.jpg" >/dev/null
+            echo "=====BEGIN $screen"; base64 -i "small-$screen.jpg" | fold -w 120; echo "=====END $screen"
+          done
+          for f in ~/Library/Logs/DiagnosticReports/Filmoteca*; do [ -f "$f" ] && head -150 "$f"; done || true
       - uses: actions/upload-artifact@v4
         if: always() && inputs.mode == 'simulator'
         with: { name: Filmoteca-sim-launch, path: "ios/sim-launch.png\nios/launch.log", if-no-files-found: ignore }

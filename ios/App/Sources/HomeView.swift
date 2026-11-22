@@ -13,6 +13,8 @@ struct HomeView: View {
     @State private var scanText = ""
     @State private var showSettings = false
     @State private var showDiagnostics = false
+    @State private var demoDetail: Title? = nil
+    @State private var demoPlayer: Entry? = nil
 
     var regular: Bool { hsc == .regular }
     var posterWidth: CGFloat { regular ? 160 : 112 }
@@ -85,8 +87,16 @@ struct HomeView: View {
             SetupView(onDone: { Task { try? await model.connect(); await model.loadProfiles(); showSettings = false } })
         }
         .navigationDestination(isPresented: $showDiagnostics) { DiagnosticsView() }
-        .task { await model.refreshProgress() }
+        .task { if !AppModel.isDemo { await model.refreshProgress() } }
         .task(id: model.library.titles.count) { await meta.ensure(model: model) }
+        .task {
+            guard AppModel.isDemo, let screen = AppModel.demoScreen else { return }
+            try? await Task.sleep(for: .seconds(6))
+            if screen == "detail" { demoDetail = model.library.titles.values.first { $0.title == "Bleach" } }
+            if screen == "player" { demoPlayer = model.library.byItem["f1_demo0"] }
+        }
+        .navigationDestination(item: $demoDetail) { t in TitleDetailView(title: t) }
+        .navigationDestination(item: $demoPlayer) { e in PlayerView(entry: e, fromStart: false) }
     }
 
     var header: some View {

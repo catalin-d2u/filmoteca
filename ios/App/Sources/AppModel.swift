@@ -28,6 +28,22 @@ final class AppModel: ObservableObject {
             let id = (UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "ios") + ProgressRules.randId(8); d.set(id, forKey: "hh.deviceId"); deviceId = id
         }
         if let data = d.data(forKey: "hh.library"), let files = try? JSONDecoder().decode([MediaFile].self, from: data) { library = Library(files: files) }
+        if AppModel.isDemo { loadDemo() }
+    }
+
+    /// Launch argument used only by the CI screenshot test: a fake library so the screens can be checked without a router.
+    static let isDemo = CommandLine.arguments.contains("-demoLibrary")
+    static var demoScreen: String? { CommandLine.arguments.firstIndex(of: "-demoScreen").flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil } }
+    private func loadDemo() {
+        share = ShareSettings(host: "demo", share: "demo")
+        let paths = ["Seriale/Bleach/Season 17/Bleach.S17E40.mkv", "Seriale/Bleach/Season 17/Bleach.S17E41.mkv", "Seriale/Bleach/Season 1/Bleach.S01E01.mkv",
+                     "Seriale/Desperate Housewives/Season 1/Desperate.Housewives.S01E01.mkv", "Seriale/Monster (2004)/Monster.S01E01.mkv",
+                     "Anime/[Shinobi] Fairy Tail [720p]/[Shinobi] Fairy Tail - 01 [720p].mkv", "Filme/Inception (2010)/Inception.2010.1080p.mkv",
+                     "Filme/The Matrix (1999).mkv", "Seriale/Breaking Bad/Season 1/Breaking.Bad.S01E01.mkv"]
+        let files = paths.enumerated().map { i, p in MediaFile(itemId: "f1_demo\(i)", path: p, size: 1_000_000 + Int64(i), mtime: 1_700_000_000_000 + Int64(i) * 1000, smbPath: p) }
+        library = Library(files: files)
+        profile = ["profileId": "demo0001", "name": "Catalin", "avatar": "star", "color": "#e5484d"]
+        progress = ["f1_demo0": ["itemId": "f1_demo0", "positionMs": 535_000, "durationMs": 1_400_000, "hlc": "001795300000000-0000-demo", "watched": false]]
     }
     var isConfigured: Bool { !share.host.isEmpty && !share.share.isEmpty }
     var password: String { get { Keychain.get("smb-password") ?? "" } set { Keychain.set("smb-password", newValue) } }

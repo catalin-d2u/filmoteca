@@ -41,7 +41,7 @@ struct RootView: View {
         }
     }
     func boot() async {
-        guard model.isConfigured else { return }
+        guard model.isConfigured, !AppModel.isDemo else { return }
         do { try await model.connect(); error = nil; await model.loadProfiles() } catch { self.error = "Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))" }
     }
 }
