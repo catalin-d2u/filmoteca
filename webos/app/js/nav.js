@@ -20,15 +20,18 @@
   function ensureVisible(el) {
     var track = el.closest('.row-track');
     if (track) {
-      var left = el.offsetLeft - 6, right = left + el.offsetWidth + 40;
+      var pad = parseInt(window.getComputedStyle(track).paddingLeft, 10) || 6;
+      var left = el.offsetLeft - pad, right = el.offsetLeft + el.offsetWidth + pad;
       if (left < track.scrollLeft) track.scrollLeft = left;
       else if (right > track.scrollLeft + track.clientWidth) track.scrollLeft = right - track.clientWidth;
     }
-    var sc = el.closest('.scroll, .menu, .episodes-wrap, .log-wrap');
+    var sc = el.closest('.scroll, .menu, .list, .episodes-wrap, .log-wrap');
     if (sc) {
-      var r = el.getBoundingClientRect(), s = sc.getBoundingClientRect();
-      if (r.top < s.top + 40) sc.scrollTop -= (s.top + 40 - r.top);
-      else if (r.bottom > s.bottom - 40) sc.scrollTop += (r.bottom - s.bottom + 40);
+      if (el.hasAttribute('data-top')) { sc.scrollTop = 0; return; }   // hero / title buttons: show the whole picture
+      var box = el.closest('[data-vis]') || el, top = +box.getAttribute('data-vis') || 40;
+      var r = box.getBoundingClientRect(), s = sc.getBoundingClientRect();
+      if (r.top < s.top + top) sc.scrollTop -= (s.top + top - r.top);
+      else if (r.bottom > s.bottom - (+box.getAttribute('data-visb') || 40)) sc.scrollTop += (r.bottom - s.bottom + (+box.getAttribute('data-visb') || 40));
     }
   }
   function move(dir) {
@@ -64,7 +67,8 @@
     else return;
     e.preventDefault();
   });
-  document.addEventListener('click', function (e) { var el = e.target.closest('[data-f]'); if (el && el !== current) setFocus(el, { silent: true }); });
+  // Pointer clicks (Magic Remote) move the focus; clicks made by the OK key (detail 0) must not, or a panel opened by OK loses its focus.
+  document.addEventListener('click', function (e) { if (!e.detail) return; var el = e.target.closest('[data-f]'); if (el && el !== current) setFocus(el, { silent: true }); });
   window.Nav = {
     KEY: KEY,
     on: function (name, fn) { handlers[name] = fn; },

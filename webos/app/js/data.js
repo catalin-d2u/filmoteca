@@ -12,13 +12,18 @@
 
   // ---------- share adapter over the JS service ----------
   function cfg() { var s = settings.share; if (!s || !s.host) throw new Error('Folderul partajat nu este configurat'); return s; }
+  /** Share call that always answers with a promise (a TV set up with only the media server gets a rejection, not a throw). */
+  function sh(method, params) {
+    try { params.cfg = cfg(); } catch (e) { return Promise.reject(e); }
+    return Luna.svc(method, params);
+  }
   var adapter = {
-    list: function (dir) { return Luna.svc('shareList', { cfg: cfg(), dir: dir }).then(function (r) { return r.entries.filter(function (e) { return !e.isDir; }); }); },
-    read: function (path) { return Luna.svc('shareRead', { cfg: cfg(), path: path, encoding: 'utf8' }).then(function (r) { return r.text; }); },
-    writeNew: function (path, text) { return Luna.svc('shareWriteNew', { cfg: cfg(), path: path, text: text }); },
-    remove: function (path) { return Luna.svc('shareRemove', { cfg: cfg(), path: path }); },
-    mkdirp: function (dir) { return Luna.svc('shareMkdirp', { cfg: cfg(), dir: dir }); },
-    rename: function (a, b, replace) { return Luna.svc('shareRename', { cfg: cfg(), from: a, to: b, replace: !!replace }); }
+    list: function (dir) { return sh('shareList', { dir: dir }).then(function (r) { return r.entries.filter(function (e) { return !e.isDir; }); }); },
+    read: function (path) { return sh('shareRead', { path: path, encoding: 'utf8' }).then(function (r) { return r.text; }); },
+    writeNew: function (path, text) { return sh('shareWriteNew', { path: path, text: text }); },
+    remove: function (path) { return sh('shareRemove', { path: path }); },
+    mkdirp: function (dir) { return sh('shareMkdirp', { dir: dir }); },
+    rename: function (a, b, replace) { return sh('shareRename', { from: a, to: b, replace: !!replace }); }
   };
   var hlc = new HH.store.Hlc(settings.deviceId);
   var store = new HH.store.Store(adapter, 'HouseholdPlayer', hlc);

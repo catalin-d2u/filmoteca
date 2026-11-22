@@ -7,7 +7,7 @@ try { core = require('./core'); } catch (e) { core = require('../../core/src'); 
 var httpx = require('./lib/http');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.1.0';
+var VERSION = '0.2.0';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -73,6 +73,14 @@ var handlers = {
     });
   },
 
+  /** Poster, backdrop, description and episode names for one library title (TVmaze, AniList, iTunes, Wikipedia; no keys).
+   *  Only the title, year and kind are sent out. Fails when the services cannot be reached, so the app retries later. */
+  metaFetch: function (p) {
+    var t = { title: String(p.title || ''), year: num(p.year, 0) || null, kind: String(p.kind || 'movie') };
+    if (!t.title) throw new Error('title required');
+    return core.meta.fetchTitle(t, getJson).then(function (m) { if (!m) throw new Error('metadata services unreachable'); return { meta: m }; });
+  },
+
   // ---------- share (SMB2 / FTP) ----------
   shareTest: function (p) {
     var o = share.ops(p.cfg), t0 = Date.now();
@@ -111,6 +119,15 @@ var handlers = {
       .then(function (id) { return { itemId: id }; });
   }
 };
+function getJson(url, body) {
+  var headers = { 'User-Agent': 'Filmoteca/0.2 (personal home media player)', Accept: 'application/json' };
+  if (body) headers['Content-Type'] = 'application/json';
+  return httpx.request(body ? 'POST' : 'GET', url, headers, body || null, { maxBytes: 8 * 1024 * 1024, timeout: 15000 }).then(function (r) {
+    if (r.status === 404) return null;
+    if (r.status === 429 || r.status >= 500) throw new Error('HTTP ' + r.status + ' from ' + url.split('/')[2]);
+    try { return JSON.parse(r.body.toString('utf8')); } catch (e) { return null; }
+  });
+}
 function sniff(b) {
   if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return 'mp4/mov';
   if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) return 'avi';

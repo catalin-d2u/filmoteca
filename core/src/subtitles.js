@@ -75,6 +75,38 @@
     return -1;
   }
 
+  // ---------- choosing a track in the player (same rules as ios HouseholdCore Subtitles.swift) ----------
+  /** Language of a track as a player names it: "Romanian", "Track 2 - [Română]", "rum", "English (SDH)".
+   *  Whole words win over two-letter codes, so "Subtitrare de Ion" is not taken as German. */
+  function langOfTrackName(name) {
+    var t = String(name || '').toLowerCase(); if (t.normalize) t = t.normalize('NFC');
+    var words = t.split(/[^a-zăâîșțşţáéíóöőúüűàèìòùçñßäëïôûœæ]+/).filter(Boolean), i, l;
+    for (i = 0; i < words.length; i++) if (words[i].length >= 3 && (l = langOf(words[i]))) return l;
+    for (i = 0; i < words.length; i++) if (words[i].length === 2 && (l = langOf(words[i]))) return l;
+    return null;
+  }
+  function isForcedTrackName(name) { var n = String(name || '').toLowerCase(); return n.indexOf('forced') >= 0 || n.indexOf('forțate') >= 0 || n.indexOf('fortate') >= 0; }
+  /** What to remember after the viewer picks a track: "off", a language code, or "name:<label>" when the language is unknown. */
+  function preference(track) {
+    if (!track) return 'off';
+    return track.lang || langOfTrackName(track.label || track.name) || 'name:' + (track.label || track.name || '');
+  }
+  /** Track to turn on: the choice remembered for this title first, then prefs in order. Returns an index, or -1 for off.
+   *  tracks: [{lang?, label, kind?, flags?, disabled?}] */
+  function chooseTrack(tracks, remembered, prefs) {
+    if (remembered === 'off') return -1;
+    var i, usable = function (t) { return t && !t.disabled && t.kind !== 'bitmap'; };
+    if (remembered && remembered.indexOf('name:') === 0) for (i = 0; i < tracks.length; i++) if (usable(tracks[i]) && tracks[i].label === remembered.slice(5)) return i;
+    var order = [];
+    [remembered].concat(prefs || ['ro', 'en']).forEach(function (l) { if (l && l.indexOf('name:') !== 0 && order.indexOf(l) < 0) order.push(l); });
+    for (var p = 0; p < order.length; p++)
+      for (i = 0; i < tracks.length; i++) {
+        var t = tracks[i], forced = (t.flags || []).indexOf('forced') >= 0 || isForcedTrackName(t.label);
+        if (usable(t) && !forced && (t.lang || langOfTrackName(t.label)) === order[p]) return i;
+      }
+    return -1;
+  }
+
   // ---------- decoding ----------
   function decodeSingleByte(bytes, table) {
     var s = '', chunk = [];
@@ -233,7 +265,8 @@
     return out;
   }
 
-  var api = { findSidecars: findSidecars, pickDefault: pickDefault, langOf: langOf, decodeText: decodeText, fixRomanianCedilla: fixRomanianCedilla,
+  var api = { findSidecars: findSidecars, pickDefault: pickDefault, langOf: langOf, langOfTrackName: langOfTrackName, isForcedTrackName: isForcedTrackName,
+    preference: preference, chooseTrack: chooseTrack, decodeText: decodeText, fixRomanianCedilla: fixRomanianCedilla,
     parseSrt: parseSrt, parseAss: parseAss, parseVtt: parseVtt, toVtt: toVtt, convert: convert, activeCues: activeCues,
     parseTime: parseTime, fmtVtt: fmtVtt, SUB_EXT: SUB_EXT, kindOf: kindOf };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.subtitles = api; }
