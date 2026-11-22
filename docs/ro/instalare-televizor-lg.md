@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.2_all.ipk`.
+`com.household.player_0.3.3_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.2_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.3_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.2_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.3_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.1 la 0.3.2): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.2 la 0.3.3): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -106,8 +106,9 @@ Posterele apar singure în câteva secunde. Dacă iPhone-ul a găsit deja imagin
 - **OK** pune pauză sau pornește redarea, iar butonul mare arată pauză (două linii) cât rulează și play cât e oprit. **⏪/⏩** derulează cu 30 s.
 - **Jos** de pe bară duce la butoane: înapoi/înainte 10 s, play/pauză, **Audio și subtitrări**, **De la început** și **Episodul următor**.
 - Cât sunt afișate butoanele, subtitrarea urcă deasupra lor ca să nu fie acoperită.
+- **Cursorul telecomenzii (Magic Remote)** merge și el: ce e sub cursor se evidențiază și se deschide cu un clic, **rotița** derulează pagina, iar rândurile lungi au săgeți la capete. În player, când miști cursorul apar controalele; un clic pe imagine le arată sau le ascunde, iar un clic pe bară sare acolo. Orice tastă de pe telecomandă te întoarce la navigarea cu săgeți.
 - **Subtitrările din interiorul fișierului MKV** (SRT, ASS) apar și ele: televizorul nu le dă aplicațiilor, așa că aplicația le citește singură din fișier, cam cu 5 minute înaintea imaginii. În listă sunt marcate „încorporată”. După o derulare mare, primele replici pot apărea cu o secundă-două întârziere. Pistele de tip imagine (PGS/VobSub) tot nu se pot afișa.
-- Subtitrarea în română pornește singură când există, altfel cea în engleză. Dacă alegi alta sau le oprești, alegerea se salvează pe stick pentru serialul respectiv, deci și telefonul, și tableta, și celălalt televizor o folosesc la următorul episod.
+- Subtitrarea în română pornește singură când există, altfel cea în engleză (inclusiv pistele din fișierul MKV). Dacă alegi alta sau le oprești, alegerea se salvează pe stick pentru serialul respectiv, deci și telefonul, și tableta, și celălalt televizor o folosesc la următorul episod. Un „Dezactivate” ales înainte de 0.3.3, când televizorul nu putea arăta pistele din fișier, nu mai contează.
 - Dacă te oprești înainte de ultimele 30 de secunde, episodul nu se marchează ca văzut și continuă de unde ai rămas.
 - În **Audio și subtitrări** reglezi **Mărimea** subtitrării (A− / A+) și **Decalajul**, în pași de 0,5 s. **+** înseamnă că subtitrarea apare mai târziu, **−** mai devreme. Fiecare televizor își ține mărimea lui (pornește de la 100%) pentru toate filmele; decalajul se ține minte pentru serialul respectiv.
 

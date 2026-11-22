@@ -24,6 +24,13 @@ final class SubtitleChoiceTests: XCTestCase {
         XCTAssertNil(Subtitles.chooseTrack([(-1, "Dezactivate"), (4, "Français")], remembered: nil))
         XCTAssertNil(Subtitles.chooseTrack([], remembered: nil))
     }
+    func testRegionTagsForcedOnlyAndOldOff() {
+        XCTAssertEqual(Subtitles.langOf("en-US"), "en"); XCTAssertEqual(Subtitles.langOf("ro-RO"), "ro"); XCTAssertNil(Subtitles.langOf("pt-BR"))
+        XCTAssertEqual(Subtitles.chooseTrack([(-1, "Dezactivate"), (3, "English (Forced)")], remembered: nil), 3)
+        XCTAssertNil(Subtitles.rememberedChoice(sub: "off", at: 1795381200000))   // 2026-11-22 21:00 UTC
+        XCTAssertEqual(Subtitles.rememberedChoice(sub: "off", at: 1795392000000), "off")
+        XCTAssertEqual(Subtitles.rememberedChoice(sub: "en", at: 0), "en")
+    }
     func testSharedPreferenceKeysMatchJavaScript() {
         XCTAssertEqual(Subtitles.prefKey("anime:fairy tail"), "u048962be237052a4984ab38f")   // node: subtitles.prefKey('anime:fairy tail')
         XCTAssertEqual(try Subtitles.prefCollection("profilea"), "prefs/profilea")

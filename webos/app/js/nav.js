@@ -5,7 +5,10 @@
   'use strict';
   var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, BACKSPACE: 8, ESC: 27, PLAY: 415, PAUSE: 19, PLAYPAUSE: 10252, STOP: 413, REW: 412, FF: 417, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406 };
   var current = null, layer = null, memory = {}, handlers = {};
-  function rootEl() { return layer || document.getElementById('screen'); }
+  function rootEl() {
+    if (layer && (layer.offsetParent === null || layer.classList.contains('hidden')) && layer !== document.getElementById('screen')) layer = null;   // a closed panel never keeps the remote
+    return layer || document.getElementById('screen');
+  }
   function focusables() {
     return Array.prototype.filter.call(rootEl().querySelectorAll('[data-f]'), function (el) { return el.offsetParent !== null && !el.hasAttribute('disabled'); });
   }
@@ -14,11 +17,26 @@
     if (current) current.classList.remove('focus');
     current = el; el.classList.add('focus');
     if (el.tagName === 'INPUT') el.focus(); else if (document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
-    ensureVisible(el, !!(opts && opts.instant));
+    if (!(opts && opts.noScroll)) ensureVisible(el, !!(opts && opts.instant));
     if (!(opts && opts.silent) && el.dataset.onfocus && handlers.focus) handlers.focus(el);
   }
-  /* Rows and pages glide to the focused item instead of jumping. Each container keeps its own target, so a held arrow key
-   * keeps moving smoothly: every press re-aims the running animation from where the picture is now. */
+  /* Pages (.scroll) and rows (.row-track) move with a CSS transform, which the TV's graphics chip animates by itself:
+   * changing scrollTop every frame made the main thread repaint the whole page and the motion stuttered. Each one keeps
+   * its own target, so a held arrow key re-aims the running animation. Small lists (menus, panels) still scroll. */
+  function slider(el) { return el.classList.contains('scroll') || el.classList.contains('row-track'); }
+  function offset(el, axis) { return (axis === 'x' ? el._hhX : el._hhY) || 0; }
+  function slide(el, axis, to, instant) {
+    // the end padding is not part of scrollWidth/Height for a box that does not scroll itself, so it is added back
+    var cs = window.getComputedStyle(el), max = axis === 'x' ? el.scrollWidth - el.clientWidth + (parseInt(cs.paddingRight, 10) || 0)
+      : el.scrollHeight - el.clientHeight + (parseInt(cs.paddingBottom, 10) || 0);
+    to = Math.max(0, Math.min(Math.max(0, max), Math.round(to)));
+    if (to === offset(el, axis) && !instant) return;
+    if (axis === 'x') el._hhX = to; else el._hhY = to;
+    var t = 'translate3d(' + (-offset(el, 'x')) + 'px,' + (-offset(el, 'y')) + 'px,0)';
+    if (instant) { el.style.transition = 'none'; el.style.transform = t; void el.offsetWidth; el.style.transition = ''; }
+    else el.style.transform = t;
+    if (axis === 'y' && el.onglide) el.onglide(to);
+  }
   var GLIDE_MS = 280;
   function ease(t) { return 1 - Math.pow(1 - t, 3); }
   function target(el, prop) { var a = el._glide && el._glide[prop]; return a ? a.to : el[prop]; }
@@ -40,22 +58,29 @@
       g.raf = busy ? requestAnimationFrame(frame) : 0;
     })();
   }
+  /** Moves a page, row or list to show `to` (pixels from its start). */
+  function scrollTo(el, axis, to, instant) {
+    if (slider(el)) slide(el, axis, to, instant);
+    else glide(el, axis === 'x' ? 'scrollLeft' : 'scrollTop', to, instant);
+  }
+  function scrolled(el, axis) { return slider(el) ? offset(el, axis) : target(el, axis === 'x' ? 'scrollLeft' : 'scrollTop'); }
   function ensureVisible(el, instant) {
     var track = el.closest('.row-track');
     if (track) {
-      var pad = parseInt(window.getComputedStyle(track).paddingLeft, 10) || 6, cur = target(track, 'scrollLeft');
+      var pad = parseInt(window.getComputedStyle(track).paddingLeft, 10) || 6, cur = scrolled(track, 'x');
       var left = el.offsetLeft - pad, right = el.offsetLeft + el.offsetWidth + pad;
-      if (left < cur) glide(track, 'scrollLeft', left, instant);
-      else if (right > cur + track.clientWidth) glide(track, 'scrollLeft', right - track.clientWidth, instant);
+      if (left < cur) scrollTo(track, 'x', left, instant);
+      else if (right > cur + track.clientWidth) scrollTo(track, 'x', right - track.clientWidth, instant);
     }
     var sc = el.closest('.scroll, .menu, .list, .episodes-wrap, .log-wrap');
     if (sc) {
-      if (el.hasAttribute('data-top')) { glide(sc, 'scrollTop', 0, instant); return; }   // hero / title buttons: show the whole picture
+      if (el.hasAttribute('data-top')) { scrollTo(sc, 'y', 0, instant); return; }   // hero / title buttons: show the whole picture
       var box = el.closest('[data-vis]') || el, top = +box.getAttribute('data-vis') || 40, bottom = +box.getAttribute('data-visb') || 40;
-      var r = box.getBoundingClientRect(), s = sc.getBoundingClientRect(), now = sc.scrollTop, cur = target(sc, 'scrollTop');
-      var y0 = r.top - s.top + now, y1 = r.bottom - s.top + now;   // position inside the scrolled content
-      if (y0 - cur < top) glide(sc, 'scrollTop', y0 - top, instant);
-      else if (y1 - cur > sc.clientHeight - bottom) glide(sc, 'scrollTop', y1 - sc.clientHeight + bottom, instant);
+      var r = box.getBoundingClientRect(), s = sc.getBoundingClientRect(), cur = scrolled(sc, 'y');
+      // position inside the content (a page that slides moves its own box with it; a list that scrolls does not)
+      var base = slider(sc) ? 0 : sc.scrollTop, y0 = r.top - s.top + base, y1 = r.bottom - s.top + base;
+      if (y0 - cur < top) scrollTo(sc, 'y', y0 - top, instant);
+      else if (y1 - cur > sc.clientHeight - bottom) scrollTo(sc, 'y', y1 - sc.clientHeight + bottom, instant);
     }
   }
   function move(dir) {
@@ -92,7 +117,32 @@
     e.preventDefault();
   });
   // Pointer clicks (Magic Remote) move the focus; clicks made by the OK key (detail 0) must not, or a panel opened by OK loses its focus.
-  document.addEventListener('click', function (e) { if (!e.detail) return; var el = e.target.closest('[data-f]'); if (el && el !== current) setFocus(el, { silent: true }); });
+  document.addEventListener('click', function (e) { if (!e.detail) return; var el = e.target.closest('[data-f]'); if (el && el !== current) setFocus(el, { silent: true, noScroll: true }); });
+  // ---------- Magic Remote pointer ----------
+  // While the pointer is in use (body.pointer), what is under it is highlighted, the wheel moves the page, and rows get
+  // arrows at their ends (see ui.js). Any key on the remote goes back to the usual focus navigation.
+  var lastX = -1, lastY = -1;
+  function pointerMode(on) { document.body.classList.toggle('pointer', on); }
+  document.addEventListener('mousemove', function (e) {
+    if (e.clientX === lastX && e.clientY === lastY) return;   // the engine's own "fake" moves after a redraw do not count
+    lastX = e.clientX; lastY = e.clientY; pointerMode(true);
+  }, true);
+  document.addEventListener('keydown', function () { pointerMode(false); }, true);
+  document.addEventListener('cursorStateChange', function (e) { if (e.detail && e.detail.visibility === false) pointerMode(false); });   // webOS
+  document.addEventListener('mouseover', function (e) {
+    if (!document.body.classList.contains('pointer')) return;
+    var el = e.target.closest && e.target.closest('[data-f]');
+    if (el && el !== current && rootEl().contains(el) && el.offsetParent !== null) setFocus(el, { silent: true, noScroll: true });
+  });
+  var wheelAt = 0;
+  document.addEventListener('wheel', function (e) {
+    var sc = e.target.closest && e.target.closest('.scroll, .menu, .list, .episodes-wrap, .log-wrap');
+    if (!sc || !rootEl().contains(sc)) return;
+    e.preventDefault();
+    var now = Date.now(); if (now - wheelAt < 60) return; wheelAt = now;   // one step per notch
+    var step = Math.max(160, Math.round(sc.clientHeight * (slider(sc) ? 0.4 : 0.5)));
+    scrollTo(sc, 'y', scrolled(sc, 'y') + (e.deltaY > 0 ? step : -step));
+  }, { passive: false });
   window.Nav = {
     KEY: KEY,
     on: function (name, fn) { handlers[name] = fn; },
@@ -106,7 +156,9 @@
       if (!el && fallbackSelector) el = rootEl().querySelector(fallbackSelector);
       if (el) setFocus(el, { instant: true }); else window.Nav.first();
     },
-    forget: function (screen) { delete memory[screen]; }
+    forget: function (screen) { delete memory[screen]; },
+    /** Moves a row or page by `delta` pixels (row arrows for the pointer). */
+    scrollBy: function (el, axis, delta) { scrollTo(el, axis, scrolled(el, axis) + delta); }
   };
   function cssEsc(s) { return String(s).replace(/["\\]/g, '\\$&'); }
 })();

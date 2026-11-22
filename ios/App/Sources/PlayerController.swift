@@ -50,7 +50,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// The subtitle choice for this title ({sub, at}): shared on the stick by every device of this profile, newest wins,
     /// with a copy on this device for when the stick can't be reached.
     private var subPref: [String: Any]?
-    private var rememberedSub: String? { subPref?["sub"] as? String }
+    private var rememberedSub: String? { Subtitles.rememberedChoice(sub: subPref?["sub"] as? String, at: (subPref?["at"] as? NSNumber)?.doubleValue) }
     private var inBackground = false, reopenCount = 0
     private var titleMeta: TitleMeta?
     private var chapters: [Skips.Chapter] = [], chapterTries = 0, lastChapterTry = Date.distantPast

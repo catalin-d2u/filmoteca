@@ -154,7 +154,10 @@
     var lib = Data.lib();
     function titlesOf(kind) { return Object.keys(lib.titles).map(function (k) { return lib.titles[k]; }).filter(function (t) { return Meta.kindOf(t) === kind; }).sort(function (a, b) { return a.title.localeCompare(b.title, 'ro'); }); }
     function newest(t) { var n = 0; t.entries.forEach(function (e) { var v = typeof e.mtime === 'number' ? e.mtime : Date.parse(e.mtime || '') || 0; if (v > n) n = v; }); return n; }
-    function row(id, name, cards) { return cards.length ? '<div class="row-block" data-vis="170"><div class="rowname">' + esc(name) + '</div><div class="row"><div class="row-track">' + cards.join('') + '</div></div></div>' : ''; }
+    function row(id, name, cards) {
+      return cards.length ? '<div class="row-block" data-vis="170"><div class="rowname">' + esc(name) + '</div><div class="row"><div class="row-track">' + cards.join('') + '</div>' +
+        (cards.length > 5 ? '<span class="row-arrow l" data-dir="-1">' + Icon.x('back') + '</span><span class="row-arrow r" data-dir="1">' + Icon.x('back') + '</span>' : '') + '</div></div>' : '';
+    }
     function draw() {
       lib = Data.lib();
       var cw = HH.progress.continueWatching(progress, 20).filter(function (r) { return lib.byItem[r.itemId]; });
@@ -175,10 +178,14 @@
         '<span class="chip glass" data-f data-id="b-scan" id="b-scan">' + Icon.x('refresh') + ' ' + T.rescan + '</span><span class="chip glass" data-f data-id="b-diag" id="b-diag">' + T.diagnostics + '</span></div></div></div>';
       screenEl.innerHTML = html;
       var sc = document.getElementById('home-scroll'), homeEl = screenEl.firstChild;
-      sc.onscroll = function () { homeEl.classList.toggle('scrolled', sc.scrollTop > 140); };   // solid header once the picture is gone
+      sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };   // solid header once the picture is gone
+      Array.prototype.forEach.call(screenEl.querySelectorAll('.row-arrow'), function (a) {   // pointer: page a row left or right
+        a.onclick = function () { var tr = a.parentNode.querySelector('.row-track'); Nav.scrollBy(tr, 'x', +a.dataset.dir * Math.round(tr.clientWidth * 0.75)); };
+      });
       bind('[data-title]', function (el) { go('detail', { key: el.dataset.title }); });
-      bind('[data-item]', function (el) { var e = lib.byItem[el.dataset.item]; Player.open(e, profile, { mode: 'resume', title: titleFor(e) }); });
-      bind('[data-play]', function (el) { var e = lib.byItem[el.dataset.play]; Player.open(e, profile, { mode: 'resume', title: titleFor(e) }); });
+      // the focus is remembered before playing, so leaving the episode comes back to the same card
+      bind('[data-item]', function (el) { var e = lib.byItem[el.dataset.item]; Nav.remember('home'); Player.open(e, profile, { mode: 'resume', title: titleFor(e) }); });
+      bind('[data-play]', function (el) { var e = lib.byItem[el.dataset.play]; Nav.remember('home'); Player.open(e, profile, { mode: 'resume', title: titleFor(e) }); });
       document.getElementById('b-prof').onclick = function () { stack = []; go('profiles'); };
       document.getElementById('b-diag').onclick = function () { go('diag'); };
       document.getElementById('b-scan').onclick = function () {
@@ -244,7 +251,7 @@
     }
     html += '<div class="attrib">' + esc(Meta.attribution(t.key)) + '</div><div style="height:80px"></div></div></div>';
     screenEl.innerHTML = html;
-    function play(e, mode) { Player.open(e, profile, { mode: mode, title: titleFor(e) }); }
+    function play(e, mode) { Nav.remember('detail'); Player.open(e, profile, { mode: mode, title: titleFor(e) }); }
     var b;
     if ((b = document.getElementById('d-resume'))) b.onclick = function () { play(resumeEntry, 'resume'); };
     if ((b = document.getElementById('d-next'))) b.onclick = function () { play(nextEntry, 'resume'); };

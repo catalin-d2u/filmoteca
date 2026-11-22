@@ -80,6 +80,29 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     step('identity: two unrelated "Episode 01.mkv" files stay distinct', counts.eps01.length === 2 && counts.eps01[0] !== counts.eps01[1], counts.eps01.join(' vs '));
     await sleep(500);
     await page.screenshot({ path: path.join(shots, '03-home.png') });
+    // ---- moving through the home rows: the page and the rows slide (transform), the pointer gets arrows and the wheel ----
+    var tf = function () { return page.evaluate(function () { var sc = document.getElementById('home-scroll'), c = Nav.current(), tr = c && c.closest('.row-track');
+      return { page: sc.style.transform || '', row: tr ? tr.style.transform || '' : null, focus: c && c.dataset.id, scrolled: document.querySelector('.home').classList.contains('scrolled') }; }); };
+    await page.evaluate(function () { Nav.focus(document.getElementById('h-play') || document.querySelector('[data-top]')); });
+    await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await sleep(600);
+    var down2 = await tf();
+    for (var rr = 0; rr < 7; rr++) await page.keyboard.press('ArrowRight');
+    await sleep(600);
+    var right7 = await tf();
+    await page.screenshot({ path: path.join(shots, '03b-home-rows.png') });
+    await page.mouse.move(960, 540); await page.mouse.move(980, 560);
+    var arrows = await page.evaluate(function () { var a = document.querySelector('.row-arrow.r'); return document.body.classList.contains('pointer') && !!a && getComputedStyle(a).display === 'flex'; });
+    await page.mouse.wheel(0, 300); await sleep(700);
+    var wheeled = await tf();
+    await page.screenshot({ path: path.join(shots, '03c-home-pointer.png') });
+    await page.keyboard.press('ArrowUp'); await sleep(100);
+    var keyAgain = await page.evaluate(function () { return document.body.classList.contains('pointer'); });
+    step('home: down moves the page and right the row by sliding them; the pointer shows row arrows and the wheel moves the page',
+      /translate3d\(0px, -\d+px/.test(down2.page) && down2.scrolled && /translate3d\(-\d+px, 0px/.test(right7.row || '') && arrows &&
+      wheeled.page !== right7.page && !keyAgain,
+      'after 2 × down: ' + down2.page + ' (focus ' + down2.focus + '); after 7 × right: row ' + right7.row + '; arrows ' + arrows + '; wheel: ' + wheeled.page + '; a key ends pointer mode: ' + !keyAgain);
+    await page.evaluate(function () { Nav.focus(document.getElementById('h-play') || document.querySelector('[data-top]')); });
+    await sleep(500);
     // ---- open the show with the remote: navigate rows with arrows ----
     var keyPath = await page.evaluate(function () { var t = Data.lib().shows.filter(function (s) { return s.title === 'Proba Web'; })[0]; return t && t.key; });
     assert.ok(keyPath, 'Proba Web show in library');
@@ -203,6 +226,22 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       'focus ' + seekUi.focus + ', bubble "' + bubble.trim() + '", ' + t0.toFixed(1) + ' → ' + t1.toFixed(1) + ' s, down → ' + downFocus + ', pause icon while playing ' + seekUi.pauseIcon + ', play icon after pausing ' + pausedIcon.playIcon);
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await page.waitForSelector('#player.hidden', { state: 'attached' });
+    // ---- leaving an episode with the controls on: the remote's arrows must keep working on the screen behind ----
+    await page.evaluate(function (k) { App.go('detail', { key: k }); }, capKey);
+    await page.waitForSelector('[data-ep]');
+    await page.evaluate(function (id) { Nav.focus(document.querySelector('[data-ep="' + id + '"]')); }, capIds[1]);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { return !document.getElementById('player').classList.contains('hidden') && document.getElementById('video').readyState >= 2; }, null, { timeout: 20000 });
+    await sleep(800);
+    await page.keyboard.press('ArrowUp'); await sleep(300);          // controls on (they hide by themselves after 5 s)
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');   // hide them, then leave the episode
+    await page.waitForSelector('#player.hidden', { state: 'attached' });
+    var backOn = await page.evaluate(function () { return Nav.current() && Nav.current().dataset.id; });
+    await sleep(6500);                                              // past the controls' timer
+    await page.keyboard.press('ArrowUp'); await sleep(400);
+    var movedTo = await page.evaluate(function () { return Nav.current() && Nav.current().dataset.id; });
+    step('remote: after leaving an episode the focus is back on it and the arrows still move it',
+      backOn === 'e-' + capIds[1] && movedTo && movedTo !== backOn, 'back on ' + backOn + ', up → ' + movedTo);
     // ---- subtitles inside the MKV: the TV does not hand them to apps, so the service reads them from the file ----
     var embKey = await page.evaluate(function () { var t = Data.lib().shows.filter(function (s) { return s.title === 'Incorporate'; })[0]; return t && t.key; });
     assert.ok(embKey, 'Incorporate show in library');

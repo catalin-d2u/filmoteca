@@ -16,10 +16,11 @@
   var FLAG_TAGS = { forced: 'forced', sdh: 'sdh', cc: 'sdh', hi: 'sdh', default: 'default' };
 
   function langOf(tag) {
-    tag = String(tag || '').toLowerCase();
+    tag = String(tag || '').toLowerCase().trim();
     if (tag.normalize) tag = tag.normalize('NFC');
     for (var code in LANGS) if (LANGS[code].indexOf(tag) >= 0) return code;
-    return null;
+    var m = /^([a-z]{2,3})[-_][a-z0-9-_]+$/.exec(tag);   // BCP 47 with a region or script, as newer MKVs carry it: en-US, ro-RO
+    return m ? langOf(m[1]) : null;
   }
   function kindOf(ext) {
     if (ext === 'sup' || ext === 'idx' || ext === 'sub') return 'bitmap';
@@ -114,12 +115,24 @@
     if (remembered && remembered.indexOf('name:') === 0) for (i = 0; i < tracks.length; i++) if (usable(tracks[i]) && tracks[i].label === remembered.slice(5)) return i;
     var order = [];
     [remembered].concat(prefs || ['ro', 'en']).forEach(function (l) { if (l && l.indexOf('name:') !== 0 && order.indexOf(l) < 0) order.push(l); });
-    for (var p = 0; p < order.length; p++)
-      for (i = 0; i < tracks.length; i++) {
-        var t = tracks[i], forced = (t.flags || []).indexOf('forced') >= 0 || isForcedTrackName(t.label);
-        if (usable(t) && !forced && (t.lang || langOfTrackName(t.label)) === order[p]) return i;
-      }
+    // a full track in the first language that has one; a "forced" track (signs and foreign lines only) just when the
+    // language has nothing else, since some files mark their only subtitle track as forced
+    for (var pass = 0; pass < 2; pass++)
+      for (var p = 0; p < order.length; p++)
+        for (i = 0; i < tracks.length; i++) {
+          var t = tracks[i], forced = (t.flags || []).indexOf('forced') >= 0 || isForcedTrackName(t.label);
+          if (usable(t) && forced === (pass === 1) && (t.lang || langOfTrackName(t.label)) === order[p]) return i;
+        }
     return -1;
+  }
+  /** "Off" saved before 2026-11-23 is not used: on the TVs, subtitles inside MKV files could not be shown before 0.3.2,
+   *  so "off" was often the only choice there. A later "off" is a real choice and is kept. */
+  var OFF_VALID_FROM = Date.UTC(2026, 10, 22, 23, 0);
+  function rememberedChoice(pref) {
+    if (!pref) return null;
+    if (typeof pref === 'string') return pref === 'off' ? null : pref;   // an old local copy without a date
+    if (pref.sub === 'off' && (pref.at || 0) < OFF_VALID_FROM) return null;
+    return pref.sub || null;
   }
 
   // ---------- decoding ----------
@@ -281,7 +294,7 @@
   }
 
   var api = { findSidecars: findSidecars, pickDefault: pickDefault, langOf: langOf, langOfTrackName: langOfTrackName, isForcedTrackName: isForcedTrackName,
-    preference: preference, chooseTrack: chooseTrack, prefCollection: prefCollection, prefKey: prefKey, newerPref: newerPref, decodeText: decodeText, fixRomanianCedilla: fixRomanianCedilla,
+    preference: preference, chooseTrack: chooseTrack, rememberedChoice: rememberedChoice, prefCollection: prefCollection, prefKey: prefKey, newerPref: newerPref, decodeText: decodeText, fixRomanianCedilla: fixRomanianCedilla,
     parseSrt: parseSrt, parseAss: parseAss, parseVtt: parseVtt, toVtt: toVtt, convert: convert, activeCues: activeCues,
     parseTime: parseTime, fmtVtt: fmtVtt, SUB_EXT: SUB_EXT, kindOf: kindOf };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.subtitles = api; }

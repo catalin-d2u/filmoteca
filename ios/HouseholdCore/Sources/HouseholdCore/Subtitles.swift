@@ -14,7 +14,13 @@ public enum Subtitles {
         ("hu", ["hu", "hun", "hungarian"]), ("fr", ["fr", "fre", "fra", "french"]), ("de", ["de", "ger", "deu", "german"]), ("es", ["es", "spa", "spanish"]),
         ("it", ["it", "ita", "italian"]), ("ja", ["ja", "jpn", "japanese"]), ("ru", ["ru", "rus", "russian"])]
     static let names = ["ro": "Română", "en": "English", "hu": "Magyar", "fr": "Français", "de": "Deutsch", "es": "Español", "it": "Italiano", "ja": "日本語", "ru": "Русский"]
-    public static func langOf(_ tag: String) -> String? { let t = tag.lowercased().precomposedStringWithCanonicalMapping; return langs.first { $0.1.contains(t) }?.0 }
+    public static func langOf(_ tag: String) -> String? {
+        let t = tag.lowercased().precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespaces)
+        if let l = langs.first(where: { $0.1.contains(t) })?.0 { return l }
+        // BCP 47 with a region or script (en-US, ro-RO), as newer MKVs carry it
+        if let r = t.range(of: "^[a-z]{2,3}(?=[-_][a-z0-9_-]+$)", options: .regularExpression) { return langOf(String(t[r])) }
+        return nil
+    }
     public static func kindOf(_ ext: String) -> String { ["sup", "idx", "sub"].contains(ext) ? "bitmap" : ["ass", "ssa"].contains(ext) ? "styled" : "text" }
 
     public static func findSidecars(video: String, siblings: [String], subsDir: [(dir: String, name: String)] = []) -> [SubtitleTrack] {
@@ -86,7 +92,17 @@ public enum Subtitles {
             let same = real.filter { langOfTrackName($0.name) == l }
             if let t = same.first(where: { !isForcedTrackName($0.name) }) { return t.id }
         }
+        // a "forced" track only when the language has nothing else (some files mark their only track as forced)
+        for l in order { if let t = real.first(where: { langOfTrackName($0.name) == l }) { return t.id } }
         return nil
+    }
+    /// "Off" saved before 2026-11-22 23:00 UTC is not used (the TVs could not show subtitles inside MKV files before 0.3.2,
+    /// so "off" was often the only choice there); a later "off" is a real choice. Same as subtitles.rememberedChoice in JS.
+    public static let offValidFromMs: Double = 1795388400000
+    public static func rememberedChoice(sub: String?, at: Double?) -> String? {
+        guard let s = sub, !s.isEmpty else { return nil }
+        if s == "off" && (at ?? 0) < offValidFromMs { return nil }
+        return s
     }
     /// The choice for a title is shared through the stick (collection prefs/<profileId>), same keys as core/src/subtitles.js.
     public static func prefCollection(_ profileId: String) throws -> String {

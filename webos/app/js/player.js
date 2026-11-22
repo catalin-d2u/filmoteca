@@ -144,7 +144,7 @@
   }
   /** Romanian by default, else English; a track the viewer picked for this title (or turning subtitles off) is remembered
    *  for the next episodes, on every device: the choice is saved on the stick (prefs/<profileId>), newest wins. */
-  function rememberedSub() { return state.subPref ? state.subPref.sub : null; }
+  function rememberedSub() { return HH.subtitles.rememberedChoice(state.subPref); }
   function loadSharedSubPref() {
     var st = state, e = entry, p = profile;
     if (!e.titleKey || !Data.settings.share || !Data.settings.share.host) return;
@@ -163,8 +163,11 @@
   }
   function autoChooseSubtitle() {
     if (state.userPickedSub) return;
-    var idx = HH.subtitles.chooseTrack(state.subs, rememberedSub(), Data.settings.subtitlePrefs);
-    if (idx !== state.subIndex) selectSubtitle(idx, true);
+    var rem = rememberedSub(), idx = HH.subtitles.chooseTrack(state.subs, rem, Data.settings.subtitlePrefs);
+    if (idx === state.subIndex) return;
+    Diag.log('info', 'Subtitles chosen by the app: ' + (idx < 0 ? 'none' : state.subs[idx].label) + ' (remembered: ' + (rem || '-') + '; tracks: ' +
+      state.subs.map(function (t) { return (t.lang || '?') + (t.disabled ? ' off' : '') + ((t.flags || []).indexOf('forced') >= 0 ? ' forced' : ''); }).join(', ') + ')');
+    selectSubtitle(idx, true);
   }
   function ourTracks() { return Array.prototype.map.call(document.querySelectorAll('#video track'), function (t) { return t.track; }); }
   function scanInband() {
@@ -399,7 +402,14 @@
     clearTimeout(osdTimer);
     if (autohide) osdTimer = setTimeout(hideOsd, 5000);
   }
-  function hideOsd() { osd.classList.add('hidden'); $('player').classList.remove('osd-on'); Nav.setLayer(document.getElementById('player')); if (v) tickSkips(v.currentTime); }
+  function hideOsd() {
+    clearTimeout(osdTimer);
+    osd.classList.add('hidden'); $('player').classList.remove('osd-on');
+    // A controls timer left over from an episode already closed used to hand the remote to the hidden player, so the
+    // arrows did nothing on the screen behind it (only the pointer worked) until Back redrew a screen.
+    if ($('player').classList.contains('hidden') || state.closing) return;
+    Nav.setLayer(document.getElementById('player')); if (v) tickSkips(v.currentTime);
+  }
   function act(a) {
     if (a === 'toggle') { if (v.paused) { refreshThenPlay(); } else v.pause(); showOsd(true); }
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
@@ -410,10 +420,12 @@
   }
   /** Before resuming from a pause, check whether another device moved on (rule 3). */
   function refreshThenPlay() {
+    var st = state;
     session.refresh().then(function (r) {
+      if (state !== st || st.closing) return;
       if (r.changed) { state.programmaticSeek = true; v.currentTime = r.resumeMs / 1000; App.toast(T.resumeAt + ' ' + fmt(r.resumeMs / 1000) + ' (' + (r.record.device || '') + ')'); }
       v.play();
-    }, function () { v.play(); });
+    }, function () { if (state === st && !st.closing) v.play(); });
   }
   function userSeek(delta) {
     var base = state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime;
@@ -554,6 +566,7 @@
   function close() {
     if (state.closing) return state.closingPromise || Promise.resolve();   // Back pressed twice: save once
     var saving = stopSession(), closed = state;
+    clearTimeout(osdTimer); clearTimeout(state.seekTimer); state.userSeekTarget = null;
     stopEmbedded();
     clearTracks(); overlay.innerHTML = ''; menu.classList.add('hidden'); osd.classList.add('hidden'); $('player').classList.remove('osd-on');
     $('player').classList.add('hidden'); $('screen').classList.remove('hidden');
@@ -595,6 +608,18 @@
     if (k === K.UP || k === K.DOWN) { showOsd(true); return true; }
     return false;
   }
+  // Magic Remote pointer: moving it brings up the controls (and keeps them up); a click on the picture shows or hides them.
+  var lastMove = 0;
+  $('player').addEventListener('mousemove', function () {
+    if (!state || state.closing || $('player').classList.contains('hidden') || !document.body.classList.contains('pointer')) return;
+    var now = Date.now(); if (now - lastMove < 250) return; lastMove = now;
+    if (!menu.classList.contains('hidden')) return;
+    if (osd.classList.contains('hidden')) showOsd(true); else { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 5000); }
+  });
+  $('player').addEventListener('click', function (e) {
+    if (!e.detail || !state || state.closing || e.target.closest('[data-f], .panel, .upnext, .skipbtn, #player-menu')) return;
+    if (osd.classList.contains('hidden')) showOsd(true); else hideOsd();
+  });
   // Flush on background/suspend; refresh when visible again.
   document.addEventListener('visibilitychange', function () {
     if (!session || !v) return;

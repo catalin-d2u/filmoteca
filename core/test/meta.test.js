@@ -108,4 +108,13 @@ test('subtitles: English when there is no Romanian; the choice is shared per pro
   assert.deepStrictEqual(S.newerPref('ro', { sub: 'en', at: 5 }), { sub: 'en', at: 5 }, 'any shared choice beats an old local string');
   assert.deepStrictEqual(S.newerPref({ sub: 'off', at: 9 }, { sub: 'en', at: 5 }), { sub: 'off', at: 9 });
   assert.strictEqual(S.newerPref(null, null), null);
+  // MKV language tags with a region, a file whose only English track is marked forced, and "off" saved before 0.3.2
+  assert.strictEqual(S.langOf('en-US'), 'en'); assert.strictEqual(S.langOf('ro-RO'), 'ro'); assert.strictEqual(S.langOf('pt-BR'), null);
+  assert.strictEqual(S.chooseTrack([{ label: 'Forced (eng)', lang: 'en', kind: 'text', flags: ['forced'] }], null, ['ro', 'en']), 0);
+  assert.strictEqual(S.chooseTrack([{ label: 'Forced (eng)', lang: 'en', kind: 'text', flags: ['forced'] }, { label: 'eng', lang: 'en', kind: 'text', flags: [] }], null, ['ro', 'en']), 1);
+  assert.strictEqual(S.chooseTrack([{ label: 'Forced (eng)', lang: 'en', flags: ['forced'] }, { label: 'rum', lang: 'ro', flags: [] }], null, ['ro', 'en']), 1);
+  assert.strictEqual(S.rememberedChoice({ sub: 'off', at: Date.UTC(2026, 10, 22, 21) }), null, 'off from the 0.3.1 days is not used');
+  assert.strictEqual(S.rememberedChoice({ sub: 'off', at: Date.UTC(2026, 10, 23) }), 'off');
+  assert.strictEqual(S.rememberedChoice({ sub: 'en', at: 1 }), 'en');
+  assert.strictEqual(S.rememberedChoice('off'), null); assert.strictEqual(S.rememberedChoice(null), null);
 });
