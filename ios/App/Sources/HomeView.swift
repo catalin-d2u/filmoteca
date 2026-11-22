@@ -361,6 +361,7 @@ struct TitleDetailView: View {
         .background(Theme.bg.ignoresSafeArea())
         .ignoresSafeArea(edges: .top)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarRole(.editor)          // back button shows only the chevron
         .onAppear {
             if season == -1 { season = last.map { $0.0.parsed.season ?? 1 } ?? keys.first(where: { $0 > 0 }) ?? keys.first ?? 0 }
             if seasons[season] == nil { season = keys.first ?? 0 }
@@ -395,7 +396,7 @@ struct TitleDetailView: View {
                     .frame(width: 150, height: 84)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(ep?.name ?? e.parsed.episodeTitle ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                        Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes.map { "Episodul \($0[0])" } ?? e.parsed.absolute.map { "Episodul \($0)" } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
                         HStack(spacing: 6) {
                             Text(Library.episodeLabel(e))
                             if let rt = ep?.runtime { Text("· \(rt) min") }
