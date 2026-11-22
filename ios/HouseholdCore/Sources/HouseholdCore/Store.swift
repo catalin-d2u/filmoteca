@@ -70,11 +70,18 @@ public enum RecordCodec {
     static func utf16Less(_ a: String, _ b: String) -> Bool { Array(a.utf16).lexicographicallyPrecedes(Array(b.utf16)) }
     static func isBool(_ v: Any) -> Bool {
         if v is Bool && !(v is NSNumber) { return true }
-        if let n = v as? NSNumber { return CFGetTypeID(n) == CFBooleanGetTypeID() }
+        if let n = v as? NSNumber { return numberIsBool(n) }
         return false
     }
+    static func numberIsBool(_ n: NSNumber) -> Bool {
+        #if canImport(Darwin)
+        return CFGetTypeID(n) == CFBooleanGetTypeID()
+        #else
+        return String(cString: n.objCType) == "c"
+        #endif
+    }
     static func number(_ n: NSNumber) -> String {
-        if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+        if numberIsBool(n) { return n.boolValue ? "true" : "false" }
         let d = n.doubleValue
         if d == d.rounded() && abs(d) < 9_007_199_254_740_992 { return String(Int64(d)) }
         return String(d)   // records only use integers; kept for completeness

@@ -3,7 +3,7 @@ import Foundation
 /// Sidecar discovery, Romanian-aware decoding and SRT/ASS/VTT parsing (port of core/src/subtitles.js).
 /// On Apple the player (VLCKit) renders subtitles itself, including ASS styling via libass, so we hand it
 /// a UTF-8 file: SRT is re-encoded and the ASS text is kept as is, so its styling survives.
-public struct SubtitleTrack: Equatable, Codable, Hashable {
+public struct SubtitleTrack: Equatable, Codable, Hashable, Sendable {
     public var name: String, dir: String?, lang: String?, flags: [String], format: String, kind: String, score: Int, label: String
 }
 public struct Cue: Equatable { public var start: Int, end: Int, text: String }

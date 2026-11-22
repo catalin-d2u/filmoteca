@@ -2,6 +2,9 @@ import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// UPnP/DLNA ContentDirectory client (port of core/src/dlna.js). Uses only URLs the server advertises.
 public struct DlnaServer: Codable, Equatable, Sendable { public var location: String, friendlyName: String?, controlURL: String, serviceType: String }

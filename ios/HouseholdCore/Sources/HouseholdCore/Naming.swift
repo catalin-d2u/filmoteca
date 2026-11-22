@@ -1,7 +1,7 @@
 import Foundation
 
 /// Release-name parsing; a line-by-line port of core/src/naming.js. Both pass core/vectors/naming.json.
-public struct ParsedName: Equatable, Codable {
+public struct ParsedName: Equatable, Hashable, Codable, Sendable {
     public var kind: String
     public var title: String
     public var year: Int?
