@@ -19,6 +19,14 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var currentAudio: Int32 = -1
     @Published var currentSub: Int32 = -1
     @Published var ended = false
+    /// Intro and end credits of this episode (chapters, AniSkip or the household's marks).
+    @Published private(set) var skipTimes: Skips.Times? = nil
+    @Published private(set) var subScale: Double = 1
+    @Published private(set) var subDelayMs = 0
+    /// Episodes started by the countdown with nobody touching the screen; after 3 the countdown waits for someone.
+    static var autoChain = 0
+    static let sizes: [Double] = [0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2]
+    static var savedScale: Double { let x = UserDefaults.standard.double(forKey: "hh.subScale"); return sizes.contains(x) ? x : 1 }
     let player = VLCMediaPlayer()
     private(set) var session: ProgressSession?
     private var targetMs: Int64 = 0, startWall = Date(), sampled = false, closing = false, programmaticSeek = false
@@ -28,10 +36,18 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var subPrefKey: String?
     private var userPickedSub = false
     private var rememberedSub: String? { subPrefKey.flatMap { UserDefaults.standard.string(forKey: $0) } }
+    private var titleMeta: TitleMeta?
+    private var chapters: [Skips.Chapter] = [], chapterTries = 0, lastChapterTry = Date.distantPast
+    private(set) var completed = false
+    private var delayKey: String { "hh.subDelay." + (entry?.titleKey ?? "") }
 
-    func open(_ e: Entry, model m: AppModel, fromStart: Bool) async {
+    func open(_ e: Entry, model m: AppModel, meta: TitleMeta?, fromStart: Bool) async {
         model = m; entry = e; closing = false; sampled = false; ended = false; startWall = Date()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
+        titleMeta = meta; chapters = []; chapterTries = 0; completed = false
+        subDelayMs = UserDefaults.standard.integer(forKey: "hh.subDelay." + e.titleKey); subScale = Self.savedScale
+        updateSkips()
+        if !AppModel.isDemo { await SkipService.shared.refresh(e, model: m); updateSkips() }
         guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = "Neconectat"; return }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         let s = try? ProgressSession(store: store, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
@@ -48,8 +64,10 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         opts.forEach { media.addOption($0) }
         if resume > 0 { media.addOption(":start-time=\(Double(resume) / 1000)") }   // seek before the first frame is shown
         media.addOption(":network-caching=1500")
+        media.addOption(":freetype-rel-fontsize=\(relFontSize)")   // subtitle size (text subtitles; ASS keeps its own)
         player.media = media
         player.delegate = self
+        applyFontSize(reselect: false)
         await attachSidecars(e, adapter: adapter)
         player.play()
     }
@@ -76,19 +94,24 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         case .playing:
             ended = false
             refreshTracks()
+            applyDelay()
+            readChapters()
         case .paused:
             if !closing { Task { try? await session?.pause(Int64(player.time.intValue)) } }
         case .ended:
             ended = true
-            Task { try? await session?.complete() }
+            if !completed { completed = true; Task { try? await session?.complete() } }
         case .error:
             syncText = "Redarea a eșuat"
         default: break
         }
     }
     private func timeChanged() {
+        let knewLength = lengthMs > 0
         timeMs = Int64(player.time.intValue); lengthMs = Int64(player.media?.length.intValue ?? 0)
         if lengthMs > 0 { session?.durationMs = lengthMs }
+        if lengthMs > 0, !knewLength { updateSkips() }
+        if chapters.isEmpty, chapterTries < 4, Date().timeIntervalSince(lastChapterTry) > 2 { readChapters() }
         if !sampled && timeMs > 0 {
             sampled = true; firstFrameMs = Int(Date().timeIntervalSince(startWall) * 1000)
             Diagnostics.shared.sample(itemId: entry?.id ?? "", targetMs: targetMs, observedMs: timeMs, firstFrameMs: firstFrameMs ?? 0)
@@ -140,13 +163,87 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         player.currentVideoSubTitleIndex = i; currentSub = i; userPickedSub = true
         if let k = subPrefKey { UserDefaults.standard.set(Subtitles.preference(forTrackId: i, name: subtitleTracks.first { $0.id == i }?.name ?? ""), forKey: k) }
     }
+    // MARK: subtitle size and delay
+    private var relFontSize: Int { max(6, Int((16 / subScale).rounded())) }   // VLC: font height = video height / value (16 = normal)
+    func changeSize(_ dir: Int) {
+        guard let i = Self.sizes.firstIndex(of: subScale), Self.sizes.indices.contains(i + dir) else { return }
+        subScale = Self.sizes[i + dir]
+        UserDefaults.standard.set(subScale, forKey: "hh.subScale")
+        applyFontSize(reselect: true)
+    }
+    /// VLCKit 3 applies a new text size when the subtitle track is (re)selected.
+    private func applyFontSize(reselect: Bool) {
+        let sel = NSSelectorFromString("setTextRendererFontSize:")
+        if player.responds(to: sel) { player.perform(sel, with: NSNumber(value: relFontSize)) }
+        if reselect, currentSub >= 0 {
+            let cur = currentSub
+            player.currentVideoSubTitleIndex = -1
+            player.currentVideoSubTitleIndex = cur
+        }
+    }
+    func changeDelay(_ dir: Int) {
+        subDelayMs = max(-60_000, min(60_000, subDelayMs + dir * 500))
+        if subDelayMs == 0 { UserDefaults.standard.removeObject(forKey: delayKey) } else { UserDefaults.standard.set(subDelayMs, forKey: delayKey) }
+        applyDelay()
+    }
+    /// Positive = subtitles later (libVLC spu-delay, in microseconds).
+    private func applyDelay() {
+        if player.responds(to: NSSelectorFromString("setCurrentVideoSubTitleDelay:")) { player.setValue(subDelayMs * 1000, forKey: "currentVideoSubTitleDelay") }
+    }
+
+    // MARK: intro and credits
+    private func updateSkips() {
+        guard let e = entry else { return }
+        skipTimes = SkipService.shared.times(for: e, chapters: chapters, durationMs: lengthMs > 0 ? lengthMs : Int64(e.file.durationMs ?? 0), meta: titleMeta)
+    }
+    /// Chapters VLC found in the file ("Opening", "Ending", ...). Called a few times, since VLC lists them once the file is open.
+    private func readChapters() {
+        guard chapters.isEmpty, chapterTries < 4 else { return }
+        chapterTries += 1; lastChapterTry = Date()
+        let sel = NSSelectorFromString("chapterDescriptionsOfTitle:")
+        guard player.responds(to: sel), let imp = player.method(for: sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector, Int32) -> Unmanaged<AnyObject>?
+        var title: Int32 = 0
+        if player.responds(to: NSSelectorFromString("currentTitleIndex")) { title = max(0, (player.value(forKey: "currentTitleIndex") as? NSNumber)?.int32Value ?? 0) }
+        guard let arr = (unsafeBitCast(imp, to: Fn.self)(player, sel, title)?.takeUnretainedValue() as? NSArray) as? [[String: Any]] else { return }
+        let list: [Skips.Chapter] = arr.compactMap { d in
+            var name = "", start: Int64? = nil, dur: Int64? = nil
+            for (k, v) in d {
+                if k.hasSuffix("Name") { name = v as? String ?? "" }
+                else if k.hasSuffix("TimeOffset") { start = (v as? NSNumber)?.int64Value }
+                else if k.hasSuffix("Duration") { dur = (v as? NSNumber)?.int64Value }
+            }
+            guard let s = start else { return nil }
+            return Skips.Chapter(start: s, end: dur.map { s + $0 }, name: name)
+        }
+        guard !list.isEmpty else { return }
+        chapters = list
+        Diagnostics.shared.log("Capitole: " + list.map { "\($0.name) \(formatClock($0.start))" }.joined(separator: ", "))
+        updateSkips()
+    }
+    func skipIntro() {
+        guard let i = skipTimes?.intro else { return }
+        seek(to: i.end, save: true)
+    }
+    /// The countdown (or "Redă acum") moves on from the end credits: this episode counts as watched.
+    func markCompleted() async {
+        guard !completed else { return }
+        completed = true
+        _ = try? await session?.complete()
+    }
+    func mark(_ m: Skips.Mark) async {
+        guard let e = entry else { return }
+        await SkipService.shared.mark(e, m, durationMs: lengthMs, model: model)
+        updateSkips()
+    }
+
     func background() { if player.isPlaying { player.pause() }; Task { try? await session?.background(Int64(player.time.intValue)) } }
     func foreground() { Task { if let r = try? await session?.refresh(), r.changed, !player.isPlaying { seek(to: r.resumeMs, save: false) } } }
     func close() async {
         guard !closing else { return }; closing = true
         let pos = Int64(player.time.intValue)
         player.stop()
-        if sampled { _ = try? await session?.stop(pos) }
+        if sampled, !completed { _ = try? await session?.stop(pos) }
         session = nil
         await model?.refreshProgress()
     }
@@ -158,8 +255,10 @@ struct VLCVideoView: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
+
 /// Full-screen player: landscape on iPhone, controls that hide themselves, double-tap to skip 10 s,
-/// and one panel for audio and subtitles (works in any orientation).
+/// one panel for audio and subtitles (works in any orientation), "Sari peste intro" while the intro plays and
+/// a Netflix-style next-episode card whose countdown starts the next episode by itself.
 struct PlayerView: View {
     let fromStart: Bool
     @State private var entry: Entry
@@ -170,9 +269,17 @@ struct PlayerView: View {
     @Environment(\.scenePhase) private var phase
     @State private var showControls = true
     @State private var showTracks = false
+    @State private var showMarks = false
+    @State private var markStart: Int64? = nil
     @State private var scrub: Double? = nil
     @State private var hideTask: Task<Void, Never>? = nil
     @State private var skipFlash = 0
+    // next-episode card
+    @State private var upNextLeft: Int? = nil
+    @State private var upNextAuto = true
+    @State private var upNextDismissed = false
+    @State private var upNextTask: Task<Void, Never>? = nil
+    @State private var demoSkip = false
 
     init(entry: Entry, fromStart: Bool) { _entry = State(initialValue: entry); self.fromStart = fromStart }
 
@@ -183,6 +290,7 @@ struct PlayerView: View {
         let name = meta.episode(entry)?.name ?? entry.parsed.episodeTitle
         return Library.episodeLabel(entry) + (name.map { " · " + $0 } ?? "")
     }
+    var showSkipIntro: Bool { (demoSkip || Skips.inIntro(pc.skipTimes, pc.timeMs)) && upNextLeft == nil && !showTracks && !showMarks }
 
     var body: some View {
         ZStack {
@@ -191,9 +299,14 @@ struct PlayerView: View {
             tapLayer
             if skipFlash != 0 { skipBadge.transition(.opacity) }
             if showControls { controls.transition(.opacity) }
-            if pc.ended, let nx = next, !showTracks { upNext(nx).transition(.move(edge: .trailing).combined(with: .opacity)) }
+            if showSkipIntro { skipIntroButton.transition(.opacity) }
+            if upNextLeft != nil, let nx = next, !showTracks, !showMarks { upNextCard(nx).transition(.move(edge: .trailing).combined(with: .opacity)) }
             if showTracks {
                 TrackPanel(pc: pc) { withAnimation(.easeInOut(duration: 0.2)) { showTracks = false }; scheduleHide() }
+                    .transition(.opacity)
+            }
+            if showMarks {
+                MarksPanel(pc: pc, entry: entry, markStart: $markStart) { withAnimation(.easeInOut(duration: 0.2)) { showMarks = false }; scheduleHide() }
                     .transition(.opacity)
             }
         }
@@ -203,12 +316,24 @@ struct PlayerView: View {
         .preferredColorScheme(.dark)
         .task {
             Orientation.landscapeForPlayback()
-            await pc.open(entry, model: model, fromStart: fromStart)
+            await pc.open(entry, model: model, meta: meta.meta(key: entry.titleKey), fromStart: fromStart)
             scheduleHide()
+            await demo()
         }
         .onChange(of: phase) { _, p in if p == .background { pc.background() } else if p == .active { pc.foreground() } }
         .onChange(of: pc.isPlaying) { _, playing in if playing { scheduleHide() } else { withAnimation { showControls = true } } }
-        .onDisappear { Orientation.restore(); Task { await pc.close() } }
+        .onChange(of: pc.timeMs) { _, _ in evaluateUpNext() }
+        .onChange(of: pc.ended) { _, ended in if ended { upNextDismissed = false; evaluateUpNext() } }
+        .onDisappear { upNextTask?.cancel(); Orientation.restore(); Task { await pc.close() } }
+    }
+
+    /// Screens for the CI screenshots (launch arguments -demoLibrary -demoScreen tracks|upnext).
+    func demo() async {
+        guard AppModel.isDemo, let screen = AppModel.demoScreen else { return }
+        try? await Task.sleep(for: .seconds(2))
+        if screen == "tracks" { showTracks = true }
+        if screen == "upnext", next != nil { demoSkip = false; upNextAuto = true; upNextLeft = 7 }
+        if screen == "player" { demoSkip = true }
     }
 
     // MARK: gestures
@@ -222,10 +347,12 @@ struct PlayerView: View {
         .ignoresSafeArea()
     }
     func toggleControls() {
+        PlayerController.autoChain = 0
         withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
         if showControls { scheduleHide() }
     }
     func skip(_ dir: Int) {
+        PlayerController.autoChain = 0
         pc.seek(by: Int64(dir) * 10_000)
         withAnimation(.easeOut(duration: 0.15)) { skipFlash = dir }
         Task { try? await Task.sleep(for: .milliseconds(650)); withAnimation { skipFlash = 0 } }
@@ -234,7 +361,7 @@ struct PlayerView: View {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, pc.isPlaying, !showTracks, scrub == nil else { return }
+            guard !Task.isCancelled, pc.isPlaying, !showTracks, !showMarks, scrub == nil else { return }
             withAnimation(.easeInOut(duration: 0.3)) { showControls = false }
         }
     }
@@ -248,6 +375,124 @@ struct PlayerView: View {
             if skipFlash < 0 { Spacer() }
         }
         .allowsHitTesting(false)
+    }
+
+    // MARK: skip intro
+    var skipIntroButton: some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                Button {
+                    PlayerController.autoChain = 0
+                    demoSkip = false
+                    pc.skipIntro()
+                } label: {
+                    Label("Sari peste intro", systemImage: "forward.fill")
+                        .font(.headline).foregroundStyle(.black)
+                        .padding(.horizontal, 20).padding(.vertical, 13)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
+                }
+                .buttonStyle(CardButtonStyle())
+            }
+        }
+        .padding(.trailing, 26)
+        .padding(.bottom, showControls ? 120 : 34)
+        .animation(.easeInOut(duration: 0.2), value: showControls)
+    }
+
+    // MARK: next-episode card
+    func evaluateUpNext() {
+        guard !AppModel.isDemo, let nx = next else { return }
+        let t = pc.timeMs, at = Skips.upNextAt(pc.skipTimes, durationMs: pc.lengthMs)
+        if !pc.ended, let at, t < at - 2000 {   // before the credits (or seeked back): no card
+            if upNextLeft != nil { cancelUpNext() }
+            upNextDismissed = false
+            return
+        }
+        guard upNextLeft == nil, !upNextDismissed else { return }
+        if pc.ended || (at.map { t >= $0 } ?? false) { startUpNext(nx) }
+    }
+    func startUpNext(_ nx: Entry) {
+        upNextTask?.cancel()
+        let auto = PlayerController.autoChain < 3
+        upNextAuto = auto
+        withAnimation(.spring(duration: 0.35)) { upNextLeft = Skips.countdownSeconds }
+        guard auto else { return }
+        upNextTask = Task { @MainActor in
+            while !Task.isCancelled, let left = upNextLeft, left > 0 {
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { return }
+                if !pc.isPlaying && !pc.ended { continue }   // paused: the countdown waits too
+                withAnimation(.linear(duration: 1)) { upNextLeft = left - 1 }
+            }
+            if !Task.isCancelled, upNextLeft == 0 { goNext(nx, auto: true) }
+        }
+    }
+    func cancelUpNext() {
+        upNextTask?.cancel(); upNextTask = nil
+        withAnimation(.easeInOut(duration: 0.2)) { upNextLeft = nil }
+    }
+    func goNext(_ nx: Entry, auto: Bool) {
+        PlayerController.autoChain = auto ? PlayerController.autoChain + 1 : 0
+        cancelUpNext()
+        Task { await pc.markCompleted(); playNext(nx) }   // the end credits count as watched
+    }
+    func upNextCard(_ nx: Entry) -> some View {
+        let m = meta.meta(key: nx.titleKey)
+        let img = meta.episode(nx)?.still ?? m?.backdrop ?? m?.poster
+        let name = meta.episode(nx)?.name ?? nx.parsed.episodeTitle
+        let label = Library.episodeLabel(nx) + (name.map { " · " + $0 } ?? "")
+        let total = Double(Skips.countdownSeconds)
+        let progress = upNextAuto ? (total - Double(upNextLeft ?? Skips.countdownSeconds)) / total : 0
+        return VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                VStack(alignment: .leading, spacing: 0) {
+                    if img != nil {
+                        ArtImage(url: img) { Color.white.opacity(0.06) }
+                            .frame(height: Theme.isPhone ? 112 : 168)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top) {
+                            Text("EPISODUL URMĂTOR").font(.caption.weight(.heavy)).tracking(1).foregroundStyle(Theme.accent)
+                            Spacer()
+                            Button { upNextDismissed = true; cancelUpNext() } label: {
+                                Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
+                                    .frame(width: 26, height: 26).background(.white.opacity(0.15), in: Circle())
+                            }
+                            .accessibilityLabel("Închide")
+                        }
+                        Text(label).font(.headline).lineLimit(2)
+                        Button { goNext(nx, auto: false) } label: {
+                            Label("Redă acum", systemImage: "play.fill")
+                                .font(.headline).foregroundStyle(.black)
+                                .frame(maxWidth: .infinity).padding(.vertical, 11)
+                                .background(alignment: .leading) {
+                                    GeometryReader { g in Rectangle().fill(Theme.accent.opacity(0.6)).frame(width: g.size.width * progress) }
+                                }
+                                .background(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(CardButtonStyle())
+                        if upNextAuto, let left = upNextLeft {
+                            Text("Începe în \(left) s").font(.caption).foregroundStyle(.white.opacity(0.75))
+                        }
+                    }
+                    .padding(14)
+                }
+                .frame(width: Theme.isPhone ? 300 : 400)
+                .background(Color(white: 0.11).opacity(0.97))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(0.1)))
+                .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
+            }
+        }
+        .padding(.trailing, 24)
+        .padding(.bottom, showControls ? 118 : 26)
+        .foregroundStyle(.white)
     }
 
     // MARK: controls
@@ -290,12 +535,13 @@ struct PlayerView: View {
 
     var centerButtons: some View {
         HStack(spacing: Theme.isPhone ? 64 : 90) {
-            roundButton("gobackward.10", size: 26, diameter: 60) { pc.seek(by: -10_000); scheduleHide() }
+            roundButton("gobackward.10", size: 26, diameter: 60) { PlayerController.autoChain = 0; pc.seek(by: -10_000); scheduleHide() }
             roundButton(pc.isPlaying ? "pause.fill" : "play.fill", size: 36, diameter: 82) {
+                PlayerController.autoChain = 0
                 if pc.ended { pc.startOver() }
                 pc.togglePlay(); scheduleHide()
             }
-            roundButton("goforward.10", size: 26, diameter: 60) { pc.seek(by: 10_000); scheduleHide() }
+            roundButton("goforward.10", size: 26, diameter: 60) { PlayerController.autoChain = 0; pc.seek(by: 10_000); scheduleHide() }
         }
     }
     func roundButton(_ icon: String, size: CGFloat, diameter: CGFloat, action: @escaping () -> Void) -> some View {
@@ -330,13 +576,17 @@ struct PlayerView: View {
                     withAnimation(.easeInOut(duration: 0.2)) { showTracks = true }
                 }
                 pill("arrow.counterclockwise", "De la început") { pc.startOver(); scheduleHide() }
+                pill("flag.fill", "Intro") { hideTask?.cancel(); withAnimation(.easeInOut(duration: 0.2)) { showMarks = true } }
                 Spacer(minLength: 0)
-                if let nx = next { pill("forward.end.fill", "Episodul următor") { playNext(nx) } }
+                if let nx = next { pill("forward.end.fill", Theme.isPhone ? "Următorul" : "Episodul următor") { playNext(nx) } }
             }
         }
     }
     func pill(_ icon: String, _ text: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            PlayerController.autoChain = 0
+            action()
+        } label: {
             Label(text, systemImage: icon)
                 .font(.subheadline.weight(.semibold)).lineLimit(1)
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -347,32 +597,21 @@ struct PlayerView: View {
         .buttonStyle(CardButtonStyle())
     }
 
-    func upNext(_ nx: Entry) -> some View {
-        VStack {
-            Spacer()
-            HStack {
-                Spacer()
-                Button { playNext(nx) } label: {
-                    Label("Episodul următor · \(Library.episodeLabel(nx))", systemImage: "play.fill")
-                }
-                .buttonStyle(PrimaryButtonStyle())
-            }
-        }
-        .padding(28)
-    }
-
     func playNext(_ nx: Entry) {
+        cancelUpNext()
         Task {
             await pc.close()
             entry = nx
-            await pc.open(nx, model: model, fromStart: false)
+            upNextDismissed = false; markStart = nil
+            await pc.open(nx, model: model, meta: meta.meta(key: nx.titleKey), fromStart: false)
             withAnimation { showControls = true }
             scheduleHide()
         }
     }
 }
 
-/// Audio and subtitle choices in one overlay panel (no system menu, so it behaves the same in every orientation).
+/// Audio and subtitle choices in one overlay panel (no system menu, so it behaves the same in every orientation),
+/// with the subtitle size and delay.
 struct TrackPanel: View {
     @ObservedObject var pc: PlayerController
     let close: () -> Void
@@ -388,17 +627,24 @@ struct TrackPanel: View {
                             .frame(width: 36, height: 36).background(.white.opacity(0.15), in: Circle())
                     }
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 28) { audioColumn; subtitleColumn }
-                    VStack(alignment: .leading, spacing: 18) { audioColumn; subtitleColumn }
+                ViewThatFits(in: .vertical) {
+                    content
+                    ScrollView { content }
                 }
             }
             .padding(22)
-            .frame(maxWidth: 760)
+            .frame(maxWidth: 980)
             .background(Color(white: 0.11).opacity(0.97), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.08)))
             .padding(20)
             .foregroundStyle(.white)
+        }
+    }
+    var content: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 26) { audioColumn; subtitleColumn; adjustments.frame(width: 300) }
+            VStack(alignment: .leading, spacing: 18) { HStack(alignment: .top, spacing: 26) { audioColumn; subtitleColumn }; adjustments }
+            VStack(alignment: .leading, spacing: 18) { audioColumn; subtitleColumn; adjustments }
         }
     }
     var audioColumn: some View {
@@ -406,6 +652,36 @@ struct TrackPanel: View {
     }
     var subtitleColumn: some View {
         column("Subtitrări", icon: "captions.bubble.fill", tracks: pc.subtitleTracks, selected: pc.currentSub, empty: "Nicio subtitrare găsită") { pc.setSubtitle($0) }
+    }
+    var delayText: String {
+        let s = String(format: "%.1f", Double(pc.subDelayMs) / 1000).replacingOccurrences(of: ".", with: ",").replacingOccurrences(of: "-", with: "−")
+        return (pc.subDelayMs > 0 ? "+" : "") + s + " s"
+    }
+    var adjustments: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Reglaje subtitrare", systemImage: "slider.horizontal.3").font(.subheadline.weight(.bold)).foregroundStyle(Theme.accent)
+            stepper("Mărime", icon: "textformat.size", value: "\(Int((pc.subScale * 100).rounded()))%", minus: "A−", plus: "A+",
+                    canMinus: pc.subScale > PlayerController.sizes.first!, canPlus: pc.subScale < PlayerController.sizes.last!) { pc.changeSize($0) }
+            stepper("Decalaj", icon: "clock", value: delayText, minus: "−0,5", plus: "+0,5", canMinus: pc.subDelayMs > -60_000, canPlus: pc.subDelayMs < 60_000) { pc.changeDelay($0) }
+            Text("+ înseamnă că subtitrarea apare mai târziu, − mai devreme. Decalajul se ține minte pentru acest serial. Subtitrările cu stil (ASS) își păstrează mărimea lor.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    func stepper(_ title: String, icon: String, value: String, minus: String, plus: String, canMinus: Bool, canPlus: Bool, change: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 10) {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold)).frame(width: 96, alignment: .leading)
+            stepButton(minus, enabled: canMinus) { change(-1) }
+            Text(value).font(.body.monospacedDigit().bold()).frame(minWidth: 66)
+            stepButton(plus, enabled: canPlus) { change(1) }
+        }
+    }
+    func stepButton(_ text: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text).font(.subheadline.weight(.heavy)).frame(minWidth: 52).padding(.vertical, 8).padding(.horizontal, 6)
+                .background(.white.opacity(0.14), in: Capsule()).overlay(Capsule().stroke(.white.opacity(0.16)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
     func column(_ title: String, icon: String, tracks: [Track], selected: Int32, empty: String, pick: @escaping (Int32) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -428,8 +704,82 @@ struct TrackPanel: View {
                     }
                 }
             }
-            .frame(maxHeight: 220)
+            .frame(maxHeight: 200)
         }
-        .frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// "Intro și generic": mark where the intro starts and ends and where the end credits start. One mark serves the whole
+/// season on every device (saved on the stick); files with chapters or anime known to AniSkip need no marks.
+struct MarksPanel: View {
+    @ObservedObject var pc: PlayerController
+    let entry: Entry
+    @Binding var markStart: Int64?
+    let close: () -> Void
+
+    var info: String {
+        let src = ["mark": "marcat pe acest episod", "chapters": "din capitolele fișierului", "aniskip": "din AniSkip", "season": "marcat pe alt episod din sezon"]
+        let intro = pc.skipTimes?.intro.map { "Intro: \(formatClock($0.start)) – \(formatClock($0.end)) (\(src[$0.source] ?? ""))" } ?? "Intro: necunoscut"
+        let credits = pc.skipTimes?.credits.map { "Generic de final: \(formatClock($0.start)) (\(src[$0.source] ?? ""))" }
+            ?? "Generic de final: necunoscut (cardul apare cu 20 s înainte de final)"
+        return intro + "\n" + credits
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture(perform: close)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("Intro și generic", systemImage: "flag.fill").font(.title3.bold())
+                    Spacer()
+                    Button(action: close) {
+                        Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
+                            .frame(width: 36, height: 36).background(.white.opacity(0.15), in: Circle())
+                    }
+                }
+                Text(info).font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    row("Introul începe acum · \(formatClock(pc.timeMs))", icon: "flag") { markStart = pc.timeMs; close() }
+                    if let s = markStart, pc.timeMs > s + 5000 {
+                        row("Introul se termină acum · \(formatClock(pc.timeMs)) (început \(formatClock(s)))", icon: "flag.checkered") {
+                            let end = pc.timeMs
+                            Task { await pc.mark(.intro(s, end)) }
+                            markStart = nil; close()
+                        }
+                    }
+                    row("Genericul de final începe acum · \(formatClock(pc.timeMs))", icon: "forward.end") {
+                        let t = pc.timeMs
+                        Task { await pc.mark(.credits(t)) }
+                        close()
+                    }
+                    if SkipService.shared.hasOwnMarks(entry) {
+                        row("Șterge marcajele acestui episod", icon: "trash") { Task { await pc.mark(.clear) }; markStart = nil; close() }
+                    }
+                }
+                Text(markStart != nil ? "Început marcat la \(formatClock(markStart!)). Lasă introul să ruleze și apasă din nou „Intro” când se termină."
+                     : "Marchezi o dată și se folosește pentru tot sezonul, pe toate dispozitivele. Unde fișierul are capitole sau AniSkip știe timpii, nu trebuie să marchezi nimic.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(22)
+            .frame(maxWidth: 620)
+            .background(Color(white: 0.11).opacity(0.97), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.08)))
+            .padding(20)
+            .foregroundStyle(.white)
+        }
+    }
+    func row(_ text: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.subheadline.bold()).foregroundStyle(Theme.accent).frame(width: 22)
+                Text(text).font(.body).lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 10).padding(.horizontal, 10)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

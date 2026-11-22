@@ -23,6 +23,12 @@ jobs:
         run: brew install xcodegen
       - name: Fetch MobileVLCKit (official VideoLAN binary, LGPLv2.1)
         run: ios/scripts/fetch-vlckit.sh
+      - name: VLCKit API used by the player (printed for reference)
+        if: inputs.mode == 'simulator'
+        run: |
+          H=$(find ios/Frameworks/MobileVLCKit.xcframework -name VLCMediaPlayer.h | head -1); echo "$H"
+          grep -n "TextRendererFont\|SubTitleDelay\|chapterDescriptionsOfTitle\|VLCChapterDescription\|currentTitleIndex" "$H" || true
+          grep -rn "VLCChapterDescription" "$(dirname "$H")" | head -5 || true
       - name: Generate project
         run: cd ios && xcodegen generate
       - name: Simulator build
@@ -53,7 +59,7 @@ jobs:
           xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Filmoteca" OR eventMessage CONTAINS "Filmoteca"' | tail -80 || true
           # Screens with a fake library (launch argument -demoLibrary), printed as base64 so they can be reviewed from the log
           demo() {   # $1 = simulator udid, $2 = label
-            for screen in home detail player; do
+            for screen in home detail player tracks upnext; do
               xcrun simctl terminate "$1" "$BID" || true
               xcrun simctl launch "$1" "$BID" -demoLibrary -demoScreen "$screen"
                 sleep 24

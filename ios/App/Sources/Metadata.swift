@@ -13,7 +13,7 @@ struct EpisodeMeta: Codable, Hashable, Sendable {
 }
 
 struct TitleMeta: Codable, Hashable, Sendable {
-    var v = 1
+    var v = 2
     var source: String              // tvmaze | anilist | itunes | wikipedia | none
     var sourceId: String?
     var name: String?
@@ -26,6 +26,8 @@ struct TitleMeta: Codable, Hashable, Sendable {
     var episodes: [String: EpisodeMeta] = [:]   // "s1e3"
     var absoluteOrder: [String] = []            // absolute episode N → absoluteOrder[N-1]
     var link: String?
+    var malId: Int?                             // MyAnimeList id (anime): AniSkip intro times
+    var episodeCount: Int?
     var fetchedAt: Int64
 
     init(source: String, fetchedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
@@ -103,9 +105,13 @@ final class MetaService: ObservableObject {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let todo = model.library.titles.values.filter { t in
             guard let m = byKey[t.key] else { return true }
-            return m.source == "none" && now - m.fetchedAt > 3 * 86_400_000
+            return (m.source == "none" && now - m.fetchedAt > 3 * 86_400_000) || (m.isAnime && m.malId == nil && m.v < 2)
         }.sorted { $0.title < $1.title }
-        guard !todo.isEmpty else { return }
+        await lookUp(todo, model: model)
+        if !AppModel.isDemo { await SkipService.shared.prefetch(model: model, meta: self) }
+    }
+
+    private func lookUp(_ todo: [Title], model: AppModel) async {
         var i = 0
         while i < todo.count {
             let chunk = Array(todo[i..<min(i + 4, todo.count)])
@@ -177,7 +183,11 @@ enum MetaProviders {
                 }
                 if var m = try await tvmaze(q, y) { m.isAnime = true; return m }
             default:
-                if let m = try await tvmaze(q, y) { return m }
+                if var m = try await tvmaze(q, y) {
+                    // series TVmaze calls anime also get their MyAnimeList id (AniSkip intro times)
+                    if m.isAnime, m.malId == nil, let a = try? await anilist(q, m.year ?? y) { m.malId = a.malId; m.episodeCount = a.episodeCount }
+                    return m
+                }
                 if let m = try await anilist(q, y) { return m }
             }
             return TitleMeta(source: "none")
@@ -223,7 +233,7 @@ enum MetaProviders {
     }
 
     static func anilist(_ q: String, _ y: Int?) async throws -> TitleMeta? {
-        let query = "query($s:String,$y:Int){Media(search:$s,type:ANIME,seasonYear:$y){id siteUrl title{romaji english} coverImage{extraLarge} bannerImage description(asHtml:false) genres startDate{year}}}"
+        let query = "query($s:String,$y:Int){Media(search:$s,type:ANIME,seasonYear:$y){id idMal episodes siteUrl title{romaji english} coverImage{extraLarge} bannerImage description(asHtml:false) genres startDate{year}}}"
         func run(_ yy: Int?) async throws -> [String: Any]? {
             var vars: [String: Any] = ["s": q]
             if let yy { vars["y"] = yy }
@@ -244,6 +254,8 @@ enum MetaProviders {
         m.poster = (mm["coverImage"] as? [String: Any])?["extraLarge"] as? String
         m.backdrop = mm["bannerImage"] as? String
         m.link = mm["siteUrl"] as? String
+        m.malId = mm["idMal"] as? Int
+        m.episodeCount = mm["episodes"] as? Int
         return m
     }
 
