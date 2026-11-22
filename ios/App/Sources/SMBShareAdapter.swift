@@ -5,14 +5,24 @@ import HouseholdCore
 /// ShareAdapter over AMSMB2 (libsmb2: SMB2/3). Paths are relative to `root` inside the share.
 final class SMBShareAdapter: ShareAdapter, @unchecked Sendable {
     let host: String, shareName: String, root: String
-    private let manager: SMB2Manager
+    private var _manager: SMB2Manager
     private var connected = false
     private let lock = NSLock()
+    private let cred: URLCredential, domain: String
+    private var manager: SMB2Manager { lock.withLock { _manager } }
 
     init(host: String, share: String, root: String, user: String, password: String, domain: String) {
         self.host = host; self.shareName = share; self.root = root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let cred = URLCredential(user: user.isEmpty ? "guest" : user, password: password, persistence: .forSession)
-        manager = SMB2Manager(url: URL(string: "smb://\(host)")!, domain: domain, credential: cred)!
+        cred = URLCredential(user: user.isEmpty ? "guest" : user, password: password, persistence: .forSession)
+        self.domain = domain
+        _manager = SMB2Manager(url: URL(string: "smb://\(host)")!, domain: domain, credential: cred)!
+    }
+    /// After the app returns from the background the router has usually dropped the session: start a fresh one.
+    func reset() {
+        lock.withLock {
+            connected = false
+            if let m = SMB2Manager(url: URL(string: "smb://\(host)")!, domain: domain, credential: cred) { _manager = m }
+        }
     }
     private func full(_ p: String) -> String {
         let q = p.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -27,7 +37,7 @@ final class SMBShareAdapter: ShareAdapter, @unchecked Sendable {
         try await ensure()
         do { return try await op() } catch {
             // reconnect once on a dropped session (router reboot, Wi-Fi change)
-            lock.withLock { connected = false }
+            reset()
             try await ensure()
             return try await op()
         }

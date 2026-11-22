@@ -40,9 +40,15 @@ final class AppModel: ObservableObject {
         let a = SMBShareAdapter(host: share.host, share: share.share, root: share.root, user: share.username, password: password, domain: share.domain)
         _ = try await a.list("")
         adapter = a
+        await ArtCache.shared.setShare(a)
         store = RecordStore(adapter: a, hlc: HLC(device: deviceId))
         if dlnaLocation.isEmpty, let cfg = try? await store?.get("config", "dlna"), let loc = cfg["location"] as? String { dlnaLocation = loc }
         await flushLeftovers()
+    }
+    /// Called when the app becomes active again: drop the stale SMB session and pick up progress saved elsewhere.
+    func resumeFromBackground() async {
+        adapter?.reset()
+        await refreshProgress()
     }
     func loadProfiles() async {
         guard let s = store else { return }

@@ -3,14 +3,26 @@ import HouseholdCore
 
 @main
 struct FilmotecaApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject var model = AppModel()
+    @StateObject var meta = MetaService()
+    init() {
+        // A write to an SMB socket the router already closed (e.g. after the app was in the background)
+        // must surface as an error that triggers a reconnect, not as SIGPIPE killing the app.
+        signal(SIGPIPE, SIG_IGN)
+    }
     var body: some Scene {
-        WindowGroup { RootView().environmentObject(model).preferredColorScheme(.dark).tint(Color(red: 0.96, green: 0.71, blue: 0.27)) }
+        WindowGroup {
+            RootView().environmentObject(model).environmentObject(meta)
+                .preferredColorScheme(.dark).tint(Theme.accent)
+        }
     }
 }
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.scenePhase) var phase
+    @State var wasInBackground = false
     @State var connected = false
     @State var error: String? = nil
     var body: some View {
@@ -23,6 +35,10 @@ struct RootView: View {
             .overlay(alignment: .bottom) { if let e = error { Text(e).font(.footnote).padding(10).background(.red.opacity(0.8), in: Capsule()).padding() } }
         }
         .task { await boot() }
+        .onChange(of: phase) { _, p in
+            if p == .background { wasInBackground = true }
+            else if p == .active && wasInBackground { wasInBackground = false; Task { await model.resumeFromBackground() } }
+        }
     }
     func boot() async {
         guard model.isConfigured else { return }
@@ -76,6 +92,10 @@ func color(_ hex: String?) -> Color {
     return Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
 }
 
+/// Profiles are listed by id, not by array position: the list is reloaded from the stick when the picker
+/// appears, and an index from the old list could point past the end of the new one.
+struct ProfileItem: Identifiable { let record: Record; var id: String { record["profileId"] as? String ?? UUID().uuidString } }
+
 struct ProfilePickerView: View {
     @EnvironmentObject var model: AppModel
     @State var creating = false
@@ -85,8 +105,8 @@ struct ProfilePickerView: View {
         VStack(spacing: 30) {
             Text("Cine se uită?").font(.largeTitle.bold())
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], spacing: 24) {
-                ForEach(model.profiles.indices, id: \.self) { i in
-                    let p = model.profiles[i]
+                ForEach(model.profiles.map { ProfileItem(record: $0) }) { item in
+                    let p = item.record
                     Button { Task { await model.select(p) } } label: {
                         VStack { Text(avatarEmoji[p["avatar"] as? String ?? ""] ?? "🙂").font(.system(size: 64)).frame(width: 110, height: 110).background(color(p["color"] as? String), in: Circle())
                             Text(p["name"] as? String ?? "").foregroundStyle(.primary) }

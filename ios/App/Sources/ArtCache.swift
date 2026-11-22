@@ -1,0 +1,82 @@
+import SwiftUI
+import UIKit
+import HouseholdCore
+
+/// Image cache for posters, backdrops and episode stills.
+/// Order: memory → this device's cache → HouseholdPlayer/art on the stick → internet.
+/// Anything downloaded is also written to the stick, so the other devices (and offline use) get it without the internet.
+actor ArtCache {
+    static let shared = ArtCache()
+    nonisolated let memory: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 400; return c }()
+    private var share: SMBShareAdapter?
+    private var shareDirReady = false
+    private var inflight: [String: Task<UIImage?, Never>] = [:]
+    private let dir: URL
+
+    init() {
+        dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("art", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    func setShare(_ adapter: SMBShareAdapter?) { share = adapter; shareDirReady = false }
+
+    nonisolated func cached(_ url: String) -> UIImage? { memory.object(forKey: url as NSString) }
+
+    func image(_ url: String) async -> UIImage? {
+        if let i = memory.object(forKey: url as NSString) { return i }
+        if let t = inflight[url] { return await t.value }
+        let t = Task<UIImage?, Never> { await self.load(url) }
+        inflight[url] = t
+        let img = await t.value
+        inflight[url] = nil
+        if let img { memory.setObject(img, forKey: url as NSString) }
+        return img
+    }
+
+    private func load(_ url: String) async -> UIImage? {
+        let name = String(SHA256Hasher.hex(url).prefix(32)) + ".jpg"
+        let file = dir.appendingPathComponent(name)
+        if let d = try? Data(contentsOf: file), let i = Self.decode(d) { return i }
+        if let s = share, let d = try? await s.read("HouseholdPlayer/art/" + name), let i = Self.decode(d) {
+            try? d.write(to: file)
+            return i
+        }
+        guard let u = URL(string: url), let res = try? await URLSession.shared.data(from: u),
+              (res.1 as? HTTPURLResponse)?.statusCode == 200, let i = Self.decode(res.0) else { return nil }
+        try? res.0.write(to: file)
+        if let s = share {
+            if !shareDirReady { try? await s.mkdirp("HouseholdPlayer/art"); shareDirReady = true }
+            try? await s.writeNew("HouseholdPlayer/art/" + name, res.0)
+        }
+        return i
+    }
+
+    private static func decode(_ d: Data) -> UIImage? { UIImage(data: d)?.preparingForDisplay() }
+}
+
+/// Async image backed by ArtCache, with a fade-in and a placeholder.
+struct ArtImage<Placeholder: View>: View {
+    let url: String?
+    @ViewBuilder var placeholder: () -> Placeholder
+    @State private var image: UIImage?
+
+    init(url: String?, @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.url = url; self.placeholder = placeholder
+        _image = State(initialValue: url.flatMap { ArtCache.shared.cached($0) })
+    }
+
+    var body: some View {
+        ZStack {
+            placeholder()
+            if let image {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
+            }
+        }
+        .task(id: url) {
+            guard let url else { image = nil; return }
+            if image != nil, ArtCache.shared.cached(url) === image { return }
+            let img = await ArtCache.shared.image(url)
+            withAnimation(.easeOut(duration: 0.25)) { image = img }
+        }
+    }
+}

@@ -1,148 +1,414 @@
 import SwiftUI
 import HouseholdCore
 
-struct HomeView: View {
-    @EnvironmentObject var model: AppModel
-    @Environment(\.horizontalSizeClass) var hsc
-    @State var scanning = false
-    @State var scanText = ""
-    var posterWidth: CGFloat { hsc == .regular ? 170 : 120 }
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                continueRow
-                section("Filme", model.library.movies)
-                section("Seriale", model.library.shows)
-                section("Anime", model.library.anime)
-                if model.library.byItem.isEmpty { Text("Biblioteca e goală. Apasă ⟳ pentru scanare.").foregroundStyle(.secondary).padding() }
-                Text("Metadate și postere TMDB: în etapa 2.").font(.caption2).foregroundStyle(.secondary).padding(.horizontal)
-            }.padding(.vertical)
-        }
-        .navigationTitle("Filmoteca")
-        .toolbar { toolbarContent }
-        .refreshable { await model.refreshProgress() }
-        .task { await model.refreshProgress() }
-    }
-    @ViewBuilder var continueRow: some View {
-        let items = continueItems
-        if !items.isEmpty {
-            row("Continuă vizionarea") {
-                ForEach(items) { item in continuePoster(item) }
-            }
-        }
-    }
-    func continuePoster(_ item: ContinueItem) -> some View {
-        let pos = ProgressRules.int64(item.record["positionMs"])
-        let dur = max(1, ProgressRules.int64(item.record["durationMs"]))
-        return NavigationLink { PlayerView(entry: item.entry, fromStart: false) } label: {
-            Poster(title: label(item.entry), subtitle: fmt(pos), seed: item.entry.titleKey, width: posterWidth * 1.6, aspect: 16 / 9, progress: Double(pos) / Double(dur))
-        }
-    }
-    var profileLabel: String {
-        let avatar = avatarEmoji[model.profile?["avatar"] as? String ?? ""] ?? "🙂"
-        return avatar + " " + (model.profile?["name"] as? String ?? "")
-    }
-    @ToolbarContentBuilder var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Button { model.profile = nil } label: { Text(profileLabel) }
-        }
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            if scanning { Text(scanText).font(.caption) }
-            Button { startScan() } label: { Image(systemName: "arrow.clockwise") }
-            NavigationLink { DiagnosticsView() } label: { Image(systemName: "stethoscope") }
-        }
-    }
-    func startScan() {
-        Task {
-            scanning = true
-            do { try await model.scan { t in Task { @MainActor in scanText = t } } } catch { scanText = error.localizedDescription }
-            scanning = false
-        }
-    }
-    func label(_ e: Entry) -> String { e.kind == "movie" ? e.parsed.title : "\(e.parsed.title) · \(Library.episodeLabel(e))" }
-    func fmt(_ ms: Int64) -> String { let s = ms / 1000; return String(format: "%02lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60) }
-    @ViewBuilder func section(_ name: String, _ titles: [Title]) -> some View {
-        if !titles.isEmpty {
-            row(name) { ForEach(titles) { t in NavigationLink { TitleDetailView(title: t) } label: { Poster(title: t.title, subtitle: t.year.map(String.init) ?? (t.kind == "movie" ? "" : "\(t.entries.count) ep."), seed: t.key, width: posterWidth) } } }
-        }
-    }
-    func row<C: View>(_ name: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(name).font(.title2.bold()).padding(.horizontal)
-            ScrollView(.horizontal, showsIndicators: false) { LazyHStack(spacing: 14) { content() }.padding(.horizontal) }
-        }
-    }
-}
-
 struct ContinueItem: Identifiable { let record: Record; let entry: Entry; var id: String { entry.id } }
 
-extension HomeView {
+// MARK: - Home
+
+struct HomeView: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var meta: MetaService
+    @Environment(\.horizontalSizeClass) var hsc
+    @State private var scanning = false
+    @State private var scanText = ""
+    @State private var showSettings = false
+    @State private var showDiagnostics = false
+
+    var regular: Bool { hsc == .regular }
+    var posterWidth: CGFloat { regular ? 160 : 112 }
+
     var continueItems: [ContinueItem] {
         ProgressSession.continueWatching(model.progress).compactMap { r -> ContinueItem? in
             guard let e = model.library.byItem[r["itemId"] as? String ?? ""] else { return nil }
             return ContinueItem(record: r, entry: e)
         }
     }
-}
 
-struct Poster: View {
-    let title: String, subtitle: String, seed: String, width: CGFloat
-    var aspect: CGFloat = 2 / 3, progress: Double? = nil
-    var body: some View {
-        let hue = Double(abs(seed.hashValue % 360)) / 360
-        ZStack(alignment: .bottomLeading) {
-            LinearGradient(colors: [Color(hue: hue, saturation: 0.45, brightness: 0.35), Color(hue: hue, saturation: 0.55, brightness: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            VStack(alignment: .leading) { Text(title).font(.headline).lineLimit(3); Text(subtitle).font(.caption).foregroundStyle(.secondary) }.padding(10)
-            if let p = progress { GeometryReader { g in Rectangle().fill(Color.accentColor).frame(width: g.size.width * min(1, p), height: 5).frame(maxHeight: .infinity, alignment: .bottom) } }
+    struct Row: Identifiable { let id: String; let name: String; let titles: [Title] }
+
+    var rows: [Row] {
+        let all = Array(model.library.titles.values)
+        let byName: (Title, Title) -> Bool = { $0.title.compare($1.title, locale: Locale(identifier: "ro")) == .orderedAscending }
+        var shows = [Title](), anime = [Title](), movies = [Title]()
+        for t in all.sorted(by: byName) {
+            switch meta.displayKind(t) { case "movie": movies.append(t); case "anime": anime.append(t); default: shows.append(t) }
         }
-        .frame(width: width, height: width / aspect).clipShape(RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white)
+        let recent = all.sorted { newest($0) > newest($1) }.prefix(15)
+        var out = [Row]()
+        if all.count > 6 { out.append(Row(id: "recent", name: "Adăugate recent", titles: Array(recent))) }
+        if !shows.isEmpty { out.append(Row(id: "shows", name: "Seriale", titles: shows)) }
+        if !anime.isEmpty { out.append(Row(id: "anime", name: "Anime", titles: anime)) }
+        if !movies.isEmpty { out.append(Row(id: "movies", name: "Filme", titles: movies)) }
+        return out
+    }
+    func newest(_ t: Title) -> Int64 { t.entries.compactMap { $0.file.mtime }.max() ?? 0 }
+
+    var featured: Title? {
+        if let c = continueItems.first, let t = model.library.titles[c.entry.titleKey] { return t }
+        let all = model.library.titles.values.sorted { $0.key < $1.key }
+        return all.first { meta.meta($0)?.backdrop != nil } ?? all.first { meta.meta($0)?.poster != nil } ?? all.first
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Theme.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    if let f = featured { HeroView(title: f, resume: continueItems.first { $0.entry.titleKey == f.key }) }
+                    else { emptyState }
+                    if !continueItems.isEmpty {
+                        RowView(name: "Continuă vizionarea") {
+                            ForEach(continueItems) { item in
+                                NavigationLink { PlayerView(entry: item.entry, fromStart: false) } label: { ContinueCard(item: item, width: regular ? 320 : 250) }
+                                    .buttonStyle(CardButtonStyle())
+                            }
+                        }
+                    }
+                    ForEach(rows) { row in
+                        RowView(name: row.name) {
+                            ForEach(row.titles) { t in
+                                NavigationLink { TitleDetailView(title: t) } label: { PosterCard(title: t, width: posterWidth) }
+                                    .buttonStyle(CardButtonStyle())
+                            }
+                        }
+                    }
+                    footer
+                }
+                .padding(.bottom, 30)
+            }
+            .ignoresSafeArea(edges: .top)
+            .refreshable { await model.refreshProgress() }
+            header
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: $showSettings) {
+            SetupView(onDone: { Task { try? await model.connect(); await model.loadProfiles(); showSettings = false } })
+        }
+        .navigationDestination(isPresented: $showDiagnostics) { DiagnosticsView() }
+        .task { await model.refreshProgress() }
+        .task(id: model.library.titles.count) { await meta.ensure(model: model) }
+    }
+
+    var header: some View {
+        HStack(spacing: 14) {
+            Text("FILMOTECA").font(.system(size: 20, weight: .black)).tracking(2.5).foregroundStyle(Theme.accent)
+            Spacer()
+            if scanning || meta.busy {
+                HStack(spacing: 6) { ProgressView().tint(.white); Text(scanning ? scanText : "Imagini…").font(.caption) }
+                    .padding(.horizontal, 10).padding(.vertical, 6).background(.black.opacity(0.45), in: Capsule())
+            }
+            Menu {
+                Button { model.profile = nil } label: { Label("Schimbă profilul", systemImage: "person.2") }
+                Button { startScan() } label: { Label("Rescanează biblioteca", systemImage: "arrow.clockwise") }
+                Button { Task { await meta.ensure(model: model, force: true) } } label: { Label("Reîncarcă imaginile", systemImage: "photo.on.rectangle") }
+                Button { showSettings = true } label: { Label("Setări", systemImage: "gearshape") }
+                Button { showDiagnostics = true } label: { Label("Diagnostic", systemImage: "stethoscope") }
+            } label: {
+                Text(avatarEmoji[model.profile?["avatar"] as? String ?? ""] ?? "🙂")
+                    .font(.system(size: 20))
+                    .frame(width: 38, height: 38)
+                    .background(color(model.profile?["color"] as? String), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+        }
+        .padding(.horizontal, 18).padding(.bottom, 10)
+        .background(LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+    }
+
+    var emptyState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "film.stack").font(.system(size: 54)).foregroundStyle(Theme.accent)
+            Text("Biblioteca e goală").font(.title2.bold())
+            Text("Scanează stick-ul ca să apară filmele și serialele.").foregroundStyle(.secondary)
+            Button { startScan() } label: { Label("Scanează biblioteca", systemImage: "arrow.clockwise") }.buttonStyle(PrimaryButtonStyle())
+        }
+        .frame(maxWidth: .infinity).padding(.top, 160)
+    }
+
+    var footer: some View {
+        Text("Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia. Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.")
+            .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 18)
+    }
+
+    func startScan() {
+        Task {
+            scanning = true
+            do { try await model.scan { t in Task { @MainActor in scanText = t } } } catch { scanText = error.localizedDescription }
+            scanning = false
+            await meta.ensure(model: model)
+        }
     }
 }
+
+struct RowView<Content: View>: View {
+    let name: String
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(name).font(.title3.bold()).padding(.horizontal, 18)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 10) { content() }.padding(.horizontal, 18)
+            }
+        }
+    }
+}
+
+// MARK: - Hero
+
+struct HeroView: View {
+    let title: Title
+    let resume: ContinueItem?
+    @EnvironmentObject var meta: MetaService
+    @Environment(\.horizontalSizeClass) var hsc
+
+    var body: some View {
+        let m = meta.meta(title)
+        let regular = hsc == .regular
+        let art = regular ? (m?.backdrop ?? m?.poster) : (m?.poster ?? m?.backdrop)
+        ZStack(alignment: .bottom) {
+            ArtImage(url: art) { ArtPlaceholder(title: "", seed: title.key, showTitle: false) }
+                .frame(height: regular ? 560 : 540)
+                .frame(maxWidth: .infinity)
+                .clipped()
+            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: Theme.bg.opacity(0.85), location: 0.78), .init(color: Theme.bg, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+            VStack(spacing: 12) {
+                Text(m?.name ?? title.title).font(.system(size: regular ? 44 : 34, weight: .heavy)).multilineTextAlignment(.center).lineLimit(2).shadow(radius: 8)
+                if let g = genreLine(m) { Text(g).font(.subheadline).foregroundStyle(.white.opacity(0.8)) }
+                HStack(spacing: 12) {
+                    NavigationLink { PlayerView(entry: playEntry, fromStart: false) } label: {
+                        Label(resume != nil ? "Continuă" : "Redă", systemImage: "play.fill")
+                    }.buttonStyle(PrimaryButtonStyle())
+                    NavigationLink { TitleDetailView(title: title) } label: {
+                        Label("Detalii", systemImage: "info.circle")
+                    }.buttonStyle(SecondaryButtonStyle())
+                }
+                if let r = resume {
+                    ProgressBar(fraction: fraction(r.record)).frame(width: 180)
+                }
+            }
+            .padding(.horizontal, 24).padding(.bottom, 18)
+        }
+    }
+
+    var playEntry: Entry { resume?.entry ?? title.entries.first! }
+    func genreLine(_ m: TitleMeta?) -> String? {
+        var parts = [String]()
+        if let y = m?.year ?? title.year { parts.append(String(y)) }
+        parts += (m?.genres ?? []).prefix(3)
+        return parts.isEmpty ? nil : parts.joined(separator: " • ")
+    }
+}
+
+func fraction(_ r: Record) -> Double {
+    Double(ProgressRules.int64(r["positionMs"])) / Double(max(1, ProgressRules.int64(r["durationMs"])))
+}
+
+struct ProgressBar: View {
+    let fraction: Double
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.25))
+                Capsule().fill(Theme.accent).frame(width: g.size.width * min(1, max(0, fraction)))
+            }
+        }.frame(height: 4)
+    }
+}
+
+// MARK: - Cards
+
+struct PosterCard: View {
+    let title: Title
+    let width: CGFloat
+    @EnvironmentObject var meta: MetaService
+    var body: some View {
+        let m = meta.meta(title)
+        VStack(alignment: .leading, spacing: 6) {
+            ArtImage(url: m?.poster) { ArtPlaceholder(title: title.title, seed: title.key) }
+                .frame(width: width, height: width * 1.5)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.stroke))
+            Text(m?.name ?? title.title).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.85)).lineLimit(1).frame(width: width, alignment: .leading)
+        }
+    }
+}
+
+struct ContinueCard: View {
+    let item: ContinueItem
+    let width: CGFloat
+    @EnvironmentObject var meta: MetaService
+    var body: some View {
+        let e = item.entry
+        let m = meta.meta(key: e.titleKey)
+        let ep = meta.episode(e)
+        let pos = ProgressRules.int64(item.record["positionMs"]), dur = ProgressRules.int64(item.record["durationMs"])
+        VStack(alignment: .leading, spacing: 7) {
+            ZStack(alignment: .bottomLeading) {
+                ArtImage(url: ep?.still ?? m?.backdrop ?? m?.poster) { ArtPlaceholder(title: "", seed: e.titleKey, showTitle: false) }
+                    .frame(width: width, height: width * 9 / 16).clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
+                Image(systemName: "play.fill").font(.title3).foregroundStyle(.white)
+                    .frame(width: 46, height: 46).background(.black.opacity(0.45), in: Circle()).overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 1.5))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressBar(fraction: Double(pos) / Double(max(1, dur))).padding(.horizontal, 10).padding(.bottom, 9)
+            }
+            .frame(width: width, height: width * 9 / 16)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.stroke))
+            Text(m?.name ?? e.parsed.title).font(.subheadline.bold()).lineLimit(1)
+            Text((e.kind == "movie" ? "" : Library.episodeLabel(e) + " · ") + (dur > 0 ? formatRemaining(dur - pos) : formatClock(pos)))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(width: width, alignment: .leading)
+    }
+}
+
+// MARK: - Detail
 
 struct TitleDetailView: View {
     let title: Title
     @EnvironmentObject var model: AppModel
-    @State var season = 0
-    @State var correcting: Entry? = nil
-    var body: some View {
-        let seasons = Dictionary(grouping: title.entries) { $0.parsed.season ?? ($0.parsed.absolute != nil ? 1 : 0) }
-        let keys = seasons.keys.sorted()
-        let last = title.entries.compactMap { e in model.progress[e.id].map { (e, $0) } }.max { HLC.compare($0.1["hlc"] as? String, $1.1["hlc"] as? String) < 0 }
-        List {
-            Section {
-                Text(title.title).font(.largeTitle.bold()) + Text(title.year.map { " (\($0))" } ?? "").foregroundColor(.secondary)
-                if let l = last, (l.1["watched"] as? Bool) != true, ProgressRules.int64(l.1["positionMs"]) > 5000 {
-                    let e = l.0, r = l.1
-                    NavigationLink { PlayerView(entry: e, fromStart: false) } label: { Label("Continuă · \(title.kind == "movie" ? "" : Library.episodeLabel(e) + " · ")\(fmt(ProgressRules.int64(r["positionMs"])))", systemImage: "play.fill").bold() }
-                } else if let l = last, title.kind != "movie", let nx = model.library.nextEpisode(after: l.0.id) {
-                    NavigationLink { PlayerView(entry: nx, fromStart: false) } label: { Label("Episodul următor · \(Library.episodeLabel(nx))", systemImage: "forward.end.fill").bold() }
-                }
-                if title.kind == "movie", let e = title.entries.first {
-                    NavigationLink { PlayerView(entry: e, fromStart: true) } label: { Label("De la început", systemImage: "backward.end.fill") }
-                    Button("Corectează titlul") { correcting = e }
-                }
-            }
-            if title.kind != "movie" {
-                Picker("Sezon", selection: $season) { ForEach(keys, id: \.self) { Text($0 == 0 ? "Extra" : "Sezonul \($0)").tag($0) } }.pickerStyle(.segmented)
-                ForEach(seasons[season] ?? []) { e in
-                    NavigationLink { PlayerView(entry: e, fromStart: false) } label: {
-                        HStack { Text(Library.episodeLabel(e)).bold().foregroundStyle(Color.accentColor).frame(width: 110, alignment: .leading)
-                            Text(e.parsed.episodeTitle ?? e.fileName).lineLimit(1); Spacer()
-                            if let r = model.progress[e.id] { Text((r["watched"] as? Bool) == true ? "✓" : fmt(ProgressRules.int64(r["positionMs"]))).font(.caption).foregroundStyle(.secondary) } }
-                    }
-                    .swipeActions { Button("Corectează") { correcting = e } }
-                }
-            }
-        }
-        .onAppear { season = last.map { $0.0.parsed.season ?? ($0.0.parsed.absolute != nil ? 1 : 0) } ?? keys.first ?? 0 }
-        .sheet(item: $correcting) { e in CorrectionView(entry: e) }
+    @EnvironmentObject var meta: MetaService
+    @Environment(\.horizontalSizeClass) var hsc
+    @State private var season = -1
+    @State private var correcting: Entry? = nil
+    @State private var expanded = false
+
+    var seasons: [Int: [Entry]] { Dictionary(grouping: title.entries) { $0.parsed.season ?? ($0.parsed.absolute != nil || $0.parsed.episodes != nil ? 1 : 0) } }
+    var last: (Entry, Record)? {
+        title.entries.compactMap { e in model.progress[e.id].map { (e, $0) } }.max { HLC.compare($0.1["hlc"] as? String, $1.1["hlc"] as? String) < 0 }
     }
-    func fmt(_ ms: Int64) -> String { let s = ms / 1000; return String(format: "%02lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60) }
+
+    /// Main action: resume, next episode, or play from the first entry.
+    var primary: (entry: Entry, label: String, icon: String) {
+        if let l = last, (l.1["watched"] as? Bool) != true, ProgressRules.int64(l.1["positionMs"]) > 5000 {
+            let lbl = title.kind == "movie" ? "Continuă" : "Continuă \(Library.episodeLabel(l.0))"
+            return (l.0, lbl, "play.fill")
+        }
+        if let l = last, title.kind != "movie", let nx = model.library.nextEpisode(after: l.0.id) {
+            return (nx, "Redă \(Library.episodeLabel(nx))", "play.fill")
+        }
+        let first = title.entries.first!
+        return (first, title.kind == "movie" ? "Redă" : "Redă \(Library.episodeLabel(first))", "play.fill")
+    }
+
+    var body: some View {
+        let m = meta.meta(title)
+        let regular = hsc == .regular
+        let keys = seasons.keys.sorted()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ZStack(alignment: .bottom) {
+                    ArtImage(url: m?.backdrop ?? m?.poster) { ArtPlaceholder(title: "", seed: title.key, showTitle: false) }
+                        .frame(height: regular ? 420 : 300).frame(maxWidth: .infinity).clipped()
+                    LinearGradient(colors: [.clear, Theme.bg], startPoint: .center, endPoint: .bottom)
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(m?.name ?? title.title).font(.system(size: regular ? 38 : 30, weight: .heavy))
+                    Text(infoLine(m)).font(.subheadline).foregroundStyle(.secondary)
+                    let p = primary
+                    NavigationLink { PlayerView(entry: p.entry, fromStart: false) } label: {
+                        Label(p.label, systemImage: p.icon).frame(maxWidth: .infinity)
+                    }.buttonStyle(PrimaryButtonStyle(fullWidth: true))
+                    HStack(spacing: 10) {
+                        NavigationLink { PlayerView(entry: p.entry, fromStart: true) } label: {
+                            Label("De la început", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
+                        }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
+                        Button { correcting = p.entry } label: {
+                            Label("Corectează", systemImage: "pencil").frame(maxWidth: .infinity)
+                        }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
+                    }
+                    if let o = m?.overview {
+                        Text(o).font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(expanded ? nil : 4)
+                            .onTapGesture { withAnimation { expanded.toggle() } }
+                    }
+                    if title.kind != "movie" {
+                        if keys.count > 1 {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(keys, id: \.self) { k in
+                                        Button { withAnimation(.easeInOut(duration: 0.2)) { season = k } } label: {
+                                            Text(k == 0 ? "Extra" : "Sezonul \(k)").font(.subheadline.weight(.semibold))
+                                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                                .foregroundStyle(season == k ? .black : .white)
+                                                .background(season == k ? Color.white : Color.white.opacity(0.12), in: Capsule())
+                                        }.buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(seasons[season] ?? []) { e in episodeRow(e) }
+                        }
+                    }
+                    if let a = m?.attribution, !a.isEmpty { Text(a).font(.caption2).foregroundStyle(.secondary).padding(.top, 8) }
+                }
+                .padding(.horizontal, 18)
+                .frame(maxWidth: 900, alignment: .leading)
+            }
+            .padding(.bottom, 30)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .ignoresSafeArea(edges: .top)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .onAppear {
+            if season == -1 { season = last.map { $0.0.parsed.season ?? 1 } ?? keys.first(where: { $0 > 0 }) ?? keys.first ?? 0 }
+            if seasons[season] == nil { season = keys.first ?? 0 }
+        }
+        .sheet(item: $correcting) { e in CorrectionView(entry: e).environmentObject(model).environmentObject(meta) }
+    }
+
+    func infoLine(_ m: TitleMeta?) -> String {
+        var parts = [String]()
+        if let y = m?.year ?? title.year { parts.append(String(y)) }
+        if title.kind != "movie" { parts.append("\(title.entries.count) episoade") }
+        parts += (m?.genres ?? []).prefix(3)
+        return parts.joined(separator: " • ")
+    }
+
+    @ViewBuilder func episodeRow(_ e: Entry) -> some View {
+        let ep = meta.episode(e)
+        let m = meta.meta(title)
+        let r = model.progress[e.id]
+        let watched = (r?["watched"] as? Bool) == true
+        VStack(alignment: .leading, spacing: 8) {
+            NavigationLink { PlayerView(entry: e, fromStart: false) } label: {
+                HStack(spacing: 12) {
+                    ZStack(alignment: .bottom) {
+                        ArtImage(url: ep?.still ?? m?.backdrop ?? m?.poster) { ArtPlaceholder(title: "", seed: e.titleKey, showTitle: false) }
+                            .frame(width: 150, height: 84).clipped()
+                        Image(systemName: "play.fill").font(.callout).foregroundStyle(.white)
+                            .frame(width: 32, height: 32).background(.black.opacity(0.45), in: Circle()).overlay(Circle().stroke(.white.opacity(0.7)))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { ProgressBar(fraction: fraction(r)).padding(.horizontal, 6).padding(.bottom, 5) }
+                    }
+                    .frame(width: 150, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(ep?.name ?? e.parsed.episodeTitle ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                        HStack(spacing: 6) {
+                            Text(Library.episodeLabel(e))
+                            if let rt = ep?.runtime { Text("· \(rt) min") }
+                            if watched { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(CardButtonStyle())
+            .contextMenu { Button { correcting = e } label: { Label("Corectează", systemImage: "pencil") } }
+            if let o = ep?.overview { Text(o).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
+        }
+    }
 }
+
+// MARK: - Correction
 
 struct CorrectionView: View {
     let entry: Entry
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var meta: MetaService
     @Environment(\.dismiss) var dismiss
     @State var kind = ""
     @State var title = ""
@@ -155,17 +421,31 @@ struct CorrectionView: View {
             Form {
                 Text(entry.fileName).font(.footnote)
                 Picker("Tip", selection: $kind) { Text("Film").tag("movie"); Text("Serial").tag("show"); Text("Anime").tag("anime") }.pickerStyle(.segmented)
-                TextField("Titlu", text: $title); TextField("An", text: $year).keyboardType(.numberPad)
-                TextField("Sezon", text: $season).keyboardType(.numberPad); TextField("Episod(e), ex. 3 sau 3-4", text: $episodes)
+                TextField("Titlu", text: $title)
+                TextField("An", text: $year).keyboardType(.numberPad)
+                TextField("Sezon", text: $season).keyboardType(.numberPad)
+                TextField("Episod(e), ex. 3 sau 3-4", text: $episodes)
                 TextField("Episod absolut (anime)", text: $absolute).keyboardType(.numberPad)
                 Text("Corecția se salvează în folderul partajat și apare pe toate dispozitivele.").font(.footnote).foregroundStyle(.secondary)
             }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Salvează") { Task {
-                let parts = episodes.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-                let eps: [Int]? = parts.isEmpty ? nil : Array(parts[0]...(parts.last ?? parts[0]))
-                try? await model.saveCorrection(entry.id, Correction(kind: kind, title: title, year: Int(year), season: Int(season), episodes: eps, absolute: Int(absolute))); dismiss() } } } }
-            .onAppear { kind = entry.kind; title = entry.parsed.title; year = entry.parsed.year.map(String.init) ?? ""; season = entry.parsed.season.map(String.init) ?? ""
-                episodes = entry.parsed.episodes.map { $0.map(String.init).joined(separator: "-") } ?? ""; absolute = entry.parsed.absolute.map(String.init) ?? "" }
+            .navigationTitle("Corectează")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Salvează") { save() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Renunță") { dismiss() } }
+            }
+            .onAppear {
+                kind = entry.kind; title = entry.parsed.title; year = entry.parsed.year.map(String.init) ?? ""; season = entry.parsed.season.map(String.init) ?? ""
+                episodes = entry.parsed.episodes.map { $0.map(String.init).joined(separator: "-") } ?? ""; absolute = entry.parsed.absolute.map(String.init) ?? ""
+            }
+        }
+    }
+    func save() {
+        Task {
+            let parts = episodes.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            let eps: [Int]? = parts.isEmpty ? nil : Array(parts[0]...max(parts[0], parts.last ?? parts[0]))
+            try? await model.saveCorrection(entry.id, Correction(kind: kind, title: title, year: Int(year), season: Int(season), episodes: eps, absolute: Int(absolute)))
+            await meta.ensure(model: model)
+            dismiss()
         }
     }
 }
