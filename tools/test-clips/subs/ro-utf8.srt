@@ -1,0 +1,143 @@
+﻿1
+00:00:00,000 --> 00:00:04,000
+Secunda 0 – Și țară, în câmpul ăsta
+
+2
+00:00:05,000 --> 00:00:09,000
+Secunda 5 – Și țară, în câmpul ăsta
+
+3
+00:00:10,000 --> 00:00:14,000
+Secunda 10 – Și țară, în câmpul ăsta
+
+4
+00:00:15,000 --> 00:00:19,000
+Secunda 15 – Și țară, în câmpul ăsta
+
+5
+00:00:20,000 --> 00:00:24,000
+Secunda 20 – Și țară, în câmpul ăsta
+
+6
+00:00:25,000 --> 00:00:29,000
+Secunda 25 – Și țară, în câmpul ăsta
+
+7
+00:00:30,000 --> 00:00:34,000
+Secunda 30 – Și țară, în câmpul ăsta
+
+8
+00:00:35,000 --> 00:00:39,000
+Secunda 35 – Și țară, în câmpul ăsta
+
+9
+00:00:40,000 --> 00:00:44,000
+Secunda 40 – Și țară, în câmpul ăsta
+
+10
+00:00:45,000 --> 00:00:49,000
+Secunda 45 – Și țară, în câmpul ăsta
+
+11
+00:00:50,000 --> 00:00:54,000
+Secunda 50 – Și țară, în câmpul ăsta
+
+12
+00:00:55,000 --> 00:00:59,000
+Secunda 55 – Și țară, în câmpul ăsta
+
+13
+00:01:00,000 --> 00:01:04,000
+Secunda 60 – Și țară, în câmpul ăsta
+
+14
+00:01:05,000 --> 00:01:09,000
+Secunda 65 – Și țară, în câmpul ăsta
+
+15
+00:01:10,000 --> 00:01:14,000
+Secunda 70 – Și țară, în câmpul ăsta
+
+16
+00:01:15,000 --> 00:01:19,000
+Secunda 75 – Și țară, în câmpul ăsta
+
+17
+00:01:20,000 --> 00:01:24,000
+Secunda 80 – Și țară, în câmpul ăsta
+
+18
+00:01:25,000 --> 00:01:29,000
+Secunda 85 – Și țară, în câmpul ăsta
+
+19
+00:01:30,000 --> 00:01:34,000
+Secunda 90 – Și țară, în câmpul ăsta
+
+20
+00:01:35,000 --> 00:01:39,000
+Secunda 95 – Și țară, în câmpul ăsta
+
+21
+00:01:40,000 --> 00:01:44,000
+Secunda 100 – Și țară, în câmpul ăsta
+
+22
+00:01:45,000 --> 00:01:49,000
+Secunda 105 – Și țară, în câmpul ăsta
+
+23
+00:01:50,000 --> 00:01:54,000
+Secunda 110 – Și țară, în câmpul ăsta
+
+24
+00:01:55,000 --> 00:01:59,000
+Secunda 115 – Și țară, în câmpul ăsta
+
+25
+00:02:00,000 --> 00:02:04,000
+Secunda 120 – Și țară, în câmpul ăsta
+
+26
+00:02:05,000 --> 00:02:09,000
+Secunda 125 – Și țară, în câmpul ăsta
+
+27
+00:02:10,000 --> 00:02:14,000
+Secunda 130 – Și țară, în câmpul ăsta
+
+28
+00:02:15,000 --> 00:02:19,000
+Secunda 135 – Și țară, în câmpul ăsta
+
+29
+00:02:20,000 --> 00:02:24,000
+Secunda 140 – Și țară, în câmpul ăsta
+
+30
+00:02:25,000 --> 00:02:29,000
+Secunda 145 – Și țară, în câmpul ăsta
+
+31
+00:02:30,000 --> 00:02:34,000
+Secunda 150 – Și țară, în câmpul ăsta
+
+32
+00:02:35,000 --> 00:02:39,000
+Secunda 155 – Și țară, în câmpul ăsta
+
+33
+00:02:40,000 --> 00:02:44,000
+Secunda 160 – Și țară, în câmpul ăsta
+
+34
+00:02:45,000 --> 00:02:49,000
+Secunda 165 – Și țară, în câmpul ăsta
+
+35
+00:02:50,000 --> 00:02:54,000
+Secunda 170 – Și țară, în câmpul ăsta
+
+36
+00:02:55,000 --> 00:02:59,000
+Secunda 175 – Și țară, în câmpul ăsta

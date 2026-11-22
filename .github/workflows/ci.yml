@@ -14,3 +14,12 @@ jobs:
       - run: npm install -g @webos-tools/cli@3.2.6 && tools/build-webos.sh
       - uses: actions/upload-artifact@v4
         with: { name: webos-ipk, path: dist/*.ipk }
+
+  swift-core:
+    # The Swift port of the core is pure Foundation, so its tests run on cheap Linux minutes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: swift:6.0
+    steps:
+      - uses: actions/checkout@v4
+      - run: cd ios/HouseholdCore && swift test

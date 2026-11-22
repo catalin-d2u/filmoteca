@@ -1,0 +1,66 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,44,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,40,1
+Style: Sign,Arial,40,&H0000FFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,2,1,8,40,40,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Default,,0,0,0,,{\i1}Secunda 0{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:00.00,0:00:04.00,Sign,,0,0,0,,{\an8}SEMN SUS 0
+Dialogue: 0,0:00:05.00,0:00:09.00,Default,,0,0,0,,{\i1}Secunda 5{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:10.00,0:00:14.00,Default,,0,0,0,,{\i1}Secunda 10{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:10.00,0:00:14.00,Sign,,0,0,0,,{\an8}SEMN SUS 10
+Dialogue: 0,0:00:15.00,0:00:19.00,Default,,0,0,0,,{\i1}Secunda 15{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:20.00,0:00:24.00,Default,,0,0,0,,{\i1}Secunda 20{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:20.00,0:00:24.00,Sign,,0,0,0,,{\an8}SEMN SUS 20
+Dialogue: 0,0:00:25.00,0:00:29.00,Default,,0,0,0,,{\i1}Secunda 25{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:30.00,0:00:34.00,Default,,0,0,0,,{\i1}Secunda 30{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:30.00,0:00:34.00,Sign,,0,0,0,,{\an8}SEMN SUS 30
+Dialogue: 0,0:00:35.00,0:00:39.00,Default,,0,0,0,,{\i1}Secunda 35{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:40.00,0:00:44.00,Default,,0,0,0,,{\i1}Secunda 40{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:40.00,0:00:44.00,Sign,,0,0,0,,{\an8}SEMN SUS 40
+Dialogue: 0,0:00:45.00,0:00:49.00,Default,,0,0,0,,{\i1}Secunda 45{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:50.00,0:00:54.00,Default,,0,0,0,,{\i1}Secunda 50{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:00:50.00,0:00:54.00,Sign,,0,0,0,,{\an8}SEMN SUS 50
+Dialogue: 0,0:00:55.00,0:00:59.00,Default,,0,0,0,,{\i1}Secunda 55{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:00.00,0:01:04.00,Default,,0,0,0,,{\i1}Secunda 60{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:00.00,0:01:04.00,Sign,,0,0,0,,{\an8}SEMN SUS 60
+Dialogue: 0,0:01:05.00,0:01:09.00,Default,,0,0,0,,{\i1}Secunda 65{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:10.00,0:01:14.00,Default,,0,0,0,,{\i1}Secunda 70{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:10.00,0:01:14.00,Sign,,0,0,0,,{\an8}SEMN SUS 70
+Dialogue: 0,0:01:15.00,0:01:19.00,Default,,0,0,0,,{\i1}Secunda 75{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:20.00,0:01:24.00,Default,,0,0,0,,{\i1}Secunda 80{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:20.00,0:01:24.00,Sign,,0,0,0,,{\an8}SEMN SUS 80
+Dialogue: 0,0:01:25.00,0:01:29.00,Default,,0,0,0,,{\i1}Secunda 85{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:30.00,0:01:34.00,Default,,0,0,0,,{\i1}Secunda 90{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:30.00,0:01:34.00,Sign,,0,0,0,,{\an8}SEMN SUS 90
+Dialogue: 0,0:01:35.00,0:01:39.00,Default,,0,0,0,,{\i1}Secunda 95{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:40.00,0:01:44.00,Default,,0,0,0,,{\i1}Secunda 100{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:40.00,0:01:44.00,Sign,,0,0,0,,{\an8}SEMN SUS 100
+Dialogue: 0,0:01:45.00,0:01:49.00,Default,,0,0,0,,{\i1}Secunda 105{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:50.00,0:01:54.00,Default,,0,0,0,,{\i1}Secunda 110{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:01:50.00,0:01:54.00,Sign,,0,0,0,,{\an8}SEMN SUS 110
+Dialogue: 0,0:01:55.00,0:01:59.00,Default,,0,0,0,,{\i1}Secunda 115{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:00.00,0:02:04.00,Default,,0,0,0,,{\i1}Secunda 120{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:00.00,0:02:04.00,Sign,,0,0,0,,{\an8}SEMN SUS 120
+Dialogue: 0,0:02:05.00,0:02:09.00,Default,,0,0,0,,{\i1}Secunda 125{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:10.00,0:02:14.00,Default,,0,0,0,,{\i1}Secunda 130{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:10.00,0:02:14.00,Sign,,0,0,0,,{\an8}SEMN SUS 130
+Dialogue: 0,0:02:15.00,0:02:19.00,Default,,0,0,0,,{\i1}Secunda 135{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:20.00,0:02:24.00,Default,,0,0,0,,{\i1}Secunda 140{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:20.00,0:02:24.00,Sign,,0,0,0,,{\an8}SEMN SUS 140
+Dialogue: 0,0:02:25.00,0:02:29.00,Default,,0,0,0,,{\i1}Secunda 145{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:30.00,0:02:34.00,Default,,0,0,0,,{\i1}Secunda 150{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:30.00,0:02:34.00,Sign,,0,0,0,,{\an8}SEMN SUS 150
+Dialogue: 0,0:02:35.00,0:02:39.00,Default,,0,0,0,,{\i1}Secunda 155{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:40.00,0:02:44.00,Default,,0,0,0,,{\i1}Secunda 160{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:40.00,0:02:44.00,Sign,,0,0,0,,{\an8}SEMN SUS 160
+Dialogue: 0,0:02:45.00,0:02:49.00,Default,,0,0,0,,{\i1}Secunda 165{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:50.00,0:02:54.00,Default,,0,0,0,,{\i1}Secunda 170{\i0} – stil ASS\Nrândul doi
+Dialogue: 0,0:02:50.00,0:02:54.00,Sign,,0,0,0,,{\an8}SEMN SUS 170
+Dialogue: 0,0:02:55.00,0:02:59.00,Default,,0,0,0,,{\i1}Secunda 175{\i0} – stil ASS\Nrândul doi

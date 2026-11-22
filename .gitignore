@@ -9,4 +9,4 @@ webos/service/config.local.json
 ios/build/
 ios/*.xcodeproj/
 DerivedData/
-test-clips/
+/test-clips/

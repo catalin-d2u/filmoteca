@@ -1,4 +1,7 @@
-"""Generates the original Filmoteca icons (amber dot + film strip on dark) for webOS."""
+"""Generates the original Filmoteca icons (amber dot + film strip on dark) for webOS and iOS.
+   python3 tools/make-icons.py webos/app/img
+   python3 tools/make-icons.py ios/App/Resources/Assets.xcassets/AppIcon.appiconset ios
+"""
 import sys
 from PIL import Image, ImageDraw
 def icon(size, path):
@@ -11,4 +14,8 @@ def icon(size, path):
     d.ellipse([28*s, 28*s, 52*s, 52*s], fill=(245, 181, 68, 255))
     d.polygon([(37*s, 34*s), (37*s, 46*s), (47*s, 40*s)], fill=(26, 18, 0, 255))
     im.save(path)
-icon(80, sys.argv[1] + '/icon.png'); icon(130, sys.argv[1] + '/largeIcon.png')
+if len(sys.argv) > 2 and sys.argv[2] == 'ios':
+    # iOS single-size app icon (Xcode 14+): opaque 1024x1024, no alpha
+    icon(1024, sys.argv[1] + '/AppIcon-1024.png'); Image.open(sys.argv[1] + '/AppIcon-1024.png').convert('RGB').save(sys.argv[1] + '/AppIcon-1024.png')
+else:
+    icon(80, sys.argv[1] + '/icon.png'); icon(130, sys.argv[1] + '/largeIcon.png')

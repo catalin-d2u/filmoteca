@@ -1,0 +1,143 @@
+1
+00:00:00,000 --> 00:00:04,000
+Second 0 – timing check
+
+2
+00:00:05,000 --> 00:00:09,000
+Second 5 – timing check
+
+3
+00:00:10,000 --> 00:00:14,000
+Second 10 – timing check
+
+4
+00:00:15,000 --> 00:00:19,000
+Second 15 – timing check
+
+5
+00:00:20,000 --> 00:00:24,000
+Second 20 – timing check
+
+6
+00:00:25,000 --> 00:00:29,000
+Second 25 – timing check
+
+7
+00:00:30,000 --> 00:00:34,000
+Second 30 – timing check
+
+8
+00:00:35,000 --> 00:00:39,000
+Second 35 – timing check
+
+9
+00:00:40,000 --> 00:00:44,000
+Second 40 – timing check
+
+10
+00:00:45,000 --> 00:00:49,000
+Second 45 – timing check
+
+11
+00:00:50,000 --> 00:00:54,000
+Second 50 – timing check
+
+12
+00:00:55,000 --> 00:00:59,000
+Second 55 – timing check
+
+13
+00:01:00,000 --> 00:01:04,000
+Second 60 – timing check
+
+14
+00:01:05,000 --> 00:01:09,000
+Second 65 – timing check
+
+15
+00:01:10,000 --> 00:01:14,000
+Second 70 – timing check
+
+16
+00:01:15,000 --> 00:01:19,000
+Second 75 – timing check
+
+17
+00:01:20,000 --> 00:01:24,000
+Second 80 – timing check
+
+18
+00:01:25,000 --> 00:01:29,000
+Second 85 – timing check
+
+19
+00:01:30,000 --> 00:01:34,000
+Second 90 – timing check
+
+20
+00:01:35,000 --> 00:01:39,000
+Second 95 – timing check
+
+21
+00:01:40,000 --> 00:01:44,000
+Second 100 – timing check
+
+22
+00:01:45,000 --> 00:01:49,000
+Second 105 – timing check
+
+23
+00:01:50,000 --> 00:01:54,000
+Second 110 – timing check
+
+24
+00:01:55,000 --> 00:01:59,000
+Second 115 – timing check
+
+25
+00:02:00,000 --> 00:02:04,000
+Second 120 – timing check
+
+26
+00:02:05,000 --> 00:02:09,000
+Second 125 – timing check
+
+27
+00:02:10,000 --> 00:02:14,000
+Second 130 – timing check
+
+28
+00:02:15,000 --> 00:02:19,000
+Second 135 – timing check
+
+29
+00:02:20,000 --> 00:02:24,000
+Second 140 – timing check
+
+30
+00:02:25,000 --> 00:02:29,000
+Second 145 – timing check
+
+31
+00:02:30,000 --> 00:02:34,000
+Second 150 – timing check
+
+32
+00:02:35,000 --> 00:02:39,000
+Second 155 – timing check
+
+33
+00:02:40,000 --> 00:02:44,000
+Second 160 – timing check
+
+34
+00:02:45,000 --> 00:02:49,000
+Second 165 – timing check
+
+35
+00:02:50,000 --> 00:02:54,000
+Second 170 – timing check
+
+36
+00:02:55,000 --> 00:02:59,000
+Second 175 – timing check

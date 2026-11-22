@@ -16,7 +16,8 @@ jobs:
     timeout-minutes: 40   # protects the free monthly macOS allowance
     steps:
       - uses: actions/checkout@v4
-      - name: Core tests (Swift, same JSON vectors as the JS core)
+      - name: Core tests (Swift, same JSON vectors as the JS core; the Linux job in ci.yml runs them on every push)
+        if: inputs.mode == 'simulator'
         run: cd ios/HouseholdCore && swift test
       - name: Tools
         run: brew install xcodegen

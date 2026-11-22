@@ -1,0 +1,143 @@
+1
+00:00:00,000 --> 00:00:04,000
+Secunda 0 – ªi þarã, în câmpul ãsta
+
+2
+00:00:05,000 --> 00:00:09,000
+Secunda 5 – ªi þarã, în câmpul ãsta
+
+3
+00:00:10,000 --> 00:00:14,000
+Secunda 10 – ªi þarã, în câmpul ãsta
+
+4
+00:00:15,000 --> 00:00:19,000
+Secunda 15 – ªi þarã, în câmpul ãsta
+
+5
+00:00:20,000 --> 00:00:24,000
+Secunda 20 – ªi þarã, în câmpul ãsta
+
+6
+00:00:25,000 --> 00:00:29,000
+Secunda 25 – ªi þarã, în câmpul ãsta
+
+7
+00:00:30,000 --> 00:00:34,000
+Secunda 30 – ªi þarã, în câmpul ãsta
+
+8
+00:00:35,000 --> 00:00:39,000
+Secunda 35 – ªi þarã, în câmpul ãsta
+
+9
+00:00:40,000 --> 00:00:44,000
+Secunda 40 – ªi þarã, în câmpul ãsta
+
+10
+00:00:45,000 --> 00:00:49,000
+Secunda 45 – ªi þarã, în câmpul ãsta
+
+11
+00:00:50,000 --> 00:00:54,000
+Secunda 50 – ªi þarã, în câmpul ãsta
+
+12
+00:00:55,000 --> 00:00:59,000
+Secunda 55 – ªi þarã, în câmpul ãsta
+
+13
+00:01:00,000 --> 00:01:04,000
+Secunda 60 – ªi þarã, în câmpul ãsta
+
+14
+00:01:05,000 --> 00:01:09,000
+Secunda 65 – ªi þarã, în câmpul ãsta
+
+15
+00:01:10,000 --> 00:01:14,000
+Secunda 70 – ªi þarã, în câmpul ãsta
+
+16
+00:01:15,000 --> 00:01:19,000
+Secunda 75 – ªi þarã, în câmpul ãsta
+
+17
+00:01:20,000 --> 00:01:24,000
+Secunda 80 – ªi þarã, în câmpul ãsta
+
+18
+00:01:25,000 --> 00:01:29,000
+Secunda 85 – ªi þarã, în câmpul ãsta
+
+19
+00:01:30,000 --> 00:01:34,000
+Secunda 90 – ªi þarã, în câmpul ãsta
+
+20
+00:01:35,000 --> 00:01:39,000
+Secunda 95 – ªi þarã, în câmpul ãsta
+
+21
+00:01:40,000 --> 00:01:44,000
+Secunda 100 – ªi þarã, în câmpul ãsta
+
+22
+00:01:45,000 --> 00:01:49,000
+Secunda 105 – ªi þarã, în câmpul ãsta
+
+23
+00:01:50,000 --> 00:01:54,000
+Secunda 110 – ªi þarã, în câmpul ãsta
+
+24
+00:01:55,000 --> 00:01:59,000
+Secunda 115 – ªi þarã, în câmpul ãsta
+
+25
+00:02:00,000 --> 00:02:04,000
+Secunda 120 – ªi þarã, în câmpul ãsta
+
+26
+00:02:05,000 --> 00:02:09,000
+Secunda 125 – ªi þarã, în câmpul ãsta
+
+27
+00:02:10,000 --> 00:02:14,000
+Secunda 130 – ªi þarã, în câmpul ãsta
+
+28
+00:02:15,000 --> 00:02:19,000
+Secunda 135 – ªi þarã, în câmpul ãsta
+
+29
+00:02:20,000 --> 00:02:24,000
+Secunda 140 – ªi þarã, în câmpul ãsta
+
+30
+00:02:25,000 --> 00:02:29,000
+Secunda 145 – ªi þarã, în câmpul ãsta
+
+31
+00:02:30,000 --> 00:02:34,000
+Secunda 150 – ªi þarã, în câmpul ãsta
+
+32
+00:02:35,000 --> 00:02:39,000
+Secunda 155 – ªi þarã, în câmpul ãsta
+
+33
+00:02:40,000 --> 00:02:44,000
+Secunda 160 – ªi þarã, în câmpul ãsta
+
+34
+00:02:45,000 --> 00:02:49,000
+Secunda 165 – ªi þarã, în câmpul ãsta
+
+35
+00:02:50,000 --> 00:02:54,000
+Secunda 170 – ªi þarã, în câmpul ãsta
+
+36
+00:02:55,000 --> 00:02:59,000
+Secunda 175 – ªi þarã, în câmpul ãsta
