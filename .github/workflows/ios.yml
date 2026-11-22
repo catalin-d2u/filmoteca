@@ -52,15 +52,23 @@ jobs:
           echo "== crash reports"; for f in ~/Library/Logs/DiagnosticReports/Filmoteca*; do [ -f "$f" ] && head -120 "$f"; done || true
           xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Filmoteca" OR eventMessage CONTAINS "Filmoteca"' | tail -80 || true
           # Screens with a fake library (launch argument -demoLibrary), printed as base64 so they can be reviewed from the log
-          for screen in home detail player; do
-            xcrun simctl terminate "$UDID" "$BID" || true
-            xcrun simctl launch "$UDID" "$BID" -demoLibrary -demoScreen "$screen"
-            sleep 24
-            echo "== demo $screen running?"; xcrun simctl spawn "$UDID" launchctl list | grep -i filmoteca || echo "APP NOT RUNNING ($screen)"
-            xcrun simctl io "$UDID" screenshot "shot-$screen.png"
-            sips -Z 1100 -s format jpeg -s formatOptions 70 "shot-$screen.png" --out "small-$screen.jpg" >/dev/null
-            echo "=====BEGIN $screen"; base64 -i "small-$screen.jpg" | fold -w 120; echo "=====END $screen"
-          done
+          demo() {   # $1 = simulator udid, $2 = label
+            for screen in home detail player; do
+              xcrun simctl terminate "$1" "$BID" || true
+              xcrun simctl launch "$1" "$BID" -demoLibrary -demoScreen "$screen"
+                sleep 24
+              echo "== demo $2 $screen running?"; xcrun simctl spawn "$1" launchctl list | grep -i filmoteca || echo "APP NOT RUNNING ($2 $screen)"
+              xcrun simctl io "$1" screenshot "shot-$2-$screen.png"
+              sips -Z 1100 -s format jpeg -s formatOptions 70 "shot-$2-$screen.png" --out "small-$2-$screen.jpg" >/dev/null
+              echo "=====BEGIN $2-$screen"; base64 -i "small-$2-$screen.jpg" | fold -w 120; echo "=====END $2-$screen"
+            done
+          }
+          demo "$UDID" iphone
+          xcrun simctl shutdown "$UDID" || true
+          PAD=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=[x for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for x in v if x["name"].startswith("iPad")];p=[x for x in d if x["name"].startswith("iPad (")] or [x for x in d if "Air" in x["name"]] or d;print(p[0]["udid"], p[0]["name"], file=sys.stderr);print(p[0]["udid"])')
+          xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b > /dev/null
+          xcrun simctl install "$PAD" "$APP"
+          demo "$PAD" ipad
           for f in ~/Library/Logs/DiagnosticReports/Filmoteca*; do [ -f "$f" ] && head -150 "$f"; done || true
       - uses: actions/upload-artifact@v4
         if: always() && inputs.mode == 'simulator'
