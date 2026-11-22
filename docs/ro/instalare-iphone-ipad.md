@@ -15,9 +15,9 @@ folosind **Sideloadly**, și îl instalezi prin cablu USB. Nu plătești nimic.
 ## 1. Descarcă aplicația compilată
 
 1. Pe GitHub, în depozitul proiectului: **Actions → ios → Run workflow**, cu `mode: unsigned` (este valoarea implicită). Pot porni eu build-ul pentru tine.
-2. După aproximativ 10–15 minute, deschide rularea terminată și descarcă artefactul **Filmoteca-unsigned-ipa**. Este un `.zip` care conține `Filmoteca-unsigned.ipa`. Dezarhivează-l.
+2. După câteva minute (primul build a durat sub 2 minute), deschide rularea terminată și descarcă artefactul **Filmoteca-unsigned-ipa**. Este un `.zip` care conține `Filmoteca-unsigned.ipa`. Dezarhivează-l.
 
-Cost: zero. Pentru un depozit privat, GitHub Free include lunar o sumă de calcul (12 USD, adică aproximativ 190 de minute macOS). Un build durează în jur de 10–15 minute. Fără card înregistrat, la epuizare build-urile se opresc până luna următoare. **Nu ți se taxează nimic.** Pentru un depozit public, build-urile macOS standard sunt gratuite fără limită.
+Cost: zero. Pentru un depozit privat, GitHub Free include lunar o sumă de calcul (12 USD, adică aproximativ 190 de minute macOS). Un build durează de obicei câteva minute. Fără card înregistrat, la epuizare build-urile se opresc până luna următoare. **Nu ți se taxează nimic.** Pentru un depozit public, build-urile macOS standard sunt gratuite fără limită.
 
 ## 2. Pregătește laptopul (o singură dată)
 

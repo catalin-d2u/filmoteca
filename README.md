@@ -38,5 +38,5 @@ cd ios/HouseholdCore && swift test                    # macOS only (CI)
 
 Verified here: core logic and scenarios, the SMB path against real Samba (SMB2/NTLMv2) on Node 12 and 16,
 the DLNA flow against a simulated server, the full acceptance flow in a browser, `.ipk` packaging.
-Not yet verified: Swift build and tests (needs macOS CI), the PowerShell scripts, and everything on the real
+Swift core tests pass on Linux CI and the iOS app compiles on macOS CI (unsigned .ipa). Not yet verified: the PowerShell scripts, and everything on the real
 TVs, router, iPhone and iPad.
