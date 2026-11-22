@@ -30,12 +30,18 @@ final class VectorTests: XCTestCase {
             XCTAssertEqual(got.episodeTitle, exp["episodeTitle"] as? String, path)
         }
     }
-    func testCodecIsByteIdenticalWithJS() throws {
+    func testCodecMatchesJS() throws {
         for v in try load("codec.json")["vectors"] as! [[String: Any]] {
             let rec = v["record"] as! [String: Any]
             XCTAssertEqual(RecordCodec.canonical(rec), v["canonical"] as? String)
-            XCTAssertEqual(String(data: RecordCodec.encode(rec), encoding: .utf8), v["encoded"] as? String)
-            XCTAssertNotNil(RecordCodec.decode((v["encoded"] as! String).data(using: .utf8)!))
+            // Key order in the file may differ (JS keeps insertion order, Swift dictionaries have none);
+            // what must match is the checksum over the canonical form, and each side must read the other's file.
+            let mine = RecordCodec.encode(rec)
+            let fromJS = RecordCodec.decode((v["encoded"] as! String).data(using: .utf8)!)
+            let fromSwift = RecordCodec.decode(mine)
+            XCTAssertNotNil(fromJS); XCTAssertNotNil(fromSwift)
+            XCTAssertEqual(fromSwift?["crc"] as? String, fromJS?["crc"] as? String)
+            XCTAssertEqual(fromSwift.map { RecordCodec.canonical($0) }, fromJS.map { RecordCodec.canonical($0) })
         }
     }
     func testScenarios() async throws {

@@ -12,7 +12,12 @@ public struct Entry: Identifiable, Hashable, Sendable { public var id: String { 
     public var fileName: String { file.path.components(separatedBy: "/").last ?? file.path } }
 public struct Title: Identifiable, Hashable, Sendable { public var id: String { key }; public var key: String, kind: String, title: String, year: Int?, entries: [Entry] }
 
-public struct Correction: Codable, Sendable { public var kind: String?, title: String?, year: Int?, season: Int?, episodes: [Int]?, absolute: Int? }
+public struct Correction: Codable, Sendable {
+    public var kind: String?, title: String?, year: Int?, season: Int?, episodes: [Int]?, absolute: Int?
+    public init(kind: String? = nil, title: String? = nil, year: Int? = nil, season: Int? = nil, episodes: [Int]? = nil, absolute: Int? = nil) {
+        self.kind = kind; self.title = title; self.year = year; self.season = season; self.episodes = episodes; self.absolute = absolute
+    }
+}
 
 public struct Library: Sendable {
     public var movies = [Title](), shows = [Title](), anime = [Title](), byItem = [String: Entry](), titles = [String: Title]()

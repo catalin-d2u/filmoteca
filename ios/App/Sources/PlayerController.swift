@@ -5,11 +5,19 @@ import HouseholdCore
 /// Playback with VLCKit (libVLC 3.x): direct play of MKV/MP4/AVI/TS/WebM with HEVC/AC-3/DTS/etc.,
 /// ASS styling via libass, embedded and sidecar subtitles, audio track selection. Resume uses
 /// the shared ProgressSession, so iPad, iPhone and the LG TVs follow the same conflict rules.
+struct Track: Identifiable, Hashable { let id: Int32; let name: String }
+
 @MainActor
 final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate {
-    @Published var timeMs: Int64 = 0, lengthMs: Int64 = 0, isPlaying = false, syncText = "", firstFrameMs: Int?
-    @Published var audioTracks: [(Int32, String)] = [], subtitleTracks: [(Int32, String)] = []
-    @Published var currentAudio: Int32 = -1, currentSub: Int32 = -1
+    @Published var timeMs: Int64 = 0
+    @Published var lengthMs: Int64 = 0
+    @Published var isPlaying = false
+    @Published var syncText = ""
+    @Published var firstFrameMs: Int? = nil
+    @Published var audioTracks: [Track] = []
+    @Published var subtitleTracks: [Track] = []
+    @Published var currentAudio: Int32 = -1
+    @Published var currentSub: Int32 = -1
     let player = VLCMediaPlayer()
     private(set) var session: ProgressSession?
     private var targetMs: Int64 = 0, startWall = Date(), sampled = false, closing = false, programmaticSeek = false
@@ -77,8 +85,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if player.isPlaying { Task { try? await session?.tick(timeMs) } }
     }
     func refreshTracks() {
-        audioTracks = zip(player.audioTrackIndexes as? [NSNumber] ?? [], player.audioTrackNames as? [String] ?? []).map { ($0.int32Value, $1) }
-        subtitleTracks = zip(player.videoSubTitlesIndexes as? [NSNumber] ?? [], player.videoSubTitlesNames as? [String] ?? []).map { ($0.int32Value, $1) }
+        audioTracks = zip(player.audioTrackIndexes as? [NSNumber] ?? [], player.audioTrackNames as? [String] ?? []).map { Track(id: $0.int32Value, name: $1) }
+        subtitleTracks = zip(player.videoSubTitlesIndexes as? [NSNumber] ?? [], player.videoSubTitlesNames as? [String] ?? []).map { Track(id: $0.int32Value, name: $1) }
         currentAudio = player.currentAudioTrackIndex; currentSub = player.currentVideoSubTitleIndex
     }
     // MARK: controls
@@ -147,8 +155,8 @@ struct PlayerView: View {
                         Slider(value: Binding(get: { Double(pc.timeMs) }, set: { pc.seek(to: Int64($0), save: true) }), in: 0...Double(max(pc.lengthMs, 1)))
                         HStack {
                             Text(fmt(pc.timeMs)); Spacer()
-                            Menu("Audio") { ForEach(pc.audioTracks, id: \.0) { t in Button((t.0 == pc.currentAudio ? "● " : "") + t.1) { pc.setAudio(t.0) } } }
-                            Menu("Subtitrări") { ForEach(pc.subtitleTracks, id: \.0) { t in Button((t.0 == pc.currentSub ? "● " : "") + t.1) { pc.setSubtitle(t.0) } } }
+                            Menu("Audio") { ForEach(pc.audioTracks) { t in Button((t.id == pc.currentAudio ? "● " : "") + t.name) { pc.setAudio(t.id) } } }
+                            Menu("Subtitrări") { ForEach(pc.subtitleTracks) { t in Button((t.id == pc.currentSub ? "● " : "") + t.name) { pc.setSubtitle(t.id) } } }
                             Button("De la început") { pc.startOver() }
                             if let nx = model.library.nextEpisode(after: entry.id) { NavigationLink("Episodul următor") { PlayerView(entry: nx, fromStart: false) } }
                             Spacer(); Text(fmt(pc.lengthMs))

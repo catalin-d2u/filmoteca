@@ -11,7 +11,8 @@ struct FilmotecaApp: App {
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
-    @State var connected = false, error: String?
+    @State var connected = false
+    @State var error: String? = nil
     var body: some View {
         NavigationStack {
             Group {
@@ -32,7 +33,14 @@ struct RootView: View {
 struct SetupView: View {
     @EnvironmentObject var model: AppModel
     var onDone: () -> Void
-    @State var host = "", share = "", root = "", user = "", pass = "", dlna = "", label = "", test = ""
+    @State var host = ""
+    @State var share = ""
+    @State var root = ""
+    @State var user = ""
+    @State var pass = ""
+    @State var dlna = ""
+    @State var label = ""
+    @State var test = ""
     var body: some View {
         Form {
             Section("Folder partajat pe router (SMB)") {
@@ -70,7 +78,9 @@ func color(_ hex: String?) -> Color {
 
 struct ProfilePickerView: View {
     @EnvironmentObject var model: AppModel
-    @State var creating = false, name = "", avatar = "fox"
+    @State var creating = false
+    @State var name = ""
+    @State var avatar = "fox"
     var body: some View {
         VStack(spacing: 30) {
             Text("Cine se uită?").font(.largeTitle.bold())

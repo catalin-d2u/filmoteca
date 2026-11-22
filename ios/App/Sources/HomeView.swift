@@ -4,40 +4,60 @@ import HouseholdCore
 struct HomeView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.horizontalSizeClass) var hsc
-    @State var scanning = false, scanText = ""
+    @State var scanning = false
+    @State var scanText = ""
     var posterWidth: CGFloat { hsc == .regular ? 170 : 120 }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                let cw = ProgressSession.continueWatching(model.progress).compactMap { r in model.library.byItem[r["itemId"] as? String ?? ""].map { (r, $0) } }
-                if !cw.isEmpty {
-                    row("Continuă vizionarea") {
-                        ForEach(cw, id: \.1.id) { r, e in
-                            NavigationLink { PlayerView(entry: e, fromStart: false) } label: {
-                                Poster(title: label(e), subtitle: fmt(ProgressRules.int64(r["positionMs"])), seed: e.titleKey, width: posterWidth * 1.6, aspect: 16 / 9,
-                                       progress: Double(ProgressRules.int64(r["positionMs"])) / Double(max(1, ProgressRules.int64(r["durationMs"]))))
-                            }
-                        }
-                    }
-                }
-                section("Filme", model.library.movies); section("Seriale", model.library.shows); section("Anime", model.library.anime)
+                continueRow
+                section("Filme", model.library.movies)
+                section("Seriale", model.library.shows)
+                section("Anime", model.library.anime)
                 if model.library.byItem.isEmpty { Text("Biblioteca e goală. Apasă ⟳ pentru scanare.").foregroundStyle(.secondary).padding() }
                 Text("Metadate și postere TMDB: în etapa 2.").font(.caption2).foregroundStyle(.secondary).padding(.horizontal)
             }.padding(.vertical)
         }
         .navigationTitle("Filmoteca")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { model.profile = nil } label: { Text((avatarEmoji[model.profile?["avatar"] as? String ?? ""] ?? "🙂") + " " + (model.profile?["name"] as? String ?? "")) }
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if scanning { Text(scanText).font(.caption) }
-                Button { Task { scanning = true; do { try await model.scan { t in Task { @MainActor in scanText = t } } } catch { scanText = error.localizedDescription }; scanning = false } } label: { Image(systemName: "arrow.clockwise") }
-                NavigationLink { DiagnosticsView() } label: { Image(systemName: "stethoscope") }
-            }
-        }
+        .toolbar { toolbarContent }
         .refreshable { await model.refreshProgress() }
         .task { await model.refreshProgress() }
+    }
+    @ViewBuilder var continueRow: some View {
+        let items = continueItems
+        if !items.isEmpty {
+            row("Continuă vizionarea") {
+                ForEach(items) { item in continuePoster(item) }
+            }
+        }
+    }
+    func continuePoster(_ item: ContinueItem) -> some View {
+        let pos = ProgressRules.int64(item.record["positionMs"])
+        let dur = max(1, ProgressRules.int64(item.record["durationMs"]))
+        return NavigationLink { PlayerView(entry: item.entry, fromStart: false) } label: {
+            Poster(title: label(item.entry), subtitle: fmt(pos), seed: item.entry.titleKey, width: posterWidth * 1.6, aspect: 16 / 9, progress: Double(pos) / Double(dur))
+        }
+    }
+    var profileLabel: String {
+        let avatar = avatarEmoji[model.profile?["avatar"] as? String ?? ""] ?? "🙂"
+        return avatar + " " + (model.profile?["name"] as? String ?? "")
+    }
+    @ToolbarContentBuilder var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button { model.profile = nil } label: { Text(profileLabel) }
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if scanning { Text(scanText).font(.caption) }
+            Button { startScan() } label: { Image(systemName: "arrow.clockwise") }
+            NavigationLink { DiagnosticsView() } label: { Image(systemName: "stethoscope") }
+        }
+    }
+    func startScan() {
+        Task {
+            scanning = true
+            do { try await model.scan { t in Task { @MainActor in scanText = t } } } catch { scanText = error.localizedDescription }
+            scanning = false
+        }
     }
     func label(_ e: Entry) -> String { e.kind == "movie" ? e.parsed.title : "\(e.parsed.title) · \(Library.episodeLabel(e))" }
     func fmt(_ ms: Int64) -> String { let s = ms / 1000; return String(format: "%02lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60) }
@@ -50,6 +70,17 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(name).font(.title2.bold()).padding(.horizontal)
             ScrollView(.horizontal, showsIndicators: false) { LazyHStack(spacing: 14) { content() }.padding(.horizontal) }
+        }
+    }
+}
+
+struct ContinueItem: Identifiable { let record: Record; let entry: Entry; var id: String { entry.id } }
+
+extension HomeView {
+    var continueItems: [ContinueItem] {
+        ProgressSession.continueWatching(model.progress).compactMap { r -> ContinueItem? in
+            guard let e = model.library.byItem[r["itemId"] as? String ?? ""] else { return nil }
+            return ContinueItem(record: r, entry: e)
         }
     }
 }
@@ -71,7 +102,8 @@ struct Poster: View {
 struct TitleDetailView: View {
     let title: Title
     @EnvironmentObject var model: AppModel
-    @State var season = 0, correcting: Entry?
+    @State var season = 0
+    @State var correcting: Entry? = nil
     var body: some View {
         let seasons = Dictionary(grouping: title.entries) { $0.parsed.season ?? ($0.parsed.absolute != nil ? 1 : 0) }
         let keys = seasons.keys.sorted()
@@ -79,9 +111,10 @@ struct TitleDetailView: View {
         List {
             Section {
                 Text(title.title).font(.largeTitle.bold()) + Text(title.year.map { " (\($0))" } ?? "").foregroundColor(.secondary)
-                if let (e, r) = last, (r["watched"] as? Bool) != true, ProgressRules.int64(r["positionMs"]) > 5000 {
+                if let l = last, (l.1["watched"] as? Bool) != true, ProgressRules.int64(l.1["positionMs"]) > 5000 {
+                    let e = l.0, r = l.1
                     NavigationLink { PlayerView(entry: e, fromStart: false) } label: { Label("Continuă · \(title.kind == "movie" ? "" : Library.episodeLabel(e) + " · ")\(fmt(ProgressRules.int64(r["positionMs"])))", systemImage: "play.fill").bold() }
-                } else if let (e, _) = last, title.kind != "movie", let nx = model.library.nextEpisode(after: e.id) {
+                } else if let l = last, title.kind != "movie", let nx = model.library.nextEpisode(after: l.0.id) {
                     NavigationLink { PlayerView(entry: nx, fromStart: false) } label: { Label("Episodul următor · \(Library.episodeLabel(nx))", systemImage: "forward.end.fill").bold() }
                 }
                 if title.kind == "movie", let e = title.entries.first {
@@ -111,7 +144,12 @@ struct CorrectionView: View {
     let entry: Entry
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) var dismiss
-    @State var kind = "", title = "", year = "", season = "", episodes = "", absolute = ""
+    @State var kind = ""
+    @State var title = ""
+    @State var year = ""
+    @State var season = ""
+    @State var episodes = ""
+    @State var absolute = ""
     var body: some View {
         NavigationStack {
             Form {
