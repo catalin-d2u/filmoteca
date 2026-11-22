@@ -25,6 +25,7 @@ targets:
     dependencies:
       - package: HouseholdCore
       - package: AMSMB2
+        embed: true      # AMSMB2 is a dynamic framework product; without this the app dies at launch (dyld: Library not loaded)
       - framework: Frameworks/MobileVLCKit.xcframework   # fetched by scripts/fetch-vlckit.sh (LGPLv2.1)
         embed: true
     info:

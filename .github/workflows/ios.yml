@@ -68,6 +68,12 @@ jobs:
           APP=build/Build/Products/Release-iphoneos/Filmoteca.app
           test -d "$APP"
           ls "$APP" "$APP/Frameworks"; otool -L "$APP/Filmoteca"; lipo -info "$APP/Frameworks/MobileVLCKit.framework/MobileVLCKit"
+          # every @rpath framework the app links must be inside the bundle, or iOS kills the app at launch
+          missing=0
+          for dep in $(otool -L "$APP/Filmoteca" | awk '/@rpath\//{print $1}'); do
+            f="$APP/Frameworks/${dep#@rpath/}"; if [ -f "$f" ]; then echo "embedded: $dep"; else echo "::error::missing in bundle: $dep"; missing=1; fi
+          done
+          [ $missing = 0 ]
           rm -rf build/ipa && mkdir -p build/ipa/Payload && cp -R "$APP" build/ipa/Payload/
           (cd build/ipa && zip -qry ../../Filmoteca-unsigned.ipa Payload)
           ls -lh Filmoteca-unsigned.ipa
