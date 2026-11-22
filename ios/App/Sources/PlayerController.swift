@@ -27,7 +27,16 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     static var autoChain = 0
     static let sizes: [Double] = [0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2]
     static var savedScale: Double { let x = UserDefaults.standard.double(forKey: "hh.subScale"); return sizes.contains(x) ? x : 1 }
-    let player = VLCMediaPlayer()
+    /// Replaced when the subtitle size changes: libVLC reads the text size only when its instance starts.
+    private(set) var player: VLCMediaPlayer
+    /// Shown in the subtitle panel while the player restarts with a new subtitle size.
+    @Published private(set) var applyingSize = false
+    private var playerScale: Double
+    private weak var videoView: UIView?
+    private var mediaURL: URL?, mediaOpts: [String] = [], sidecarFiles: [URL] = []
+    /// Track names to pick again after a restart (ids can differ between player instances); "off" = no subtitles.
+    private var restoreSub: String?, restoreAudio: String?, restoreUntil = Date.distantPast, pauseAfterStart = false
+    private var sizeTask: Task<Void, Never>?
     private(set) var session: ProgressSession?
     private var targetMs: Int64 = 0, startWall = Date(), sampled = false, closing = false, programmaticSeek = false
     private weak var model: AppModel?
@@ -41,10 +50,43 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private(set) var completed = false
     private var delayKey: String { "hh.subDelay." + (entry?.titleKey ?? "") }
 
+    override init() {
+        let scale = Self.savedScale
+        player = Self.makePlayer(scale: scale); playerScale = scale
+        super.init()
+    }
+    /// Subtitle size for text subtitles (SRT, VTT, plain embedded tracks) as a libVLC instance option:
+    /// font height = video height / value, 16 = VLC's normal size. ASS subtitles keep their own styling.
+    static func makePlayer(scale: Double) -> VLCMediaPlayer {
+        VLCMediaPlayer(options: ["--freetype-rel-fontsize=\(max(6, Int((16 / scale).rounded())))"])
+    }
+    /// Called by the video view once it exists; the current player (and any later one) draws into it.
+    func attachView(_ v: UIView) { videoView = v; player.drawable = v }
+    private func install(_ p: VLCMediaPlayer, scale: Double) {
+        player = p; playerScale = scale
+        p.delegate = self
+        if let v = videoView { p.drawable = v }
+    }
+    /// Stops a player that is being replaced and keeps it alive a moment so libVLC can finish stopping.
+    private func retire(_ old: VLCMediaPlayer) {
+        old.delegate = nil
+        old.stop()
+        Task { try? await Task.sleep(nanoseconds: 3_000_000_000); withExtendedLifetime(old) {} }
+    }
+    private func makeMedia(startMs: Int64) -> VLCMedia? {
+        guard let url = mediaURL else { return nil }
+        let media = VLCMedia(url: url)
+        mediaOpts.forEach { media.addOption($0) }
+        if startMs > 0 { media.addOption(":start-time=\(Double(startMs) / 1000)") }   // seek before the first frame is shown
+        media.addOption(":network-caching=1500")
+        return media
+    }
+
     func open(_ e: Entry, model m: AppModel, meta: TitleMeta?, fromStart: Bool) async {
         model = m; entry = e; closing = false; sampled = false; ended = false; startWall = Date()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
         titleMeta = meta; chapters = []; chapterTries = 0; completed = false
+        sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []
         subDelayMs = UserDefaults.standard.integer(forKey: "hh.subDelay." + e.titleKey); subScale = Self.savedScale
         updateSkips()
         if !AppModel.isDemo { await SkipService.shared.refresh(e, model: m); updateSkips() }
@@ -60,15 +102,18 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if fromStart { resume = 0; if (m.progress[e.id].map { ProgressRules.int64($0["positionMs"]) } ?? 0) > 0 { _ = try? await s?.startOver() } }
         targetMs = resume
         let (url, opts) = adapter.vlcURLAndOptions(e.file.smbPath ?? e.file.path, user: m.share.username, password: m.password, domain: m.share.domain)
-        let media = VLCMedia(url: url)
-        opts.forEach { media.addOption($0) }
-        if resume > 0 { media.addOption(":start-time=\(Double(resume) / 1000)") }   // seek before the first frame is shown
-        media.addOption(":network-caching=1500")
-        media.addOption(":freetype-rel-fontsize=\(relFontSize)")   // subtitle size (text subtitles; ASS keeps its own)
-        player.media = media
+        mediaURL = url; mediaOpts = opts
+        if playerScale != subScale { retire(player); install(Self.makePlayer(scale: subScale), scale: subScale) }
+        player.media = makeMedia(startMs: resume)
         player.delegate = self
-        applyFontSize(reselect: false)
         await attachSidecars(e, adapter: adapter)
+        player.play()
+    }
+    /// CI screenshots only (-demoScreen subsize…): plays a clip from the app's Documents folder, no share needed.
+    func playDemoFile(_ url: URL) {
+        mediaURL = url; mediaOpts = []
+        player.media = makeMedia(startMs: 0)
+        player.delegate = self
         player.play()
     }
     private func attachSidecars(_ e: Entry, adapter: SMBShareAdapter) async {
@@ -82,6 +127,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             let label = t.label.isEmpty ? "Extern \(i + 1)" : t.label
             let tmp = dir.appendingPathComponent("\(label.replacingOccurrences(of: "/", with: "-")).\(t.format)")
             try? utf8.data.write(to: tmp)
+            sidecarFiles.append(tmp)
             player.addPlaybackSlave(tmp, type: .subtitle, enforce: i == pick)
         }
     }
@@ -93,6 +139,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         switch player.state {
         case .playing:
             ended = false
+            if pauseAfterStart { pauseAfterStart = false; player.pause() }   // was paused when the subtitle size changed
+            applyingSize = false
             refreshTracks()
             applyDelay()
             readChapters()
@@ -126,7 +174,18 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         subtitleTracks = zip(player.videoSubTitlesIndexes as? [NSNumber] ?? [], player.videoSubTitlesNames as? [String] ?? [])
             .map { Track(id: $0.int32Value, name: $0.int32Value < 0 ? "Dezactivate" : Self.prettyTrack($1)) }
         currentAudio = player.currentAudioTrackIndex; currentSub = player.currentVideoSubTitleIndex
-        applyDefaultSubtitle()
+        if restoreSub != nil || restoreAudio != nil { restoreChoices() } else { applyDefaultSubtitle() }
+    }
+    /// After a restart for a new subtitle size, pick the same audio and subtitle tracks again. Tracks appear over a few
+    /// seconds (sidecars last), so this keeps trying for a while.
+    private func restoreChoices() {
+        if let a = restoreAudio, let t = audioTracks.first(where: { $0.name == a }), t.id != player.currentAudioTrackIndex { player.currentAudioTrackIndex = t.id }
+        if let s = restoreSub {
+            let want: Int32? = s == "off" ? -1 : subtitleTracks.first(where: { $0.name == s })?.id
+            if let w = want, w != player.currentVideoSubTitleIndex { player.currentVideoSubTitleIndex = w }
+        }
+        currentAudio = player.currentAudioTrackIndex; currentSub = player.currentVideoSubTitleIndex
+        if Date() > restoreUntil { restoreSub = nil; restoreAudio = nil }
     }
     /// Embedded tracks and sidecars show up a moment after playback starts, so this runs each time the list changes,
     /// until the viewer picks a track themselves.
@@ -164,22 +223,35 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if let k = subPrefKey { UserDefaults.standard.set(Subtitles.preference(forTrackId: i, name: subtitleTracks.first { $0.id == i }?.name ?? ""), forKey: k) }
     }
     // MARK: subtitle size and delay
-    private var relFontSize: Int { max(6, Int((16 / subScale).rounded())) }   // VLC: font height = video height / value (16 = normal)
     func changeSize(_ dir: Int) {
         guard let i = Self.sizes.firstIndex(of: subScale), Self.sizes.indices.contains(i + dir) else { return }
         subScale = Self.sizes[i + dir]
         UserDefaults.standard.set(subScale, forKey: "hh.subScale")
-        applyFontSize(reselect: true)
-    }
-    /// VLCKit 3 applies a new text size when the subtitle track is (re)selected.
-    private func applyFontSize(reselect: Bool) {
-        let sel = NSSelectorFromString("setTextRendererFontSize:")
-        if player.responds(to: sel) { player.perform(sel, with: NSNumber(value: relFontSize)) }
-        if reselect, currentSub >= 0 {
-            let cur = currentSub
-            player.currentVideoSubTitleIndex = -1
-            player.currentVideoSubTitleIndex = cur
+        sizeTask?.cancel()   // several taps in a row restart the player once
+        sizeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            self?.restartForSize()
         }
+    }
+    /// libVLC 3 reads the subtitle text size only when its instance starts, so a new size means a new player that
+    /// continues from the same spot with the same tracks and delay (about a second of black picture).
+    private func restartForSize() {
+        guard !closing, !ended, playerScale != subScale, player.media != nil else { return }
+        let wasPlaying = player.isPlaying
+        let pos = Int64(player.time.intValue)
+        restoreSub = currentSub < 0 ? "off" : subtitleTracks.first { $0.id == currentSub }?.name
+        restoreAudio = audioTracks.first { $0.id == currentAudio }?.name
+        restoreUntil = Date().addingTimeInterval(10)
+        retire(player)
+        install(Self.makePlayer(scale: subScale), scale: subScale)
+        player.media = makeMedia(startMs: pos)
+        for f in sidecarFiles { player.addPlaybackSlave(f, type: .subtitle, enforce: false) }
+        pauseAfterStart = !wasPlaying
+        applyingSize = true
+        audioTracks = []; subtitleTracks = []
+        Diagnostics.shared.log("Mărime subtitrare \(Int((subScale * 100).rounded()))%: player repornit la \(formatClock(pos))")
+        player.play()
     }
     func changeDelay(_ dir: Int) {
         subDelayMs = max(-60_000, min(60_000, subDelayMs + dir * 500))
@@ -241,6 +313,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func foreground() { Task { if let r = try? await session?.refresh(), r.changed, !player.isPlaying { seek(to: r.resumeMs, save: false) } } }
     func close() async {
         guard !closing else { return }; closing = true
+        sizeTask?.cancel()
         let pos = Int64(player.time.intValue)
         player.stop()
         if sampled, !completed { _ = try? await session?.stop(pos) }
@@ -250,8 +323,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 }
 
 struct VLCVideoView: UIViewRepresentable {
-    let player: VLCMediaPlayer
-    func makeUIView(context: Context) -> UIView { let v = UIView(); v.backgroundColor = .black; v.isUserInteractionEnabled = false; player.drawable = v; return v }
+    let pc: PlayerController
+    func makeUIView(context: Context) -> UIView { let v = UIView(); v.backgroundColor = .black; v.isUserInteractionEnabled = false; pc.attachView(v); return v }
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
@@ -295,7 +368,7 @@ struct PlayerView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VLCVideoView(player: pc.player).ignoresSafeArea()
+            VLCVideoView(pc: pc).ignoresSafeArea()
             tapLayer
             if skipFlash != 0 { skipBadge.transition(.opacity) }
             if showControls { controls.transition(.opacity) }
@@ -334,6 +407,15 @@ struct PlayerView: View {
         if screen == "tracks" { showTracks = true }
         if screen == "upnext", next != nil { demoSkip = false; upNextAuto = true; upNextLeft = 7 }
         if screen == "player" { demoSkip = true }
+        // subtitle size check on a real clip: "subsize" plays at the saved size, "subsize2" goes to 200% while playing
+        if screen.hasPrefix("subsize"), let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("subsize.mkv"),
+           FileManager.default.fileExists(atPath: url.path) {
+            pc.playDemoFile(url)
+            try? await Task.sleep(for: .seconds(3))
+            if screen == "subsize2" { for _ in 0..<5 { pc.changeSize(1) } }
+            try? await Task.sleep(for: .seconds(6))
+            withAnimation { showControls = false }
+        }
     }
 
     // MARK: gestures
@@ -642,8 +724,8 @@ struct TrackPanel: View {
     }
     var content: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 26) { audioColumn; subtitleColumn; adjustments.frame(width: 300) }
-            VStack(alignment: .leading, spacing: 18) { HStack(alignment: .top, spacing: 26) { audioColumn; subtitleColumn }; adjustments }
+            HStack(alignment: .top, spacing: 22) { audioColumn; subtitleColumn; adjustments.frame(width: 280) }
+            VStack(alignment: .leading, spacing: 18) { HStack(alignment: .top, spacing: 22) { audioColumn; subtitleColumn }; adjustments.frame(width: 440, alignment: .leading) }
             VStack(alignment: .leading, spacing: 18) { audioColumn; subtitleColumn; adjustments }
         }
     }
@@ -663,21 +745,21 @@ struct TrackPanel: View {
             stepper("Mărime", icon: "textformat.size", value: "\(Int((pc.subScale * 100).rounded()))%", minus: "A−", plus: "A+",
                     canMinus: pc.subScale > PlayerController.sizes.first!, canPlus: pc.subScale < PlayerController.sizes.last!) { pc.changeSize($0) }
             stepper("Decalaj", icon: "clock", value: delayText, minus: "−0,5", plus: "+0,5", canMinus: pc.subDelayMs > -60_000, canPlus: pc.subDelayMs < 60_000) { pc.changeDelay($0) }
-            Text("+ înseamnă că subtitrarea apare mai târziu, − mai devreme. Decalajul se ține minte pentru acest serial. Subtitrările cu stil (ASS) își păstrează mărimea lor.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(pc.applyingSize ? "Se aplică noua mărime…" : "+ înseamnă că subtitrarea apare mai târziu, − mai devreme. Decalajul se ține minte pentru acest serial. Subtitrările cu stil (ASS) își păstrează mărimea lor.")
+                .font(.caption).foregroundStyle(pc.applyingSize ? Theme.accent : .secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
     func stepper(_ title: String, icon: String, value: String, minus: String, plus: String, canMinus: Bool, canPlus: Bool, change: @escaping (Int) -> Void) -> some View {
-        HStack(spacing: 10) {
-            Label(title, systemImage: icon).font(.subheadline.weight(.semibold)).frame(width: 96, alignment: .leading)
+        HStack(spacing: 8) {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold)).frame(width: 86, alignment: .leading)
             stepButton(minus, enabled: canMinus) { change(-1) }
-            Text(value).font(.body.monospacedDigit().bold()).frame(minWidth: 66)
+            Text(value).font(.body.monospacedDigit().bold()).frame(minWidth: 58)
             stepButton(plus, enabled: canPlus) { change(1) }
         }
     }
     func stepButton(_ text: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(text).font(.subheadline.weight(.heavy)).frame(minWidth: 52).padding(.vertical, 8).padding(.horizontal, 6)
+            Text(text).font(.subheadline.weight(.heavy)).frame(minWidth: 44).padding(.vertical, 8).padding(.horizontal, 6)
                 .background(.white.opacity(0.14), in: Capsule()).overlay(Capsule().stroke(.white.opacity(0.16)))
         }
         .buttonStyle(.plain)
@@ -686,7 +768,7 @@ struct TrackPanel: View {
     func column(_ title: String, icon: String, tracks: [Track], selected: Int32, empty: String, pick: @escaping (Int32) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(title, systemImage: icon).font(.subheadline.weight(.bold)).foregroundStyle(Theme.accent)
-            if tracks.isEmpty { Text(empty).font(.subheadline).foregroundStyle(.secondary) }
+            if tracks.isEmpty { Text(empty).font(.subheadline).foregroundStyle(.secondary) } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(tracks) { t in
@@ -704,9 +786,10 @@ struct TrackPanel: View {
                     }
                 }
             }
-            .frame(maxHeight: 200)
+            .frame(height: min(200, CGFloat(tracks.count) * 44))   // only as tall as the list, scrolls past 4–5 tracks
+            }
         }
-        .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -10,6 +10,7 @@ on:
       mode: { type: choice, options: [unsigned, simulator, device], default: unsigned }
       export_method: { type: choice, options: [development, release-testing], default: development }
       upload_testflight: { type: boolean, default: false }
+      screens: { type: string, default: "home detail player tracks upnext subsize subsize2", description: "simulator mode: demo screens to capture (subsize* run on iPhone only)" }
 jobs:
   build:
     runs-on: macos-15
@@ -40,6 +41,7 @@ jobs:
           cd build/Build/Products/Debug-iphonesimulator && zip -qr ../../../../Filmoteca-simulator.zip Filmoteca.app
       - name: Simulator launch smoke test (does the app start and stay up?)
         if: inputs.mode == 'simulator'
+        env: { SCREENS: "${{ inputs.screens }}" }
         run: |
           cd ios
           APP=build/Build/Products/Debug-iphonesimulator/Filmoteca.app
@@ -59,9 +61,12 @@ jobs:
           xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Filmoteca" OR eventMessage CONTAINS "Filmoteca"' | tail -80 || true
           # Screens with a fake library (launch argument -demoLibrary), printed as base64 so they can be reviewed from the log
           demo() {   # $1 = simulator udid, $2 = label
-            for screen in home detail player tracks upnext; do
+            # tiny clip with an embedded Romanian SRT track, for the subtitle-size screens
+            DATA=$(xcrun simctl get_app_container "$1" "$BID" data) && mkdir -p "$DATA/Documents" && cp ../tools/ci/fixtures/subsize.mkv "$DATA/Documents/" || true
+            for screen in $SCREENS; do
+              case "$2-$screen" in ipad-subsize*) continue;; esac
               xcrun simctl terminate "$1" "$BID" || true
-              xcrun simctl launch "$1" "$BID" -demoLibrary -demoScreen "$screen"
+              xcrun simctl launch "$1" "$BID" -demoLibrary -demoScreen "$screen" -hh.subScale 1
                 sleep 24
               echo "== demo $2 $screen running?"; xcrun simctl spawn "$1" launchctl list | grep -i filmoteca || echo "APP NOT RUNNING ($2 $screen)"
               xcrun simctl io "$1" screenshot "shot-$2-$screen.png"
