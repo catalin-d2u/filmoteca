@@ -30,8 +30,30 @@ jobs:
         run: |
           cd ios
           xcodebuild -project Filmoteca.xcodeproj -scheme Filmoteca -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
           cd build/Build/Products/Debug-iphonesimulator && zip -qr ../../../../Filmoteca-simulator.zip Filmoteca.app
+      - name: Simulator launch smoke test (does the app start and stay up?)
+        if: inputs.mode == 'simulator'
+        run: |
+          cd ios
+          APP=build/Build/Products/Debug-iphonesimulator/Filmoteca.app
+          echo "== bundle"; ls "$APP" "$APP/Frameworks" || true
+          echo "== dyld deps"; otool -L "$APP/Filmoteca" || true
+          echo "== Info.plist"; plutil -p "$APP/Info.plist" || true
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BID" > launch.log 2>&1 & )
+          sleep 25
+          xcrun simctl io "$UDID" screenshot sim-launch.png || true
+          echo "== console"; cat launch.log || true
+          echo "== running?"; xcrun simctl spawn "$UDID" launchctl list | grep -i filmoteca || echo "APP NOT RUNNING"
+          echo "== crash reports"; for f in ~/Library/Logs/DiagnosticReports/Filmoteca*; do [ -f "$f" ] && head -120 "$f"; done || true
+          xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Filmoteca" OR eventMessage CONTAINS "Filmoteca"' | tail -80 || true
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.mode == 'simulator'
+        with: { name: Filmoteca-sim-launch, path: "ios/sim-launch.png\nios/launch.log", if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         if: inputs.mode == 'simulator'
         with: { name: Filmoteca-simulator, path: ios/Filmoteca-simulator.zip }
@@ -45,6 +67,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
           APP=build/Build/Products/Release-iphoneos/Filmoteca.app
           test -d "$APP"
+          ls "$APP" "$APP/Frameworks"; otool -L "$APP/Filmoteca"; lipo -info "$APP/Frameworks/MobileVLCKit.framework/MobileVLCKit"
           rm -rf build/ipa && mkdir -p build/ipa/Payload && cp -R "$APP" build/ipa/Payload/
           (cd build/ipa && zip -qry ../../Filmoteca-unsigned.ipa Payload)
           ls -lh Filmoteca-unsigned.ipa
