@@ -98,7 +98,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     // ---- iPhone leg = this browser again (app restarted) ----
     await page.reload();
     await page.waitForSelector('.profile');
-    await page.click('[data-pid="' + A.profileId + '"]'); await page.waitForSelector('#b-scan');
+    await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
     await page.evaluate(function (k) { App.go('detail', { key: k }); }, keyPath);
     await page.waitForSelector('#d-resume', { timeout: 10000 });
     var resumeLabel = await page.textContent('#d-resume');
@@ -114,6 +114,61 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var bSess = new core.progress.ProgressSession({ store: tvStore }, B.profileId, item, 180000);
     var bStart = await bSess.start();
     step('profile B: same episode starts at 0', bStart.resumeMs === 0, String(bStart.resumeMs));
+    // ---- skip intro (chapters in the file), subtitle size and delay, next-episode countdown, intro marks ----
+    var capKey = await page.evaluate(function () { var t = Data.lib().shows.filter(function (s) { return s.title === 'Capitole'; })[0]; return t && t.key; });
+    assert.ok(capKey, 'Capitole show in library');
+    await page.evaluate(function (k) { App.go('detail', { key: k }); }, capKey);
+    await page.waitForSelector('[data-ep]');
+    var capIds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-ep]'), function (el) { return el.dataset.ep; }); });
+    await page.click('[data-ep="' + capIds[0] + '"]');
+    await page.waitForSelector('#skip-intro:not(.hidden)', { timeout: 30000 });
+    await page.screenshot({ path: path.join(shots, '08-skip-intro.png') });
+    var skipInfo = await page.evaluate(function () { return { t: document.getElementById('video').currentTime, text: document.getElementById('skip-intro').textContent }; });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime >= 19.5 && !v.seeking; }, null, { timeout: 10000 });
+    var afterSkip = await page.evaluate(function () { return document.getElementById('video').currentTime; });
+    step('skip intro: button shows during the "Opening" chapter and OK jumps to its end (00:00:20)', /Sari peste intro/.test(skipInfo.text) && skipInfo.t >= 5 && skipInfo.t < 20 && afterSkip >= 19.5 && afterSkip < 23,
+      'shown at ' + skipInfo.t.toFixed(1) + ' s, after OK ' + afterSkip.toFixed(1) + ' s');
+    await page.waitForFunction(function () { var t = document.querySelector('#video track'); return t && t.track.cues && t.track.cues.length > 30; }, null, { timeout: 15000 });
+    var cue0 = await page.evaluate(function () { return document.querySelector('#video track').track.cues[0].startTime; });
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    await page.click('[data-act="tracks"]');
+    await page.click('[data-adj="size"][data-d="1"]'); await page.click('[data-adj="size"][data-d="1"]');
+    await page.click('[data-adj="delay"][data-d="1"]'); await page.click('[data-adj="delay"][data-d="1"]');
+    await sleep(1200);
+    var adj = await page.evaluate(function () { var t = document.querySelector('#video track'); return { css: document.getElementById('sub-style').textContent, cue0: t && t.track.cues && t.track.cues.length ? t.track.cues[0].startTime : null, panel: document.querySelector('.panel').textContent }; });
+    await page.screenshot({ path: path.join(shots, '09-subtitle-size-delay.png') });
+    step('subtitles: A+ twice makes them 130% and +0,5 s twice shows them 1 s later', /font-size:60px/.test(adj.css) && adj.cue0 !== null && Math.abs(adj.cue0 - cue0 - 1) < 0.01 && /\+1,0 s/.test(adj.panel),
+      'cue 1 at ' + cue0 + ' s → ' + adj.cue0 + ' s; ' + adj.css.split('}')[0]);
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await page.evaluate(function () { document.getElementById('video').currentTime = 117; });
+    await page.waitForSelector('#upnext:not(.hidden)', { timeout: 15000 });
+    await sleep(2200);
+    await page.screenshot({ path: path.join(shots, '10-up-next.png') });
+    var card = await page.evaluate(function () { return { t: document.getElementById('video').currentTime, text: document.getElementById('upnext').textContent, buttons: document.querySelectorAll('#upnext .btn').length }; });
+    await page.waitForFunction(function (id) { return document.getElementById('upnext').classList.contains('hidden') && /S01E02/.test(document.getElementById('osd-sub').textContent); }, capIds[1], { timeout: 20000 });
+    var e1 = await core.store.Store.prototype.get.call(new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('checker')), core.progress.collectionFor(A.profileId), capIds[0]);
+    step('next episode: card at the "Ending" chapter with only "Redă acum", then E02 starts by itself and E01 counts as watched',
+      card.t >= 119.5 && card.t < 124 && card.buttons === 1 && /Redă acum/.test(card.text) && /Începe în/.test(card.text) && e1 && e1.watched === true,
+      'card at ' + card.t.toFixed(1) + ' s: "' + card.text.replace(/\s+/g, ' ').trim() + '"; E01 watched=' + (e1 && e1.watched) + ' (' + (e1 && e1.event) + ')');
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 1 && !v.paused; }, null, { timeout: 20000 });
+    await page.evaluate(function () { document.getElementById('video').currentTime = 30; });
+    await sleep(800);
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    await page.click('[data-act="marks"]'); await page.click('[data-m="introStart"]');
+    await sleep(6500);
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    await page.click('[data-act="marks"]');
+    await page.screenshot({ path: path.join(shots, '11-intro-marks.png') });
+    await page.click('[data-m="introEnd"]');
+    await sleep(1500);
+    var marksAll = await new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('checker')).getAll('marks');
+    var mk = Object.keys(marksAll).map(function (k) { return marksAll[k]; }).filter(function (r) { return r.titleKey === capKey; })[0];
+    var own = mk && mk.items && mk.items[capIds[1]];
+    step('intro marks: "Introul începe / se termină acum" saved on the share for the season', !!own && own.intro[0] >= 29000 && own.intro[0] < 32500 && own.intro[1] - own.intro[0] >= 5500 && mk.season === 1 && !!mk.intro,
+      own ? 'intro ' + own.intro.join('–') + ' ms, season ' + mk.season : JSON.stringify(Object.keys(marksAll)));
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await page.waitForSelector('#player.hidden', { state: 'attached' });
     // ---- old-session late update from the browser is refused ----
     await page.evaluate(function () { /* nothing */ });
     // ---- diagnostics: write probe across two "devices" ----

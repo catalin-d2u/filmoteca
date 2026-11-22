@@ -5,7 +5,8 @@
   'use strict';
   var HH = window.HH;
   var v, osd, menu, overlay, session, entry, profile, opts, state = {};
-  var SEEK_STEP = 10;
+  var SEEK_STEP = 10, SIZES = [0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2], DELAY_STEP = 500;
+  var autoChain = 0;   // episodes started by the countdown without a key press; after 3 the countdown waits for someone
 
   function $(id) { return document.getElementById(id); }
   function fmt(sec) { sec = Math.max(0, Math.floor(sec || 0)); var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60; return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s; }
@@ -21,7 +22,11 @@
   function open(e, p, o) {
     entry = e; profile = p; opts = o || {};
     state = { userSeekTarget: null, seekTimer: null, programmaticSeek: false, firstFrame: false, retryTimer: null, startWall: Date.now(), subs: [], subIndex: -1, overlayCues: null,
-      subToken: 0, userPickedSub: false, subPrefKey: 'hh.subPref.' + p.profileId + '.' + (e.titleKey || '') };
+      subToken: 0, userPickedSub: false, subPrefKey: 'hh.subPref.' + p.profileId + '.' + (e.titleKey || ''),
+      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, upnext: null, upnextDismissed: false, completed: false, markStart: null };
+    state.subDelayMs = Data.lsGet(state.delayKey, 0) || 0;
+    state.skip = Skips.forEntry(e, null, e.durationMs || 0);
+    applySubStyle(); hideSkip(); hideUpNext();
     v = $('video'); osd = $('osd'); menu = $('player-menu'); overlay = $('subs-overlay');
     if (!e.dlna || !e.dlna.url) { App.toast(T.notOnDlna); return Promise.resolve(false); }
     $('player').classList.remove('hidden'); $('screen').classList.add('hidden');
@@ -53,6 +58,7 @@
       if (!session || state.closing) return;
       if (v.duration && isFinite(v.duration)) session.durationMs = Math.round(v.duration * 1000);
       $('osd-dur').textContent = fmt(v.duration);
+      updateSkips();
       if (state.target > 0) { state.programmaticSeek = true; state.seekIssuedAt = Date.now(); v.currentTime = state.target; }
       var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
       listAudio(); scanInband();
@@ -81,12 +87,15 @@
       $('osd-progress').style.width = d ? (100 * (state.userSeekTarget !== null ? state.userSeekTarget : t) / d) + '%' : '0';
       try { if (v.buffered.length) $('osd-buffer').style.width = d ? (100 * v.buffered.end(v.buffered.length - 1) / d) + '%' : '0'; } catch (e2) { /* ignore */ }
       renderOverlay(t);
+      tickSkips(t);
     };
     v.onended = function () {
       if (!session || state.closing) return;
-      session.complete().catch(onSaveError);
+      if (!state.completed) { state.completed = true; session.complete().catch(onSaveError); }
+      hideSkip();
       var nx = HH.library.nextEpisode(Data.lib(), entry.itemId);
-      if (nx) showMenu('next', nx); else close();
+      if (!nx) return close();
+      if (!state.upnext) showUpNext(nx);   // dismissed during the credits: offer it again now
     };
     v.onerror = function () {
       var err = v.error, code = err ? err.code : 0;
@@ -101,7 +110,8 @@
   }
 
   // ---------- subtitles ----------
-  function clearTracks() { Array.prototype.slice.call(document.querySelectorAll('#video track')).forEach(function (t) { if (t.src && t.src.indexOf('blob:') === 0) URL.revokeObjectURL(t.src); t.remove(); }); }
+  // a removed <track> whose cue is on screen keeps showing it unless the track is disabled first
+  function clearTracks() { Array.prototype.slice.call(document.querySelectorAll('#video track')).forEach(function (t) { try { if (t.track) t.track.mode = 'disabled'; } catch (e) { /* ignore */ } if (t.src && t.src.indexOf('blob:') === 0) URL.revokeObjectURL(t.src); t.remove(); }); }
   function loadSubtitles() {
     var list = [];
     (entry.subs || []).forEach(function (s) { list.push({ label: s.label, lang: s.lang, format: s.format, kind: s.kind, flags: s.flags, src: 'smb', path: s.path }); });
@@ -110,6 +120,7 @@
     // Embedded tracks are probed for the panel. If the TV hands them to the app as text tracks, scanInband() makes them selectable.
     if (/matroska|webm|mkv/i.test(entry.dlna.mime || entry.path)) Luna.svc('probeUrl', { url: entry.dlna.url, size: entry.size }).then(function (pr) {
       state.probe = pr;
+      if (pr.chapters && pr.chapters.length) { state.chapters = pr.chapters; updateSkips(); Diag.log('info', 'Chapters: ' + pr.chapters.map(function (c) { return (c.name || '?') + ' ' + fmt(c.start / 1000); }).join(', ')); }
       if (state.subs.some(function (s) { return s.inband; })) return;
       (pr.tracks || []).filter(function (t) { return t.type === 'subtitle'; }).forEach(function (t) {
         state.subs.push({ label: (t.name || t.lang || 'und') + ' · ' + t.codec + ' · ' + (t.subKind === 'bitmap' ? T.bitmapSub : T.embeddedNotExposed), lang: HH.subtitles.langOf(t.lang), kind: t.subKind, embedded: true, disabled: true });
@@ -142,17 +153,20 @@
     Diag.log('ok', 'The TV exposes ' + added + ' embedded subtitle track(s) to the app');
     autoChooseSubtitle();
   }
+  /** With a delay set, the TV's own track stays hidden and the overlay draws its cues shifted. */
   function showInband(tr) {
     var tt = v.textTracks, mine = ourTracks(); if (!tt) return;
-    for (var i = 0; i < tt.length; i++) if (mine.indexOf(tt[i]) < 0) tt[i].mode = tt[i] === tr ? 'showing' : 'disabled';
+    state.inband = tr || null;
+    for (var i = 0; i < tt.length; i++) if (mine.indexOf(tt[i]) < 0) tt[i].mode = tt[i] === tr ? (offsetMs() ? 'hidden' : 'showing') : 'disabled';
   }
+  function offsetMs() { return (Data.settings.subtitleOffsetMs || 0) + (state.subDelayMs || 0); }
   function fetchBytes(s) {
     if (s.src === 'smb') return Luna.svc('shareRead', { cfg: Data.settings.share, path: s.path }).then(function (r) { return b64(r.base64); });
     return Luna.svc('fetchText', { url: s.url }).then(function (r) { return b64(r.base64); });
   }
   function b64(s) { var bin = atob(s), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
   function selectSubtitle(i, auto) {
-    clearTracks(); state.overlayCues = null; overlay.innerHTML = ''; state.subIndex = i; showInband(null);
+    clearTracks(); state.overlayCues = null; state.subConv = null; overlay.innerHTML = ''; state.subIndex = i; showInband(null);
     var token = ++state.subToken;
     if (!auto) { state.userPickedSub = true; Data.lsSet(state.subPrefKey, HH.subtitles.preference(i < 0 ? null : state.subs[i])); }
     if (i < 0) return;
@@ -160,31 +174,67 @@
     if (s.inband) { showInband(s.inband); return; }
     fetchBytes(s).then(function (bytes) {
       if (token !== state.subToken || !session) return;   // another track was picked meanwhile
-      var conv = HH.subtitles.convert(bytes, s.format, { lang: s.lang, offsetMs: Data.settings.subtitleOffsetMs || 0 });
+      var conv = HH.subtitles.convert(bytes, s.format, { lang: s.lang });
       Diag.log('info', 'Subtitle ' + s.label + ': ' + conv.cues.length + ' cues, ' + conv.encoding + (conv.plainFallback ? ', ' + T.plainFallback : ''));
       var useOverlay = Data.settings.subtitleRenderer === 'overlay' || (conv.styled && Data.settings.subtitleRenderer !== 'track');
       if (useOverlay) { state.overlayCues = conv; state.overlayStyles = conv.styles; return; }
-      var tr = document.createElement('track');
-      tr.kind = 'subtitles'; tr.label = s.label; tr.srclang = s.lang || 'und'; tr.default = true;
-      tr.src = URL.createObjectURL(new Blob([conv.vtt], { type: 'text/vtt' }));
-      v.appendChild(tr);
-      try { tr.track.mode = 'showing'; } catch (e) { /* ignore */ }
-      setTimeout(function () {
-        var n = tr.track && tr.track.cues ? tr.track.cues.length : 0;
-        Diag.log(n ? 'ok' : 'warn', 'WebVTT <track> attached: ' + n + ' cues loaded' + (n ? '' : ' – switching to overlay renderer'));
-        if (!n) { tr.track.mode = 'disabled'; state.overlayCues = conv; }
-      }, 2000);
+      state.subConv = conv; state.subTrackLabel = s;
+      attachTrack(conv, s, true);
     }).catch(function (e) { Diag.log('bad', 'Subtitle load failed: ' + e.message); });
   }
+  /** A WebVTT <track> built from the cues, shifted by the delay; built again when the delay changes. */
+  function attachTrack(conv, s, check) {
+    clearTracks();
+    var tr = document.createElement('track');
+    tr.kind = 'subtitles'; tr.label = s.label; tr.srclang = s.lang || 'und'; tr.default = true;
+    tr.src = URL.createObjectURL(new Blob([HH.subtitles.toVtt(conv.cues, { offsetMs: offsetMs() })], { type: 'text/vtt' }));
+    v.appendChild(tr);
+    try { tr.track.mode = 'showing'; } catch (e) { /* ignore */ }
+    if (check) setTimeout(function () {
+      if (state.subConv !== conv) return;
+      var n = tr.track && tr.track.cues ? tr.track.cues.length : 0;
+      Diag.log(n ? 'ok' : 'warn', 'WebVTT <track> attached: ' + n + ' cues loaded' + (n ? '' : ' – switching to overlay renderer'));
+      if (!n) { tr.track.mode = 'disabled'; state.subConv = null; state.overlayCues = conv; }
+    }, 2000);
+  }
+  // ---------- subtitle size and delay ----------
+  function subScale() { var x = Data.settings.subtitleScale || 1; return SIZES.indexOf(x) >= 0 ? x : 1; }
+  function applySubStyle() {
+    var st = $('sub-style'); if (!st) { st = document.createElement('style'); st.id = 'sub-style'; document.head.appendChild(st); }
+    var k = subScale();
+    st.textContent = '#video::cue{font-size:' + Math.round(46 * k) + 'px}#subs-overlay{font-size:' + Math.round(48 * k) + 'px}';
+  }
+  function changeSize(dir) {
+    var i = SIZES.indexOf(subScale()) + dir; if (i < 0 || i >= SIZES.length) return;
+    Data.settings.subtitleScale = SIZES[i]; Data.saveSettings(); applySubStyle();
+  }
+  var delayTimer = null;
+  function changeDelay(dir) {
+    state.subDelayMs = Math.max(-60000, Math.min(60000, (state.subDelayMs || 0) + dir * DELAY_STEP));
+    if (state.subDelayMs) Data.lsSet(state.delayKey, state.subDelayMs); else { try { localStorage.removeItem(state.delayKey); } catch (e) { /* ignore */ } }
+    clearTimeout(delayTimer);
+    delayTimer = setTimeout(function () {   // several presses in a row rebuild the track once
+      if (state.subConv && state.subTrackLabel) attachTrack(state.subConv, state.subTrackLabel, false);
+      if (state.inband) showInband(state.inband);
+      overlay.innerHTML = ''; renderOverlay(v.currentTime);
+    }, 350);
+  }
+  function fmtDelay(ms) { var x = (ms / 1000).toFixed(1).replace('.', ','); return (ms > 0 ? '+' : ms < 0 ? '' : '') + x.replace('-', '−') + ' s'; }
   function renderOverlay(t) {
+    if (state.inband && offsetMs() && !state.overlayCues) return renderInbandShifted(t);
     if (!state.overlayCues) return;
-    var cues = HH.subtitles.activeCues(state.overlayCues.cues, t * 1000), styles = state.overlayStyles || {};
+    var cues = HH.subtitles.activeCues(state.overlayCues.cues, t * 1000 - offsetMs()), styles = state.overlayStyles || {};
     var html = cues.map(function (c) {
       var st = styles[c.style] || {}, css = st.primary ? 'color:' + st.primary + ';' : '';
       if (st.bold) css += 'font-weight:700;';
       return '<span class="cue' + (c.top || st.alignment >= 7 ? ' top' : '') + '" style="' + css + '">' + safe(c.text) + '</span>';
     }).join('');
     if (overlay.innerHTML !== html) overlay.innerHTML = html;
+  }
+  function renderInbandShifted(t) {
+    var cl = state.inband.cues, tt = t - offsetMs() / 1000, out = [];
+    if (cl) for (var i = 0; i < cl.length; i++) if (cl[i].startTime <= tt && cl[i].endTime > tt) out.push('<span class="cue">' + safe(String(cl[i].text || '')) + '</span>');
+    var html = out.join(''); if (overlay.innerHTML !== html) overlay.innerHTML = html;
   }
   function safe(t) { return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/&lt;(\/?)(i|b|u)>/g, '<$1$2>').replace(/\n/g, '<br>'); }
 
@@ -201,28 +251,33 @@
   var osdTimer = null;
   function showOsd(autohide) {
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
-    osd.classList.remove('hidden');
+    var intro = HH.skips.inIntro(state.skip, v.currentTime * 1000);
+    osd.classList.remove('hidden'); hideSkip();
     var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId);
     $('osd-actions').innerHTML = [
+      intro ? '<span class="pill skip" data-f data-act="skip">' + Icon.x('skip') + ' ' + T.skipIntro + '</span>' : '',
       '<span class="rbtn" data-f data-act="back10">' + Icon.x('back10') + '</span>',
       '<span class="rbtn big" data-f data-act="toggle">' + Icon.x(v.paused ? 'play' : 'pause') + '</span>',
       '<span class="rbtn" data-f data-act="fwd10">' + Icon.x('fwd10') + '</span>',
       '<span class="gap"></span>',
       '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audio + ' și ' + T.subtitles.toLowerCase() + '</span>',
       '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',
+      '<span class="pill" data-f data-act="marks">' + Icon.x('flag') + ' ' + T.introMarks + '</span>',
       nx ? '<span class="pill" data-f data-act="next">' + Icon.x('next') + ' ' + T.next + '</span>' : ''
     ].join('');
     Nav.setLayer(osd);
-    Nav.focus($('osd-actions').querySelector('[data-act="' + (keep || 'toggle') + '"]') || $('osd-actions').querySelector('[data-act="toggle"]'));
+    Nav.focus($('osd-actions').querySelector('[data-act="' + (keep || (intro ? 'skip' : 'toggle')) + '"]') || $('osd-actions').querySelector('[data-act="toggle"]'));
     Array.prototype.forEach.call($('osd-actions').querySelectorAll('[data-act]'), function (b) { b.onclick = function () { act(b.dataset.act); }; });
     clearTimeout(osdTimer);
     if (autohide) osdTimer = setTimeout(hideOsd, 5000);
   }
-  function hideOsd() { osd.classList.add('hidden'); Nav.setLayer(document.getElementById('player')); }
+  function hideOsd() { osd.classList.add('hidden'); Nav.setLayer(document.getElementById('player')); if (v) tickSkips(v.currentTime); }
   function act(a) {
     if (a === 'toggle') { if (v.paused) { refreshThenPlay(); } else v.pause(); showOsd(true); }
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
     else if (a === 'tracks') { listAudio(); showMenu('tracks'); }
+    else if (a === 'skip') { skipIntro(); hideOsd(); }
+    else if (a === 'marks') showMenu('marks');
     else if (a === 'startover') { state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); v.play(); }
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
   }
@@ -252,16 +307,28 @@
       var subs = item(state.subIndex < 0, 'data-f data-k="s" data-i="-1" data-id="s-1"', T.off) + state.subs.map(function (s, i) {
         return s.disabled ? '<div class="item off"><span class="chk"></span>' + esc(s.label) + '</div>' : item(i === state.subIndex, 'data-f data-k="s" data-i="' + i + '" data-id="s' + i + '"', s.label);
       }).join('');
+      var adj = '<div class="adj"><span class="lbl">' + Icon.x('text') + ' ' + T.subSize + '</span><span class="rbtn sm" data-f data-adj="size" data-d="-1" data-id="size-1">A−</span>' +
+        '<span class="val">' + Math.round(subScale() * 100) + '%</span><span class="rbtn sm" data-f data-adj="size" data-d="1" data-id="size1">A+</span></div>' +
+        '<div class="adj"><span class="lbl">' + Icon.x('clock') + ' ' + T.subDelay + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="-1" data-id="delay-1">−0,5</span>' +
+        '<span class="val">' + fmtDelay(state.subDelayMs || 0) + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="1" data-id="delay1">+0,5</span></div>' +
+        '<div class="hint">' + T.subDelayHint + '</div>';
       html = '<div class="panel"><h2>' + T.audio + ' și ' + T.subtitles.toLowerCase() + '</h2><div class="cols"><div class="col"><h3>' + Icon.x('speaker') + ' ' + T.audio + '</h3><div class="list">' + audio + '</div></div>' +
-        '<div class="col"><h3>' + Icon.x('captions') + ' ' + T.subtitles + '</h3><div class="list">' + subs + '</div></div></div></div>';
+        '<div class="col"><h3>' + Icon.x('captions') + ' ' + T.subtitles + '</h3><div class="list">' + subs + '</div>' + adj + '</div></div></div>';
       menu.className = 'panel-wrap';
       focusSel = arg ? '[data-id="' + arg + '"]' : '.col:last-child .item.sel[data-f]';
-    } else if (kind === 'next') {
-      var m = Meta.get(arg.titleKey), ep = Meta.episode(arg), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
-      html = '<div class="upnext"><div class="still">' + (img ? Meta.img(img) : '') + '</div><div class="body"><div class="k">' + T.next + '</div>' +
-        '<div class="t">' + esc(HH.library.episodeLabel(arg) + ' · ' + Meta.episodeName(arg)) + '</div><div class="actions">' +
-        '<span class="btn play" data-f data-i="go">' + Icon.x('play') + ' Redă</span><span class="btn sec" data-f data-i="close">' + T.back + '</span></div></div></div>';
-      menu.className = 'upnext-wrap';
+    } else if (kind === 'marks') {
+      var now = v.currentTime * 1000, sk = state.skip || {}, own = Skips.marksFor(entry), mine = own && own.items && own.items[entry.itemId];
+      var src = { mark: 'marcat pe acest episod', chapters: 'din capitolele fișierului', aniskip: 'din AniSkip', season: 'marcat pe alt episod din sezon' };
+      var info = (sk.intro ? 'Intro: ' + fmt(sk.intro.start / 1000) + ' – ' + fmt(sk.intro.end / 1000) + ' (' + src[sk.intro.source] + ')' : 'Intro: necunoscut') + '<br>' +
+        (sk.credits ? 'Generic de final: ' + fmt(sk.credits.start / 1000) + ' (' + src[sk.credits.source] + ')' : 'Generic de final: necunoscut (cardul apare cu 20 s înainte de final)');
+      html = '<div class="panel marks"><h2>' + Icon.x('flag') + ' Intro și generic</h2><div class="hint">' + info + '</div><div class="list">' +
+        item(false, 'data-f data-m="introStart" data-id="m1"', 'Introul începe acum · ' + fmt(now / 1000)) +
+        (state.markStart !== null && now > state.markStart + 5000 ? item(false, 'data-f data-m="introEnd" data-id="m2"', 'Introul se termină acum · ' + fmt(now / 1000) + ' (început ' + fmt(state.markStart / 1000) + ')') : '') +
+        item(false, 'data-f data-m="credits" data-id="m3"', 'Genericul de final începe acum · ' + fmt(now / 1000)) +
+        (mine ? item(false, 'data-f data-m="clear" data-id="m4"', 'Șterge marcajele acestui episod') : '') +
+        '</div><div class="hint">Marchezi o dată și se folosește pentru tot sezonul, pe toate dispozitivele. Unde fișierul are capitole sau AniSkip știe timpii, nu trebuie să marchezi nimic.</div></div>';
+      menu.className = 'panel-wrap';
+      focusSel = state.markStart !== null ? '[data-m="introEnd"]' : null;
     }
     menu.innerHTML = html; menu.classList.remove('hidden'); hideOsd();
     Nav.setLayer(menu);
@@ -269,7 +336,9 @@
     Array.prototype.forEach.call(menu.querySelectorAll('[data-f]'), function (el) {
       el.onclick = function () {
         var i = el.dataset.i;
-        if (kind === 'next') { menu.classList.add('hidden'); if (i === 'go') return playNext(arg); return close(); }
+        if (kind === 'marks') return doMark(el.dataset.m);
+        if (el.dataset.adj === 'size') changeSize(+el.dataset.d);
+        if (el.dataset.adj === 'delay') changeDelay(+el.dataset.d);
         if (el.dataset.k === 's') selectSubtitle(+i);
         if (el.dataset.k === 'a') selectAudio(+i);
         showMenu('tracks', el.dataset.id);   // stays open, like on the iPhone; Back closes it
@@ -277,13 +346,78 @@
     });
   }
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
-  function playNext(nx) { var p = profile; stopSession().then(function () { menu.classList.add('hidden'); open(nx, p, { mode: 'resume', title: App.titleFor(nx) }); }); }
+  function playNext(nx) { var p = profile; hideUpNext(); stopSession().then(function () { menu.classList.add('hidden'); open(nx, p, { mode: 'resume', title: App.titleFor(nx) }); }); }
+
+  // ---------- intro and credits ----------
+  function durMs() { return v && v.duration && isFinite(v.duration) ? v.duration * 1000 : (entry && entry.durationMs) || 0; }
+  function updateSkips() { if (entry) state.skip = Skips.forEntry(entry, state.chapters, durMs()); }
+  function tickSkips(t) {
+    if (!entry || state.closing) return;
+    var ms = t * 1000, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
+    if (HH.skips.inIntro(state.skip, ms) && !osdOpen && !menuOpen && !state.upnext) showSkip(); else hideSkip();
+    var at = HH.skips.upNextAt(state.skip, durMs()), nx;
+    if (at === null || v.seeking || state.userSeekTarget !== null) return;
+    if (ms < at - 2000) { if (state.upnext && !v.ended) hideUpNext(); state.upnextDismissed = false; return; }   // seeked back before the credits
+    if (ms >= at && !state.upnext && !state.upnextDismissed && (nx = HH.library.nextEpisode(Data.lib(), entry.itemId))) showUpNext(nx);
+  }
+  function showSkip() {
+    var b = $('skip-intro'); if (!b.classList.contains('hidden')) return;
+    b.innerHTML = Icon.x('skip') + ' ' + T.skipIntro; b.onclick = skipIntro; b.classList.remove('hidden');
+  }
+  function hideSkip() { var b = $('skip-intro'); if (b) b.classList.add('hidden'); }
+  function skipIntro() {
+    if (!state.skip || !state.skip.intro) return;
+    hideSkip(); v.currentTime = state.skip.intro.end / 1000;   // 'seeked' saves the new position
+  }
+  /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
+  function showUpNext(nx) {
+    hideSkip();
+    var wait = autoChain < 3, card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
+    state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null, auto: wait };
+    card.innerHTML = (img ? '<div class="still">' + Meta.img(img) + '</div>' : '') + '<div class="body"><div class="k">' + T.next + '</div>' +
+      '<div class="t">' + esc(HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div>' +
+      '<span class="btn play focus" id="upnext-go"><span class="fill"></span><span class="lbl">' + Icon.x('play') + ' ' + T.playNow + '</span></span>' +
+      (wait ? '<div class="cd">' + T.startsIn + ' <b id="upnext-left">' + HH.skips.COUNTDOWN_S + '</b> s</div>' : '') + '</div>';
+    card.classList.remove('hidden');
+    $('upnext-go').onclick = function () { upNextGo(false); };
+    if (!wait) return;
+    var fill = card.querySelector('.fill'), N = HH.skips.COUNTDOWN_S;
+    function grow(left) { fill.style.width = (100 * (N - left + 1) / N) + '%'; }   // the bar fills during the coming second
+    fill.style.transition = 'width 1s linear';
+    setTimeout(function () { if (!v.paused || v.ended) grow(N); }, 30);
+    state.upnext.timer = setInterval(function () {
+      var u = state.upnext; if (!u) return;
+      if (v.paused && !v.ended) return;   // paused: the countdown waits too
+      u.left--; var el = $('upnext-left'); if (el) el.textContent = String(Math.max(0, u.left));
+      if (u.left <= 0) upNextGo(true); else grow(u.left);
+    }, 1000);
+  }
+  function hideUpNext() {
+    var u = state.upnext; if (u && u.timer) clearInterval(u.timer);
+    state.upnext = null; var c = $('upnext'); if (c) { c.classList.add('hidden'); c.innerHTML = ''; }
+  }
+  function upNextGo(auto) {
+    var u = state.upnext; if (!u || state.closing) return;
+    autoChain = auto ? autoChain + 1 : 0;
+    var nx = u.nx; hideUpNext();
+    var done = state.completed ? Promise.resolve() : (state.completed = true, session.complete().catch(function () {}));   // credits count as watched
+    done.then(function () { playNext(nx); });
+  }
+  function doMark(what) {
+    var now = v.currentTime * 1000, d = durMs(), msg;
+    if (what === 'introStart') { state.markStart = now; msg = 'Început intro marcat la ' + fmt(now / 1000) + '. Când se termină introul, deschide din nou „Intro”.'; }
+    else if (what === 'introEnd') { Skips.mark(entry, 'intro', [state.markStart, now], d); msg = 'Intro marcat: ' + fmt(state.markStart / 1000) + ' – ' + fmt(now / 1000) + ', pentru tot sezonul'; state.markStart = null; }
+    else if (what === 'credits') { Skips.mark(entry, 'credits', now, d); msg = 'Generic de final marcat la ' + fmt(now / 1000) + ', pentru tot sezonul'; }
+    else if (what === 'clear') { Skips.mark(entry, 'clear', null, d); msg = 'Marcajele acestui episod au fost șterse'; state.markStart = null; }
+    updateSkips(); menu.classList.add('hidden'); hideOsd(); App.toast(msg);
+  }
 
   function stopSession() {
     if (state.closing) return state.closingPromise || Promise.resolve();
     state.closing = true;
     var pos = v && !isNaN(v.currentTime) ? v.currentTime * 1000 : 0;
-    var p = session && state.firstFrame && !v.ended ? session.stop(pos).catch(function () {}) : Promise.resolve();
+    var p = session && state.firstFrame && !v.ended && !state.completed ? session.stop(pos).catch(function () {}) : Promise.resolve();
+    hideSkip(); hideUpNext();
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
     return p;
   }
@@ -300,6 +434,13 @@
     if ($('player').classList.contains('hidden')) return false;
     if (state.closing) return true;
     var k = e.keyCode, K = Nav.KEY, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
+    autoChain = 0;   // someone is watching
+    if (state.upnext && !menuOpen && !osdOpen) {
+      if (k === K.OK) { upNextGo(false); return true; }
+      if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) { hideUpNext(); state.upnextDismissed = true; if (v.ended) close(); return true; }
+      if (k === K.UP || k === K.DOWN || k === K.LEFT || k === K.RIGHT) return true;
+    }
+    if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipIntro(); return true; }
     if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) {
       if (menuOpen) { menu.classList.add('hidden'); showOsd(true); } else if (osdOpen) hideOsd(); else close();
       return true;
@@ -322,5 +463,6 @@
   });
   window.addEventListener('beforeunload', function () { if (session && v) session.background(v.currentTime * 1000).catch(function () {}); });
 
-  window.Player = { open: open, close: close, onKey: onKey, isOpen: function () { return !$('player').classList.contains('hidden'); }, fmt: fmt, session: function () { return session; } };
+  window.Player = { open: open, close: close, onKey: onKey, isOpen: function () { return !$('player').classList.contains('hidden'); }, fmt: fmt, session: function () { return session; },
+    preview: { skip: showSkip, upNext: showUpNext, hide: function () { hideSkip(); hideUpNext(); } } };   // for the demo screenshots (tools/dev/tv-demo.js)
 })();

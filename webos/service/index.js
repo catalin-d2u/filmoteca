@@ -7,7 +7,7 @@ try { core = require('./core'); } catch (e) { core = require('../../core/src'); 
 var httpx = require('./lib/http');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.2.0';
+var VERSION = '0.3.0';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -53,17 +53,24 @@ var handlers = {
 
   /** Container/track probe of an HTTP media URL (MKV/WebM only; other containers report container type). */
   probeUrl: function (p) {
+    var size = num(p.size, Infinity);
     return httpx.getRange(p.url, 0, 262143).then(function (r) {
       var b = new Uint8Array(r.bytes), res = core.mkv.probe(b);
-      if (res.needOffset && res.needOffset < num(p.size, Infinity)) {
-        return httpx.getRange(p.url, res.needOffset, res.needOffset + 262143).then(function (r2) {
+      if (!res.container) { res.container = sniff(b); return res; }
+      var more = Promise.resolve();
+      if (res.needOffset && res.needOffset < size) {
+        more = httpx.getRange(p.url, res.needOffset, res.needOffset + 262143).then(function (r2) {
           var t = core.mkv.probe(new Uint8Array(r2.bytes), { tracksOnly: true });
           res.tracks = t.tracks; res.complete = t.complete; res.note = 'Tracks read at offset ' + res.needOffset + ' (from SeekHead)';
-          return res;
         });
       }
-      if (!res.container) res.container = sniff(b);
-      return res;
+      // chapters (for "Sari peste intro"): often stored after the fonts of anime releases, so read them where SeekHead says
+      return more.then(function () {
+        if (res.chapters || !res.chaptersOffset || res.chaptersOffset >= size) return res;
+        return httpx.getRange(p.url, res.chaptersOffset, res.chaptersOffset + 65535).then(function (r3) {
+          res.chapters = core.mkv.probe(new Uint8Array(r3.bytes), { chaptersOnly: true }).chapters; return res;
+        }, function () { return res; });
+      });
     });
   },
 
@@ -79,6 +86,25 @@ var handlers = {
     var t = { title: String(p.title || ''), year: num(p.year, 0) || null, kind: String(p.kind || 'movie') };
     if (!t.title) throw new Error('title required');
     return core.meta.fetchTitle(t, getJson).then(function (m) { if (!m) throw new Error('metadata services unreachable'); return { meta: m }; });
+  },
+
+  /** Intro and ending times from AniSkip (free, no key) for several episodes of one anime. Called in the background for
+   *  every episode in the library, not when one is played, so the service never learns what is being watched.
+   *  Answers {found: {n: [[type, startMs, endMs, lengthMs], ...]}}; episodes that could not be asked are left out. */
+  aniskip: function (p) {
+    var malId = num(p.malId, 0), eps = (p.episodes || []).map(Number).filter(function (n) { return n > 0 && n < 5000; }).slice(0, 40);
+    if (!malId) throw new Error('malId required');
+    var found = {}, failures = 0;
+    return eps.reduce(function (pr, n) {
+      return pr.then(function () {
+        if (failures >= 3) return null;
+        return getJson(core.skips.aniskipUrl(malId, n)).then(function (o) { found[n] = core.skips.parseAniskip(o); }, function () { failures++; })
+          .then(function () { return new Promise(function (r) { setTimeout(r, 120); }); });
+      });
+    }, Promise.resolve()).then(function () {
+      if (failures >= 3 && !Object.keys(found).length) throw new Error('AniSkip unreachable');
+      return { found: found };
+    });
   },
 
   // ---------- share (SMB2 / FTP) ----------
@@ -120,7 +146,7 @@ var handlers = {
   }
 };
 function getJson(url, body) {
-  var headers = { 'User-Agent': 'Filmoteca/0.2 (personal home media player)', Accept: 'application/json' };
+  var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' };
   if (body) headers['Content-Type'] = 'application/json';
   return httpx.request(body ? 'POST' : 'GET', url, headers, body || null, { maxBytes: 8 * 1024 * 1024, timeout: 15000 }).then(function (r) {
     if (r.status === 404) return null;

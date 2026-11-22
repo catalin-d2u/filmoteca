@@ -11,8 +11,8 @@
   var RETRY_NONE_MS = 3 * 86400000;
 
   function newMeta(source, now) {
-    return { v: 1, source: source, sourceId: null, name: null, year: null, overview: null, genres: [], poster: null, backdrop: null,
-      isAnime: false, episodes: {}, absoluteOrder: [], link: null, fetchedAt: now || Date.now() };
+    return { v: 2, source: source, sourceId: null, name: null, year: null, overview: null, genres: [], poster: null, backdrop: null,
+      isAnime: false, episodes: {}, absoluteOrder: [], link: null, malId: null, episodeCount: null, fetchedAt: now || Date.now() };
   }
   function stripHtml(s) {
     if (!s) return null;
@@ -61,6 +61,7 @@
     m.sourceId = String(media.id); m.name = t.english || t.romaji || null; m.year = (media.startDate && media.startDate.year) || null;
     m.overview = stripHtml(media.description); m.genres = media.genres || []; m.isAnime = true;
     m.poster = (media.coverImage && media.coverImage.extraLarge) || null; m.backdrop = media.bannerImage || null; m.link = media.siteUrl || null;
+    m.malId = typeof media.idMal === 'number' ? media.idMal : null; m.episodeCount = typeof media.episodes === 'number' ? media.episodes : null;
     return m;
   }
   function fromItunes(results, q, y, now) {
@@ -83,7 +84,7 @@
   }
   function wikiPath(s) { return encodeURIComponent(s.replace(/ /g, '_')).replace(/%28/g, '(').replace(/%29/g, ')').replace(/%27/g, "'"); }
 
-  var ANILIST_QUERY = 'query($s:String,$y:Int){Media(search:$s,type:ANIME,seasonYear:$y){id siteUrl title{romaji english} coverImage{extraLarge} bannerImage description(asHtml:false) genres startDate{year}}}';
+  var ANILIST_QUERY = 'query($s:String,$y:Int){Media(search:$s,type:ANIME,seasonYear:$y){id idMal episodes siteUrl title{romaji english} coverImage{extraLarge} bannerImage description(asHtml:false) genres startDate{year}}}';
 
   /**
    * Looks a library title up. getJson(url, postBody) resolves the parsed JSON, or null for 404, and rejects
@@ -126,7 +127,12 @@
     else if (t.kind === 'anime') chain = firstOf([
       function () { return anilist(y).then(function (m) { if (!m) return null; return tvmaze(null, false).then(function (tv) { if (tv) { m.episodes = tv.episodes; m.absoluteOrder = tv.absoluteOrder; } return m; }, function () { return m; }); }); },
       function () { return tvmaze(y, true).then(function (m) { if (m) m.isAnime = true; return m; }); }]);
-    else chain = firstOf([function () { return tvmaze(y, true); }, function () { return anilist(y); }]);
+    else chain = firstOf([function () { return tvmaze(y, true).then(withMal); }, function () { return anilist(y); }]);
+    // series that TVmaze calls anime also get their MyAnimeList id (for AniSkip intro times)
+    function withMal(m) {
+      if (!m || !m.isAnime || m.malId) return m;
+      return anilist(m.year || y).then(function (a) { if (a) { m.malId = a.malId; m.episodeCount = a.episodeCount; } return m; }, function () { return m; });
+    }
     return chain.then(function (m) { return m || newMeta('none', now); }, function () { return null; });
   }
 
@@ -141,8 +147,10 @@
     for (var k in m) if (r[k] !== undefined && r[k] !== null) m[k] = r[k];
     return m;
   }
-  /** Titles to look up: never seen, or "nothing found" more than three days ago. */
-  function needsLookup(m, now) { return !m || (m.source === 'none' && (now || Date.now()) - m.fetchedAt > RETRY_NONE_MS); }
+  /** Titles to look up: never seen, "nothing found" more than three days ago, or anime looked up before MAL ids were kept. */
+  function needsLookup(m, now) {
+    return !m || (m.source === 'none' && (now || Date.now()) - m.fetchedAt > RETRY_NONE_MS) || (m.isAnime && !m.malId && (m.v || 1) < 2);
+  }
   function usable(m) { return m && m.source !== 'none' ? m : null; }
   /** Episode data for a library entry: by season and number, else by absolute number (anime). */
   function episodeFor(m, entry) {

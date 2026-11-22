@@ -68,6 +68,11 @@ var FILES = [
   await sleep(400); await shot('tv-player');
   await page.evaluate(function () { document.querySelector('[data-act="tracks"]').click(); });
   await sleep(600); await shot('tv-player-tracks');
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await sleep(300);
+  await page.evaluate(function () { Player.preview.skip(); });
+  await sleep(400); await shot('tv-skip-intro');
+  await page.evaluate(function () { Player.preview.hide(); Player.preview.upNext(Data.lib().byItem.f1_demo1); });
+  await sleep(2500); await shot('tv-up-next');
   await browser.close(); dev.close();
   if (process.env.HH_PRINT) shots.forEach(function (s) { console.log('=====BEGIN ' + s[0]); console.log(fs.readFileSync(s[1]).toString('base64').replace(/.{1,76}/g, '$&\n').trim()); console.log('=====END'); });
   console.log('screenshots in ' + out);

@@ -153,3 +153,22 @@ p, .muted { color: var(--muted); }
 .panel [data-f].focus { transform: none; }
 .ep.focus { transform: scale(1.02); }
 .panel .list { padding: 4px 8px; margin: 0 -8px; }
+/* skip intro, next-episode countdown, subtitle size/delay, intro marks */
+.skipbtn { position: absolute; right: 96px; bottom: 140px; z-index: 15; display: inline-flex; align-items: center; gap: 14px; padding: 22px 40px; border-radius: 10px;
+  background: #fff; color: #000; font-size: 32px; font-weight: 800; box-shadow: 0 0 0 5px rgba(245,181,68,.6), 0 14px 40px rgba(0,0,0,.65); }
+.skipbtn .ico { font-size: 30px; }
+.pill.skip { background: #fff; color: #000; }
+.upnext .btn.play { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 12px; margin: 0; border: 3px solid var(--accent); }
+.upnext .btn .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(245,181,68,.55); }
+.upnext .btn .lbl { position: relative; display: inline-flex; align-items: center; gap: 12px; }
+.upnext .cd { margin-top: 18px; font-size: 25px; color: #c8cdd8; }
+.upnext .cd b { color: #fff; font-size: 30px; }
+.adj { display: flex; align-items: center; gap: 16px; margin-top: 16px; font-size: 28px; }
+.adj .lbl { width: 190px; display: inline-flex; align-items: center; gap: 12px; color: #dfe4ee; }
+.adj .val { min-width: 120px; text-align: center; font-weight: 800; }
+.rbtn.sm { width: auto; min-width: 104px; height: 62px; border-radius: 31px; padding: 0 18px; font-size: 26px; font-weight: 800; }
+.panel .hint { color: var(--muted); font-size: 23px; line-height: 1.4; margin: 12px 0 4px; }
+.panel .col:last-child .list { max-height: 400px; }
+.panel.marks { width: 1100px; }
+.panel.marks h2 { display: flex; align-items: center; gap: 14px; }
+.panel.marks .list { margin: 18px -8px; }

@@ -178,7 +178,7 @@
       document.getElementById('b-diag').onclick = function () { go('diag'); };
       document.getElementById('b-scan').onclick = function () {
         var b = document.getElementById('b-scan'); b.textContent = T.scanning;
-        Data.scan(function (m) { b.textContent = m; }).then(function (c) { toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB'); redraw(); Meta.ensure(Data.lib()); },
+        Data.scan(function (m) { b.textContent = m; }).then(function (c) { toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB'); redraw(); Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); }); },
           function (e) { toast('Scanare eșuată: ' + e.message, 6000); Diag.log('bad', 'scan failed: ' + e.message); b.textContent = T.rescan; });
       };
     }
@@ -203,7 +203,7 @@
     function redraw() { var top = stack[stack.length - 1]; if (top.name === 'home' && !Player.isOpen()) { Nav.remember('home'); draw(); Nav.restore('home'); } }
     homeRedraw = redraw;
     draw();
-    Meta.ensure(lib);
+    Meta.ensure(lib).then(function () { return Skips.prefetch(lib); });
     Data.progressFor(profile.profileId).then(function (p) { progress = p; redraw(); });
   };
 

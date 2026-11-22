@@ -14,7 +14,11 @@
     check: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
     back: 'M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z',
     refresh: 'M17.6 6.4A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4z',
-    speaker: 'M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z'
+    speaker: 'M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z',
+    skip: 'M4 5l8 7-8 7zM12 5l8 7-8 7z',
+    flag: 'M5 3h2v18H5zM8 4h11l-2.5 4L19 12H8z',
+    text: 'M3 5h12v3h-4.5v11h-3V8H3zm11 6h8v2.5h-2.6V19h-2.8v-5.5H14z',
+    clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 3v6l5 3 1-1.7-4-2.3V7z'
   };
   function x(name) {
     var extra = name === 'back10' || name === 'fwd10' ? '<text x="12" y="16.2" font-size="7" font-weight="700" text-anchor="middle" font-family="Arial">10</text>' : '';

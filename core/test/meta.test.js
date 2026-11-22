@@ -20,7 +20,7 @@ test('TVmaze: show, main background and episodes in broadcast order', function (
   assert.deepStrictEqual(m.absoluteOrder, ['s1e1', 's1e2', 's2e1']);
   assert.strictEqual(m.episodes.s1e1.still, 'https://static.tvmaze.com/e1.jpg');
   // record keys match the iOS TitleMeta fields, so both apps read each other's lookups
-  assert.deepStrictEqual(Object.keys(m).sort(), ['absoluteOrder', 'backdrop', 'episodes', 'fetchedAt', 'genres', 'isAnime', 'link', 'name', 'overview', 'poster', 'source', 'sourceId', 'v', 'year']);
+  assert.deepStrictEqual(Object.keys(m).sort(), ['absoluteOrder', 'backdrop', 'episodeCount', 'episodes', 'fetchedAt', 'genres', 'isAnime', 'link', 'malId', 'name', 'overview', 'poster', 'source', 'sourceId', 'v', 'year']);
 });
 
 test('episode lookup by season/number and by absolute number', function () {
@@ -36,8 +36,11 @@ test('iTunes, AniList and Wikipedia parsers', function () {
     { trackName: 'Inception 2', releaseDate: '2030-01-01', artworkUrl100: 'z' }], 'Inception', 2010, 1);
   assert.strictEqual(it.poster, 'https://is1.mzstatic.com/a/600x900bb.jpg'); assert.deepStrictEqual(it.genres, ['Thriller']);
   assert.strictEqual(M.fromItunes([], 'x', null, 1), null);
-  var al = M.fromAnilist({ id: 6702, title: { romaji: 'Fairy Tail', english: null }, coverImage: { extraLarge: 'c.jpg' }, bannerImage: 'b.jpg', description: 'A<br>B', genres: ['Action'], startDate: { year: 2009 } }, 1);
+  var al = M.fromAnilist({ id: 6702, idMal: 6702, episodes: 175, title: { romaji: 'Fairy Tail', english: null }, coverImage: { extraLarge: 'c.jpg' }, bannerImage: 'b.jpg', description: 'A<br>B', genres: ['Action'], startDate: { year: 2009 } }, 1);
   assert.strictEqual(al.name, 'Fairy Tail'); assert.strictEqual(al.overview, 'A\nB'); assert.strictEqual(al.isAnime, true);
+  assert.strictEqual(al.malId, 6702); assert.strictEqual(al.episodeCount, 175);
+  assert.strictEqual(M.needsLookup({ v: 1, source: 'tvmaze', isAnime: true, malId: null, fetchedAt: 1 }, 2), true, 'anime from before MAL ids is looked up once more');
+  assert.strictEqual(M.needsLookup({ v: 2, source: 'tvmaze', isAnime: true, malId: null, fetchedAt: 1 }, 2), false);
   assert.strictEqual(M.fromWikipedia({ type: 'disambiguation' }, null, 1), null);
   assert.strictEqual(M.fromWikipedia({ type: 'standard', title: 'Monster (2004 film)', extract: 'x', originalimage: { source: 'w.jpg' } }, 2004, 1).name, 'Monster');
 });

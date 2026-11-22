@@ -7,8 +7,11 @@
     Tracks: 0x1654ae6b, TrackEntry: 0xae, TrackNumber: 0xd7, TrackType: 0x83, CodecID: 0x86, CodecPrivate: 0x63a2, Language: 0x22b59c,
     LanguageBCP47: 0x22b59d, Name: 0x536e, FlagDefault: 0x88, FlagForced: 0x55aa, Video: 0xe0, PixelWidth: 0xb0, PixelHeight: 0xba,
     Colour: 0x55b0, BitsPerChannel: 0x55b2, Transfer: 0x55ba, Audio: 0xe1, Channels: 0x9f, BitDepth: 0x6264,
-    BlockAdditionMapping: 0x41e4, BlockAddIDType: 0x41e7, Cluster: 0x1f43b675, DocType: 0x4282 };
-  var MASTER = [IDS.Segment, IDS.SeekHead, IDS.Seek, IDS.Tracks, IDS.TrackEntry, IDS.Video, IDS.Colour, IDS.Audio, IDS.BlockAdditionMapping, IDS.EBML];
+    BlockAdditionMapping: 0x41e4, BlockAddIDType: 0x41e7, Cluster: 0x1f43b675, DocType: 0x4282,
+    Chapters: 0x1043a770, EditionEntry: 0x45b9, ChapterAtom: 0xb6, ChapterTimeStart: 0x91, ChapterTimeEnd: 0x92, ChapterFlagHidden: 0x98,
+    ChapterDisplay: 0x80, ChapString: 0x85 };
+  var MASTER = [IDS.Segment, IDS.SeekHead, IDS.Seek, IDS.Tracks, IDS.TrackEntry, IDS.Video, IDS.Colour, IDS.Audio, IDS.BlockAdditionMapping, IDS.EBML,
+    IDS.Chapters, IDS.EditionEntry, IDS.ChapterAtom, IDS.ChapterDisplay];
 
   function readVint(b, o, keepMarker) {
     var first = b[o]; if (first === undefined) return null;
@@ -44,12 +47,14 @@
 
   /**
    * probe(bytes) -> {container, docType, tracks:[...], complete, needOffset?}
-   * If Tracks lies beyond the bytes given, needOffset tells the caller where to read next (from SeekHead).
+   * If Tracks lies beyond the bytes given, needOffset tells the caller where to read next (from SeekHead);
+   * chaptersOffset does the same for the chapter list (chapters: [{start, end, name}] in ms, first edition only).
    */
   function probe(b, opts) {
-    var tracksOnly = opts && opts.tracksOnly;
+    var tracksOnly = opts && (opts.tracksOnly || opts.chaptersOnly);
     if (!tracksOnly && uint(b, 0, 4) !== IDS.EBML) return { container: null, error: 'not EBML' };
-    var res = { container: 'matroska', docType: null, tracks: [], complete: false }, cur = null, sub = null, segStart = null, tracksPos = null, seek = null;
+    var res = { container: 'matroska', docType: null, tracks: [], complete: false, chapters: null }, cur = null, sub = null, segStart = null, tracksPos = null, seek = null;
+    var chaptersPos = null, editions = 0, chap = null;
     walk(b, 0, b.length, function (id, ds, size) {
       switch (id) {
         case IDS.EBML: return true;
@@ -58,7 +63,15 @@
         case IDS.SeekHead: case IDS.Tracks: if (id === IDS.Tracks) res.complete = ds + size <= b.length; return true;
         case IDS.Seek: seek = {}; return true;
         case IDS.SeekID: seek.id = uint(b, ds, size); return false;
-        case IDS.SeekPosition: seek.pos = uint(b, ds, size); if (seek.id === IDS.Tracks) tracksPos = seek.pos; return false;
+        case IDS.SeekPosition: seek.pos = uint(b, ds, size); if (seek.id === IDS.Tracks) tracksPos = seek.pos; if (seek.id === IDS.Chapters) chaptersPos = seek.pos; return false;
+        case IDS.Chapters: res.chapters = res.chapters || []; return true;
+        case IDS.EditionEntry: editions++; return editions === 1;
+        case IDS.ChapterAtom: chap = { start: 0, end: null, name: null, hidden: false }; res.chapters.push(chap); return true;
+        case IDS.ChapterTimeStart: if (chap) chap.start = Math.round(uint(b, ds, size) / 1e6); return false;
+        case IDS.ChapterTimeEnd: if (chap) chap.end = Math.round(uint(b, ds, size) / 1e6); return false;
+        case IDS.ChapterFlagHidden: if (chap) chap.hidden = !!uint(b, ds, size); return false;
+        case IDS.ChapterDisplay: return true;
+        case IDS.ChapString: if (chap && !chap.name) chap.name = str(b, ds, size); return false;
         case IDS.TrackEntry: cur = { number: null, type: null, codecId: null, lang: 'und', name: null, default: true, forced: false }; res.tracks.push(cur); return true;
         case IDS.TrackNumber: cur.number = uint(b, ds, size); return false;
         case IDS.TrackType: var t = uint(b, ds, size); cur.type = t === 1 ? 'video' : t === 2 ? 'audio' : t === 17 ? 'subtitle' : 'other'; return false;
@@ -89,6 +102,8 @@
       if (t.dolbyVision) t.hdr = 'Dolby Vision' + (t.hdr ? ' + ' + t.hdr : '');
     });
     if (!res.tracks.length && tracksPos !== null && segStart !== null) res.needOffset = segStart + tracksPos;
+    if (res.chapters) res.chapters = res.chapters.filter(function (c) { return !c.hidden; }).map(function (c) { return { start: c.start, end: c.end, name: c.name }; });
+    else if (chaptersPos !== null && segStart !== null) res.chaptersOffset = segStart + chaptersPos;
     return res;
   }
   var api = { probe: probe, readVint: readVint, CODEC_NAMES: CODEC_NAMES };
