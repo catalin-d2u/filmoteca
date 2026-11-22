@@ -29,15 +29,16 @@ Notă de siguranță: Sideloadly îți cere Apple ID-ul și parola ca să semnez
 
 ## 3. Pregătește fiecare iPhone/iPad (o singură dată)
 
-1. Conectează dispozitivul prin cablu la laptop, deblochează-l și apasă **Ai încredere în acest computer**.
-2. Pe dispozitiv: **Configurări → Confidențialitate și securitate → Mod dezvoltator** → activează → dispozitivul repornește → confirmă **Activează**. Apple cere asta din iOS 16 pentru aplicațiile instalate în afara App Store.
+1. Conectează dispozitivul prin cablu la laptop, deblochează-l și apasă **Ai încredere în acest computer** (în engleză: **Trust**, apoi codul telefonului).
+2. Pe dispozitiv: **Configurări → Confidențialitate și securitate → Mod dezvoltator** (în engleză: **Settings → Privacy & Security → Developer Mode**, jos de tot) → activează → dispozitivul repornește (**Restart**) → confirmă **Activează** (**Turn On**). Apple cere asta din iOS 16 pentru aplicațiile instalate în afara App Store.
+   Dacă opțiunea nu apare, fă întâi pasul 4: iOS o afișează abia după prima instalare cu Sideloadly.
 
 ## 4. Instalează
 
 1. Deschide Sideloadly. Dispozitivul apare sus. Trage `Filmoteca-unsigned.ipa` în fereastră.
 2. Scrie Apple ID-ul la **Apple account** și apasă **Start**. La cerere, introdu parola și codul de verificare în doi pași.
-3. Pe dispozitiv: **Configurări → General → VPN și gestionare dispozitiv** → atinge adresa ta de e-mail → **Ai încredere**.
-4. Deschide **Filmoteca**. La întrebarea despre **rețeaua locală**, apasă **Permite**. Fără ea, aplicația nu vede routerul.
+3. Pe dispozitiv: **Configurări → General → VPN și gestionare dispozitiv** (**Settings → General → VPN & Device Management**) → atinge adresa ta de e-mail → **Ai încredere** (**Trust**).
+4. Deschide **Filmoteca**. La întrebarea despre **rețeaua locală** (**Local Network**), apasă **Permite** (**Allow**). Fără ea, aplicația nu vede routerul.
 5. Configurează folderul partajat (ghid, pasul 7). URL-ul DLNA poate rămâne gol, pentru că se preia de la televizor.
 
 Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
@@ -55,4 +56,4 @@ Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
 | „maximum App ID limit” | ai atins 10 ID-uri în 7 zile; aștepți sau folosești alt Apple ID |
 | „only have 3 sideloaded apps” | șterge o altă aplicație instalată prin Sideloadly |
 | Aplicația nu pornește după o săptămână | semnătura a expirat; refaci pasul 4 |
-| Aplicația nu vede routerul | **Configurări → Confidențialitate → Rețea locală → Filmoteca** pornit |
+| Aplicația nu vede routerul | **Configurări → Confidențialitate → Rețea locală → Filmoteca** pornit (**Settings → Privacy & Security → Local Network → Filmoteca**) |
