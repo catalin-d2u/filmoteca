@@ -48,6 +48,13 @@ Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
 - **Automat:** în Sideloadly, activează reîmprospătarea automată (*auto-refresh*) și lasă *Sideloadly Daemon* pornit. Dacă vrei să meargă prin Wi-Fi, conectează o dată fiecare dispozitiv prin USB pentru împerechere. Telefonul trebuie să fie în aceeași rețea, cu ecranul aprins.
 - **Manual:** repetă pasul 4, punctele 1–2, cu același `.ipa` și același Apple ID, înainte să treacă cele 7 zile. Dacă a expirat deja, procedezi la fel. Datele de pe stick rămân neatinse.
 
+## În player
+
+- Cât rulează introul, apare butonul alb **Sari peste intro** în dreapta-jos. Îl apeși dacă vrei, altfel introul merge mai departe.
+- La genericul de final apare cardul **Episodul următor** cu **Redă acum** și o numărătoare de 10 secunde. La zero pornește singur episodul următor, iar cel curent se marchează ca văzut. **X** închide cardul. După 3 episoade pornite singure fără să atingi ecranul, cardul așteaptă să apeși tu.
+- În **Audio și subtitrări** reglezi **Mărimea** (A− / A+) și **Decalajul** subtitrării, în pași de 0,5 s (**+** = apare mai târziu). Subtitrările cu stil (ASS, des la anime) își păstrează mărimea lor.
+- Butonul **Intro** marchează unde începe și unde se termină introul, și unde începe genericul de final, când fișierul nu are capitole și AniSkip nu știe serialul. Marcajul se salvează pe stick și merge pentru tot sezonul, pe toate dispozitivele.
+
 ## Dacă ceva nu merge
 
 | Mesaj | Ce faci |
