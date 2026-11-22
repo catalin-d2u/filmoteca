@@ -14,6 +14,10 @@ final class AppModel: ObservableObject {
     @Published var progress: [String: Record] = [:]
     @Published var status: String = ""
     @Published var pendingCount = 0
+    /// True once the stick answered; the profile screen waits for it instead of showing an empty list.
+    @Published private(set) var isConnected = false
+    @Published private(set) var connecting = false
+    private var connectTask: Task<Bool, Never>?
     let deviceId: String
     private(set) var store: RecordStore?
     private(set) var adapter: SMBShareAdapter?
@@ -58,6 +62,7 @@ final class AppModel: ObservableObject {
         adapter = a
         await ArtCache.shared.setShare(a)
         store = RecordStore(adapter: a, hlc: HLC(device: deviceId))
+        isConnected = true
         if dlnaLocation.isEmpty, let cfg = try? await store?.get("config", "dlna"), let loc = cfg["location"] as? String { dlnaLocation = loc }
         await flushLeftovers()
     }
@@ -66,8 +71,31 @@ final class AppModel: ObservableObject {
         adapter?.reset()
         await refreshProgress()
     }
+    /// Connects if needed, retrying a few times: on first launch iOS asks for Local Network access,
+    /// and the attempt made while that question is on screen fails.
+    func ensureConnected() async -> Bool {
+        if store != nil { return true }
+        guard isConfigured, !AppModel.isDemo else { return false }
+        if let t = connectTask { return await t.value }
+        let t = Task<Bool, Never> { @MainActor in
+            connecting = true
+            defer { connecting = false; connectTask = nil }
+            for attempt in 0..<4 {
+                do { try await connect(); status = ""; return true } catch {
+                    status = "Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))"
+                    if attempt < 3 { try? await Task.sleep(for: .seconds(2 + attempt * 2)) }
+                }
+            }
+            return false
+        }
+        connectTask = t
+        return await t.value
+    }
     func loadProfiles() async {
-        guard let s = store else { return }
+        guard await ensureConnected(), let s = store else {
+            if profiles.isEmpty, let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
+            return
+        }
         do {
             let all = try await s.getAll("profiles")
             profiles = all.values.filter { ($0["deleted"] as? Bool) != true }.sorted { ($0["createdAt"] as? String ?? "") < ($1["createdAt"] as? String ?? "") }
@@ -78,7 +106,7 @@ final class AppModel: ObservableObject {
         }
     }
     func createProfile(name: String, avatar: String, color: String) async throws {
-        guard let s = store else { return }
+        guard await ensureConnected(), let s = store else { throw CoreError.invalid("Nu sunt conectat la stick") }
         let id = ProgressRules.randId(12)
         _ = try await s.put("profiles", id, ["profileId": id, "name": name, "avatar": avatar, "color": color, "createdAt": ISO8601DateFormatter().string(from: Date())])
         await loadProfiles()

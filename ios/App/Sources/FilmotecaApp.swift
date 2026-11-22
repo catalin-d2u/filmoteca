@@ -38,11 +38,13 @@ struct RootView: View {
         .onChange(of: phase) { _, p in
             if p == .background { wasInBackground = true }
             else if p == .active && wasInBackground { wasInBackground = false; Task { await model.resumeFromBackground() } }
+            else if p == .active && model.isConfigured && !model.isConnected { Task { await boot() } }   // e.g. right after "Allow" for Local Network
         }
     }
     func boot() async {
         guard model.isConfigured, !AppModel.isDemo else { return }
-        do { try await model.connect(); error = nil; await model.loadProfiles() } catch { self.error = "Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))" }
+        await model.loadProfiles()
+        error = model.isConnected ? nil : (model.status.isEmpty ? nil : model.status)
     }
 }
 
@@ -113,8 +115,19 @@ struct ProfilePickerView: View {
                     }
                 }
                 Button { creating = true } label: { VStack { Image(systemName: "plus").font(.system(size: 44)).frame(width: 110, height: 110).background(.gray.opacity(0.3), in: Circle()); Text("Profil nou") } }
+                    .disabled(!model.isConnected).opacity(model.isConnected ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
             }.padding()
-            if !model.status.isEmpty { Text(model.status).font(.footnote).foregroundStyle(.orange) }
+            if !model.isConnected {
+                if model.connecting {
+                    HStack(spacing: 10) { ProgressView(); Text("Se conectează la stick…") }.foregroundStyle(.secondary)
+                } else {
+                    VStack(spacing: 10) {
+                        Text("Profilurile sunt pe stick. Nu m-am putut conecta încă.").font(.footnote).foregroundStyle(.secondary)
+                        Button("Reîncearcă") { Task { await model.loadProfiles() } }.buttonStyle(SecondaryButtonStyle())
+                    }
+                }
+            }
+            if !model.status.isEmpty && !model.connecting { Text(model.status).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center) }
             NavigationLink("Diagnostic") { DiagnosticsView() }.font(.footnote)
         }
         .padding()
