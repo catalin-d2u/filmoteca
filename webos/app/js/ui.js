@@ -143,12 +143,19 @@
     var c = document.getElementById('b-cancel'); if (c) c.onclick = function () { back(); };
   };
 
+  /* The profile screens look like a streaming service's: square avatars in a row, a white ring on the focused one,
+   * grey names that turn white, plain outlined buttons. Our own colours and brand, not anyone else's. */
+  var BRAND = '<div class="who-brand"><svg viewBox="0 0 1024 1024" class="who-logo"><rect width="1024" height="1024" rx="200" fill="#F5A93A"/>' +
+    '<path d="M512 196 L842 470 Q862 487 836 487 L790 487 L790 776 Q790 828 738 828 L286 828 Q234 828 234 776 L234 487 L188 487 Q162 487 182 470 Z" fill="#10121A"/>' +
+    '<path d="M648 640 L465 534 L465 746 Z" fill="#F5B544"/></svg>' + T.appName + '</div>';
+  function tileBg(c) { return 'background:linear-gradient(160deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,0) 45%,rgba(0,0,0,.3) 100%),' + esc(c || '#3e63dd'); }
   SCREENS.profiles = function () {
     function draw(list) {
-      screenEl.innerHTML = '<div class="page"><div class="brand"><span class="dot"></span>' + T.appName + '</div><h1 style="text-align:center;margin-top:90px">' + T.whoIsWatching + '</h1><div class="profiles">' +
-        list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"><div class="avatar" style="background:' + esc(p.color) + '">' + (AV[p.avatar] || '🙂') + '</div>' + esc(p.name) + '</div>'; }).join('') +
-        '<div class="profile" data-f data-id="p-new" id="p-new"><div class="avatar" style="background:#2a3142">＋</div>' + T.addProfile + '</div></div>' +
-        '<div style="position:absolute;bottom:60px;left:96px"><span class="btn" data-f id="b-setup">' + T.settings + '</span><span class="btn" data-f id="b-diag">' + T.diagnostics + '</span>' + (Data.pendingCount() ? '<span class="muted">' + T.waiting + '</span>' : '') + '</div></div>';
+      screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="who-main"><h1 class="who-title">' + T.whoIsWatching + '</h1><div class="profiles">' +
+        list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === S.lastProfileId ? ' data-first' : '') + '><div class="avatar" style="' + tileBg(p.color) + '"><span>' + (AV[p.avatar] || '🙂') + '</span></div><div class="pname">' + esc(p.name) + '</div></div>'; }).join('') +
+        '<div class="profile add" data-f data-id="p-new" id="p-new"><div class="avatar"><span class="plus"></span></div><div class="pname">' + T.addProfile + '</div></div></div>' +
+        '<div class="who-actions"><span class="obtn" data-f id="b-setup">' + T.settings + '</span><span class="obtn" data-f id="b-diag">' + T.diagnostics + '</span></div>' +
+        (Data.pendingCount() ? '<div class="muted who-wait">' + T.waiting + '</div>' : '') + '</div></div>';
       bind('[data-pid]', function (el) { profile = list.filter(function (p) { return p.profileId === el.dataset.pid; })[0]; progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings(); go('home'); });
       document.getElementById('p-new').onclick = function () { go('newProfile'); };
       document.getElementById('b-setup').onclick = function () { go('setup'); };
@@ -159,12 +166,22 @@
   };
   SCREENS.newProfile = function () {
     var avatar = 'fox', color = HH.profiles.COLORS[profilesCache.length % HH.profiles.COLORS.length];
-    screenEl.innerHTML = '<div class="page"><h1>' + T.addProfile + '</h1><div class="form"><label>' + T.name + '</label><input class="input" data-f id="np-name" maxlength="40"></div><h2>' + T.avatar + '</h2><div>' +
-      HH.profiles.AVATARS.map(function (a) { return '<span class="btn" data-f data-av="' + a + '" style="font-size:48px">' + AV[a] + '</span>'; }).join('') + '</div><h2>Culoare</h2><div>' +
-      HH.profiles.COLORS.map(function (c) { return '<span class="btn" data-f data-col="' + c + '" style="background:' + c + ';width:90px">&nbsp;</span>'; }).join('') + '</div>' +
-      '<div style="margin-top:30px"><span class="btn primary" data-f id="np-ok">' + T.create + '</span><span class="btn" data-f id="np-cancel">' + T.cancel + '</span></div></div>';
-    bind('[data-av]', function (el) { avatar = el.dataset.av; Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('primary', x === el); }); });
-    bind('[data-col]', function (el) { color = el.dataset.col; toast('✓'); });
+    screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="addp"><h1 class="who-title">' + T.addProfileTitle + '</h1><p class="addp-sub">' + T.addProfileSub + '</p>' +
+      '<div class="addp-row"><div class="avatar big" id="np-preview"><span></span></div><div class="addp-fields">' +
+      '<input class="input addp-name" data-f id="np-name" maxlength="40" placeholder="' + T.name + '">' +
+      '<div class="addp-label">' + T.avatar + '</div><div class="addp-avs">' +
+      HH.profiles.AVATARS.map(function (a) { return '<span class="addp-av" data-f data-av="' + a + '">' + AV[a] + '</span>'; }).join('') + '</div>' +
+      '<div class="addp-label">' + T.color + '</div><div class="addp-cols">' +
+      HH.profiles.COLORS.map(function (c) { return '<span class="addp-col" data-f data-col="' + c + '" style="background:' + c + '"></span>'; }).join('') + '</div></div></div>' +
+      '<div class="who-actions left"><span class="obtn solid" data-f id="np-ok">' + T.create + '</span><span class="obtn" data-f id="np-cancel">' + T.cancel + '</span></div></div></div>';
+    function paint() {
+      var pv = document.getElementById('np-preview'); pv.setAttribute('style', tileBg(color)); pv.firstChild.textContent = AV[avatar];
+      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('sel', x.dataset.av === avatar); });
+      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-col]'), function (x) { x.classList.toggle('sel', x.dataset.col === color); });
+    }
+    paint();
+    bind('[data-av]', function (el) { avatar = el.dataset.av; paint(); });
+    bind('[data-col]', function (el) { color = el.dataset.col; paint(); });
     document.getElementById('np-cancel').onclick = function () { back(); };
     var creating = false;
     document.getElementById('np-ok').onclick = function () {
@@ -188,7 +205,7 @@
     function posters(id, list) { return row(id, ({ recent: 'Adăugate recent', shows: T.shows, anime: T.anime, movies: T.movies })[id], list, function (t) { return posterCard(t, id); }, function (t) { return id + ':' + t.key; }); }
     function draw() {
       lib = Data.lib();
-      var cw = HH.progress.continueWatching(progress, 20).filter(function (r) { return lib.byItem[r.itemId]; });
+      var cw = HH.progress.continueWatching(progress, 20, function (id) { var e = lib.byItem[id]; return e ? e.titleKey : null; });   // one card per series: the episode watched last
       var all = Object.keys(lib.titles).map(function (k) { return lib.titles[k]; });
       var shows = titlesOf('show'), anime = titlesOf('anime'), movies = titlesOf('movie');
       var recent = all.slice().sort(function (a, b) { return newest(b) - newest(a); }).slice(0, 20);

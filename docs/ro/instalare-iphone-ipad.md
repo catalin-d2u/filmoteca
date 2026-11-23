@@ -48,6 +48,11 @@ Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
 - **Automat:** în Sideloadly, activează reîmprospătarea automată (*auto-refresh*) și lasă *Sideloadly Daemon* pornit. Dacă vrei să meargă prin Wi-Fi, conectează o dată fiecare dispozitiv prin USB pentru împerechere. Telefonul trebuie să fie în aceeași rețea, cu ecranul aprins.
 - **Manual:** repetă pasul 4, punctele 1–2, cu același `.ipa` și același Apple ID, înainte să treacă cele 7 zile. Dacă a expirat deja, procedezi la fel. Datele de pe stick rămân neatinse.
 
+## Ecranul principal
+
+- **Cine se uită?** arată profilurile ca pătrate mari; atingi unul ca să intri. **Profil nou** deschide **Adaugă profil**, unde alegi numele, animalul și culoarea (de la 0.3.6).
+- **Continuă vizionarea** arată un singur episod pentru fiecare serial: cel la care te-ai uitat ultima dată. Celelalte episoade începute le vezi pe pagina serialului, cu „oprit la” minutul la care ai rămas (de la 0.3.6).
+
 ## În player
 
 - Cât rulează introul, apare butonul alb **Sari peste intro** în dreapta-jos. Îl apeși dacă vrei, altfel introul merge mai departe. După ce l-ai apăsat, butonul dispare și nu mai sare încă o dată (de la 0.3.5); revine doar dacă te întorci tu în intro.

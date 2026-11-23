@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.5_all.ipk`.
+`com.household.player_0.3.6_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.5_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.6_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.5_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.6_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.4 la 0.3.5): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.5 la 0.3.6): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -102,6 +102,8 @@ Posterele apar singure în câteva secunde. Dacă iPhone-ul a găsit deja imagin
 ### Telecomanda
 
 - **Săgețile** mută selecția, **OK** alege, **Înapoi** revine.
+- La pornire, **Cine se uită?** arată profilurile ca pătrate mari; cel ales ultima dată e deja selectat. **Profil nou** deschide **Adaugă profil**, unde alegi numele, animalul și culoarea (de la 0.3.6).
+- **Continuă vizionarea** arată un singur episod pentru fiecare serial: cel la care te-ai uitat ultima dată. Celelalte episoade începute le vezi pe pagina serialului, fiecare cu minutul la care ai rămas (de la 0.3.6).
 - În player, ca la Netflix: orice săgeată aduce bara de progres, deja selectată. **Stânga/dreapta** derulează: primele apăsări cu câte 10 s, iar dacă ții apăsat merge din ce în ce mai repede. Deasupra barei vezi unde ajungi și cât mai rămâne; filmul sare acolo când te oprești (sau imediat cu **OK**).
 - **OK** pune pauză sau pornește redarea, iar butonul mare arată pauză (două linii) cât rulează și play cât e oprit. **⏪/⏩** derulează cu 30 s.
 - **Jos** de pe bară duce la butoane: înapoi/înainte 10 s, play/pauză, **Audio și subtitrări**, **De la început** și **Episodul următor**.
@@ -145,6 +147,7 @@ Dacă nu știe din niciuna, butonul nu apare. Marcajele puse de mână au fost s
 | Dev Manager nu poate adăuga televizorul | Verifică trei lucruri: **Key Server** este pornit, laptopul e în aceeași rețea, codul e scris exact (litere mari și mici). |
 | Tot nu merge, deși televizorul răspunde | Ghidul webosbrew recomandă: **Settings → General → User Agreements (Acorduri utilizator)**, debifezi opțiunile (televizorul repornește), apoi pornești din nou **Key Server**. |
 | Adresa IP a televizorului s-a schimbat | În pagina routerului rezervă-i o adresă fixă (**Advanced → Network → DHCP Server → Address Reservation**), sau actualizează adresa în Dev Manager. |
+| După o actualizare apare tot pictograma veche | Televizorul o ține minte până la o repornire adevărată: scoate-l din priză 30 de secunde. Dacă nici așa nu se schimbă, verifică în **Diagnostic** versiunea de la „Serviciu JS”; ca ultimă variantă, dezinstalează aplicația și instaleaz-o din nou (progresul și profilurile rămân pe stick, doar setările routerului le pui din nou). |
 | Filmoteca a dispărut de pe televizor | Sesiunea Developer Mode a expirat. Refaci pasul 2 (dacă e nevoie) și pasul 5. |
 | Posterele nu apar | Televizorul are nevoie de internet pentru primele imagini. După ce le-a găsit iPhone-ul, televizorul le ia și de pe stick. |
 | Stick-ul sau routerul n-au răspuns cât te uitai | Poziția rămâne în televizor și ajunge pe stick singură când acesta răspunde din nou, chiar dacă ai mers mai departe între timp. Dacă între timp ai văzut același episod pe iPad, rămâne poziția mai nouă de pe iPad. |

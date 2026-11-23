@@ -150,7 +150,7 @@
     setLayer: function (el) { layer = el; },
     focus: setFocus,
     current: function () { return current; },
-    first: function () { var l = focusables(); if (l.length) setFocus(l[0]); },
+    first: function () { var l = focusables(), pref = l.filter(function (el) { return el.hasAttribute('data-first'); })[0]; if (l.length) setFocus(pref || l[0]); },   // data-first: e.g. the profile used last
     remember: function (screen) { if (current && current.dataset.id) memory[screen] = current.dataset.id; },
     remembered: function (screen) { return memory[screen] || null; },
     restore: function (screen, fallbackSelector) {

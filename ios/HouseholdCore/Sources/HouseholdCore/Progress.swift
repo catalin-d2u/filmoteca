@@ -159,9 +159,18 @@ public final class ProgressSession: @unchecked Sendable {
     private func persist() { let (p, o) = with { ($0.pending, $0.observed) }; persistQueue?(p, o) }
     private func emit(_ err: String? = nil) { var s = state; s.error = err; onState?(s) }
 
-    public static func continueWatching(_ byItem: [String: Record], limit: Int = 30) -> [Record] {
-        byItem.values.filter { ($0["watched"] as? Bool) != true && ProgressRules.int64($0["positionMs"]) >= ProgressRules.minResumeMs }
-            .sorted { HLC.compare($0["hlc"] as? String, $1["hlc"] as? String) > 0 }.prefix(max(0, limit)).map { $0 }
+    /// The "Continuă vizionarea" row, newest first (core/src/progress.js continueWatching). With `groupOf` (item id → the
+    /// title it belongs to) a series shows only the episode watched last; items it knows nothing about are left out.
+    public static func continueWatching(_ byItem: [String: Record], limit: Int = 30, groupOf: ((String) -> String?)? = nil) -> [Record] {
+        let open = byItem.values.filter { ($0["watched"] as? Bool) != true && ProgressRules.int64($0["positionMs"]) >= ProgressRules.minResumeMs }
+            .sorted { HLC.compare($0["hlc"] as? String, $1["hlc"] as? String) > 0 }
+        guard let groupOf else { return Array(open.prefix(max(0, limit))) }
+        var seen = Set<String>(), out: [Record] = []
+        for r in open where out.count < limit {
+            guard let g = groupOf(r["itemId"] as? String ?? ""), seen.insert(g).inserted else { continue }
+            out.append(r)
+        }
+        return out
     }
 }
 

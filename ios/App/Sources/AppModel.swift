@@ -54,6 +54,11 @@ final class AppModel: ObservableObject {
         library = Library(files: files)
         profile = ["profileId": "demo0001", "name": "Catalin", "avatar": "star", "color": "#e5484d"]
         progress = ["f1_demo0": ["itemId": "f1_demo0", "positionMs": 535_000, "durationMs": 1_400_000, "hlc": "001795300000000-0000-demo", "watched": false]]
+        if AppModel.demoScreen == "profiles" || AppModel.demoScreen == "addprofile" {   // the profile screens, with a few profiles
+            profile = nil; isConnected = true
+            profiles = [["profileId": "d1", "name": "Cătălin", "avatar": "fox", "color": "#f76b15"], ["profileId": "d2", "name": "Ana", "avatar": "cat", "color": "#e5484d"],
+                        ["profileId": "d3", "name": "Copii", "avatar": "panda", "color": "#46a758"], ["profileId": "d4", "name": "Bunica", "avatar": "owl", "color": "#3e63dd"]]
+        }
     }
     var isConfigured: Bool { !share.host.isEmpty && !share.share.isEmpty }
     var password: String { get { Keychain.get("smb-password") ?? "" } set { Keychain.set("smb-password", newValue) } }

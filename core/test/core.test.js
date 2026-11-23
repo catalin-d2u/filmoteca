@@ -221,3 +221,21 @@ test('xml vectors (shared with Swift) match core/src/xml.js', function () {
   assert.ok(saved.cases.length > 300);
   assert.deepStrictEqual(saved, JSON.parse(JSON.stringify(fresh)), 'run: node core/tools/gen-xml-vectors.js');
 });
+
+test('continue watching: one card per series, the episode watched last; movies and unknown items', function () {
+  var P = core.progress, h = function (n) { return '00179530000000' + n + '-0000-tv'; };
+  var recs = {
+    e1: { itemId: 'e1', positionMs: 600000, durationMs: 1400000, watched: false, hlc: h(1) },
+    e2: { itemId: 'e2', positionMs: 300000, durationMs: 1400000, watched: false, hlc: h(3) },
+    e3: { itemId: 'e3', positionMs: 900000, durationMs: 1400000, watched: true, hlc: h(5) },   // finished: not offered
+    e4: { itemId: 'e4', positionMs: 1000, durationMs: 1400000, watched: false, hlc: h(6) },    // barely started: not offered
+    m1: { itemId: 'm1', positionMs: 500000, durationMs: 7000000, watched: false, hlc: h(2) },
+    a1: { itemId: 'a1', positionMs: 200000, durationMs: 1400000, watched: false, hlc: h(4) },
+    gone: { itemId: 'gone', positionMs: 200000, durationMs: 1400000, watched: false, hlc: h(7) }
+  };
+  var title = { e1: 'show:bleach', e2: 'show:bleach', e3: 'show:bleach', e4: 'show:bleach', m1: 'movie:matrix', a1: 'anime:fairy tail' };
+  var ids = function (l) { return l.map(function (r) { return r.itemId; }); };
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 20, function (id) { return title[id]; })), ['a1', 'e2', 'm1']);
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 2, function (id) { return title[id]; })), ['a1', 'e2']);
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 20)), ['gone', 'a1', 'e2', 'm1', 'e1'], 'without groupOf: every open item, as before');
+});

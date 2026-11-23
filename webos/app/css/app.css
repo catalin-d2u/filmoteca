@@ -17,9 +17,6 @@ p, .muted { color: var(--muted); }
 .btn { display: inline-block; padding: 16px 34px; border-radius: 14px; background: var(--card); color: var(--fg); border: 3px solid transparent; font-size: 30px; margin: 0 16px 16px 0; }
 .btn.primary { background: var(--accent); color: #1a1200; font-weight: 700; }
 .badge { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,.7); border-radius: 8px; padding: 2px 10px; font-size: 20px; }
-.profiles { display: flex; gap: 48px; justify-content: center; margin-top: 120px; }
-.profile { width: 240px; text-align: center; border: 3px solid transparent; border-radius: 24px; padding: 20px; }
-.avatar { width: 180px; height: 180px; margin: 0 auto 18px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 96px; }
 .seasons { display: flex; gap: 14px; margin: 18px 0; }
 .form { display: grid; grid-template-columns: 340px 760px; gap: 18px 28px; align-items: center; }
 .form label { color: var(--muted); }
@@ -199,8 +196,7 @@ p, .muted { color: var(--muted); }
 .screen-in .hero .info > :nth-child(n+4), .screen-in .detail-head > :nth-child(n+4) { animation-delay: .18s; }
 .screen-in .row-block { animation: hh-fade .5s ease .1s both; }
 .card.focus .art-box { box-shadow: 0 18px 40px rgba(0,0,0,.65); }
-.profile.focus .avatar { box-shadow: 0 0 0 5px var(--accent), 0 16px 40px rgba(0,0,0,.6); }
-.screen-in .profiles .profile { animation: hh-pop .38s cubic-bezier(.2,.8,.2,1) both; }
+.screen-in .profiles .profile { animation: hh-pop .38s cubic-bezier(.2,.8,.2,1) backwards; }   /* backwards: the focus may scale it after
 .screen-in .profiles .profile:nth-child(2) { animation-delay: .05s; } .screen-in .profiles .profile:nth-child(3) { animation-delay: .1s; } .screen-in .profiles .profile:nth-child(n+4) { animation-delay: .15s; }
 .screen-in .episodes .ep { animation: hh-rise .36s cubic-bezier(.2,.8,.2,1) both; }
 .screen-in .episodes .ep:nth-child(2) { animation-delay: .04s; } .screen-in .episodes .ep:nth-child(3) { animation-delay: .08s; } .screen-in .episodes .ep:nth-child(n+4) { animation-delay: .12s; }
@@ -227,3 +223,46 @@ body.pointer .row-arrow { display: flex; }
 body.pointer .row-arrow:hover { color: var(--accent); }
 body.pointer [data-f] { cursor: pointer; }
 
+/* "Cine se uită?" and "Adaugă profil": square avatars, a white ring on the focused one, outlined buttons */
+.who { background: #141414; padding: 0; }
+.who-brand { position: absolute; left: 96px; top: 56px; display: flex; align-items: center; gap: 18px; font-size: 44px; font-weight: 800; color: var(--accent); letter-spacing: .5px; }
+.who-logo { width: 60px; height: 60px; }
+.who-main { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.who-title { font-size: 84px; font-weight: 500; color: #fff; letter-spacing: 0; margin: 0; }
+.who .profiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 48px; max-width: 1760px; margin: 72px 0 96px; }
+.who .profile { width: 230px; text-align: center; border: 0; padding: 0; border-radius: 0; }
+.who .profile.focus { box-shadow: none; transform: scale(1.08); }
+.who .avatar { position: relative; width: 230px; height: 230px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 150px; line-height: 1;
+  box-shadow: 0 0 0 0 #fff; transition: box-shadow .15s ease; }
+.who .profile.focus .avatar { box-shadow: 0 0 0 7px #fff, 0 18px 40px rgba(0,0,0,.6); }
+.who .pname { margin-top: 24px; font-size: 34px; color: #8c8c8c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who .profile.focus .pname { color: #fff; }
+.who .profile.add .avatar { background: transparent; }
+.who .plus { width: 132px; height: 132px; border-radius: 50%; border: 8px solid #8c8c8c; position: relative; }
+.who .plus::before, .who .plus::after { content: ''; position: absolute; left: 50%; top: 50%; background: #8c8c8c; transform: translate(-50%, -50%); border-radius: 4px; }
+.who .plus::before { width: 64px; height: 10px; } .who .plus::after { width: 10px; height: 64px; }
+.who .profile.add.focus .avatar { background: #e5e5e5; box-shadow: 0 0 0 7px #fff; }
+.who .profile.add.focus .plus { border-color: #141414; } .who .profile.add.focus .plus::before, .who .profile.add.focus .plus::after { background: #141414; }
+.who-actions { display: flex; gap: 32px; justify-content: center; }
+.who-actions.left { justify-content: flex-start; margin-top: 56px; }
+.obtn { display: inline-block; padding: 16px 44px; border: 3px solid #8c8c8c; color: #8c8c8c; background: transparent; font-size: 28px; letter-spacing: 5px; text-transform: uppercase; }
+.obtn.solid { background: #fff; border-color: #fff; color: #141414; font-weight: 700; }
+.who .obtn.focus { border-color: #fff !important; background: #fff; color: #141414; box-shadow: 0 0 0 4px rgba(255,255,255,.25); transform: scale(1.05); }
+.who .obtn.solid.focus { background: var(--accent); border-color: var(--accent) !important; }
+.who-wait { margin-top: 28px; }
+.addp { position: absolute; left: 50%; top: 55%; transform: translate(-50%, -50%); width: 1240px; }
+.addp .who-title { font-size: 68px; }
+.addp-sub { font-size: 32px; color: #8c8c8c; margin: 14px 0 0; }
+.addp-row { display: flex; gap: 56px; align-items: flex-start; margin-top: 36px; padding: 44px 0; border-top: 2px solid #333; border-bottom: 2px solid #333; }
+.who .avatar.big { width: 260px; height: 260px; font-size: 170px; flex: none; }
+.addp-fields { flex: 1; }
+.addp-name { width: 100%; background: #666; color: #fff; border: 3px solid transparent; border-radius: 0; font-size: 34px; padding: 16px 22px; }
+.addp-name::placeholder { color: #ccc; }
+.addp-name.focus { border-color: #fff !important; box-shadow: none; transform: none; }
+.addp-label { font-size: 26px; color: #8c8c8c; letter-spacing: 3px; text-transform: uppercase; margin: 32px 0 14px; }
+.addp-avs, .addp-cols { display: flex; flex-wrap: wrap; gap: 14px; }
+.addp-av { width: 76px; height: 76px; border-radius: 10px; background: #262626; display: flex; align-items: center; justify-content: center; font-size: 46px; border: 4px solid transparent; }
+.addp-col { width: 64px; height: 64px; border-radius: 50%; border: 4px solid transparent; }
+.addp-av.sel, .addp-col.sel { border-color: #bdbdbd; }
+.who .addp-av.focus, .who .addp-col.focus { border-color: #fff !important; box-shadow: none; }
+.screen-in .who-title { animation: hh-fade .4s ease both; }

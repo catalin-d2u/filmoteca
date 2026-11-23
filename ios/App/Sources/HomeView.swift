@@ -392,6 +392,7 @@ struct TitleDetailView: View {
                         HStack(spacing: 6) {
                             Text(Library.episodeLabel(e))
                             if let rt = ep?.runtime { Text("· \(rt) min") }
+                            if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { Text("· oprit la \(formatClock(ProgressRules.int64(r["positionMs"])))") }
                             if watched { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
                         }.font(.caption).foregroundStyle(.secondary)
                     }
@@ -473,7 +474,8 @@ final class HomeRows {
         let ck = [model.libraryVersion, model.progressVersion]
         if ck != continueKey {
             continueKey = ck
-            continueItems = ProgressSession.continueWatching(model.progress).compactMap { r -> ContinueItem? in
+            let lib = model.library
+            continueItems = ProgressSession.continueWatching(model.progress, groupOf: { lib.byItem[$0]?.titleKey }).compactMap { r -> ContinueItem? in   // one card per series
                 guard let e = model.library.byItem[r["itemId"] as? String ?? ""] else { return nil }
                 return ContinueItem(record: r, entry: e)
             }

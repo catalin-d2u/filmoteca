@@ -175,10 +175,20 @@
   };
 
   /** Continue Watching: newest-first items with a resumable, unwatched position. */
-  function continueWatching(recordsByItem, limit) {
+  /** The "Continuă vizionarea" row, newest first. With groupOf(itemId) → the title it belongs to, a series shows only
+   * the episode watched last (the others are on its own page, with their spots), like the streaming apps; items
+   * groupOf knows nothing about (no longer on the stick) are left out. */
+  function continueWatching(recordsByItem, limit, groupOf) {
+    var seen = {};
     return Object.keys(recordsByItem).map(function (k) { return recordsByItem[k]; })
-      .filter(function (r) { return !r.watched && r.positionMs >= MIN_RESUME_MS; })
+      .filter(function (r) { return r && !r.watched && r.positionMs >= MIN_RESUME_MS; })
       .sort(function (a, b) { return -S.compareHlc(a.hlc, b.hlc); })
+      .filter(function (r) {
+        if (!groupOf) return true;
+        var g = groupOf(r.itemId);
+        if (g == null || Object.prototype.hasOwnProperty.call(seen, g)) return false;
+        seen[g] = true; return true;
+      })
       .slice(0, limit || 30);
   }
 
