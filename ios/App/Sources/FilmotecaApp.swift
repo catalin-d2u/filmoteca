@@ -13,8 +13,15 @@ struct FilmotecaApp: App {
     }
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
+            if SelfTestFlag.on { SelfTestView().preferredColorScheme(.dark) } else {
+                RootView().environmentObject(model).environmentObject(meta)
+                    .preferredColorScheme(.dark).tint(Theme.accent)
+            }
+            #else
             RootView().environmentObject(model).environmentObject(meta)
                 .preferredColorScheme(.dark).tint(Theme.accent)
+            #endif
         }
     }
 }

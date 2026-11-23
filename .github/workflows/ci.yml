@@ -23,6 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cd ios/HouseholdCore && swift test
+      # a new fuzz seed on every run, so each push tries inputs the fixed seed never made (the seed is in the log)
+      - run: cd ios/HouseholdCore && echo "fuzz seed ${{ github.run_id }}" && HH_FUZZ_SEED=${{ github.run_id }} HH_FUZZ_N=1500 swift test --skip-build --filter FuzzTests
 
   swift-core-races:
     # The player saves from several tasks at once; the thread sanitizer checks the core for data races. It needs less

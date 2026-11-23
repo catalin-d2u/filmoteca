@@ -19,37 +19,11 @@ struct HomeView: View {
     var regular: Bool { hsc == .regular }
     var posterWidth: CGFloat { regular ? 160 : 112 }
 
-    var continueItems: [ContinueItem] {
-        ProgressSession.continueWatching(model.progress).compactMap { r -> ContinueItem? in
-            guard let e = model.library.byItem[r["itemId"] as? String ?? ""] else { return nil }
-            return ContinueItem(record: r, entry: e)
-        }
-    }
-
-    struct Row: Identifiable { let id: String; let name: String; let titles: [Title] }
-
-    var rows: [Row] {
-        let all = Array(model.library.titles.values)
-        let byName: (Title, Title) -> Bool = { $0.title.compare($1.title, locale: Locale(identifier: "ro")) == .orderedAscending }
-        var shows = [Title](), anime = [Title](), movies = [Title]()
-        for t in all.sorted(by: byName) {
-            switch meta.displayKind(t) { case "movie": movies.append(t); case "anime": anime.append(t); default: shows.append(t) }
-        }
-        let recent = all.sorted { newest($0) > newest($1) }.prefix(15)
-        var out = [Row]()
-        if all.count > 6 { out.append(Row(id: "recent", name: "Adăugate recent", titles: Array(recent))) }
-        if !shows.isEmpty { out.append(Row(id: "shows", name: "Seriale", titles: shows)) }
-        if !anime.isEmpty { out.append(Row(id: "anime", name: "Anime", titles: anime)) }
-        if !movies.isEmpty { out.append(Row(id: "movies", name: "Filme", titles: movies)) }
-        return out
-    }
-    func newest(_ t: Title) -> Int64 { t.entries.compactMap { $0.file.mtime }.max() ?? 0 }
-
-    var featured: Title? {
-        if let c = continueItems.first, let t = model.library.titles[c.entry.titleKey] { return t }
-        let all = model.library.titles.values.sorted { $0.key < $1.key }
-        return all.first { meta.meta($0)?.backdrop != nil } ?? all.first { meta.meta($0)?.poster != nil } ?? all.first
-    }
+    @State private var cache = HomeRows()
+    var continueItems: [ContinueItem] { cache.update(model, meta); return cache.continueItems }
+    typealias Row = HomeRows.Row
+    var rows: [Row] { cache.update(model, meta); return cache.rows }
+    var featured: Title? { cache.update(model, meta); return cache.featured }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -157,6 +131,7 @@ struct HomeView: View {
     }
 
     func startScan() {
+        guard !scanning, !model.scanning else { return }
         Task {
             scanning = true
             do { try await model.scan { t in Task { @MainActor in scanText = t } } } catch { scanText = error.localizedDescription }
@@ -413,7 +388,7 @@ struct TitleDetailView: View {
                     .frame(width: 150, height: 84)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes.map { "Episodul \($0[0])" } ?? e.parsed.absolute.map { "Episodul \($0)" } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                        Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes?.first.map { "Episodul \($0)" } ?? e.parsed.absolute.map { "Episodul \($0)" } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
                         HStack(spacing: 6) {
                             Text(Library.episodeLabel(e))
                             if let rt = ep?.runtime { Text("· \(rt) min") }
@@ -469,11 +444,69 @@ struct CorrectionView: View {
     }
     func save() {
         Task {
-            let parts = episodes.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            let eps: [Int]? = parts.isEmpty ? nil : Array(parts[0]...max(parts[0], parts.last ?? parts[0]))
+            let eps = HomeRows.episodeList(episodes)
             try? await model.saveCorrection(entry.id, Correction(kind: kind, title: title, year: Int(year), season: Int(season), episodes: eps, absolute: Int(absolute)))
             await meta.ensure(model: model)
             dismiss()
         }
+    }
+}
+
+/// The home screen's rows, sorted again only when the library, the progress or the anime list changed: sorting 1500
+/// titles with Romanian collation on every redraw (each scan counter tick, each poster that arrived) made it stutter.
+final class HomeRows {
+    struct Row: Identifiable { let id: String; let name: String; let titles: [Title] }
+    private(set) var rows: [Row] = [], continueItems: [ContinueItem] = [], featured: Title?
+    private var rowsKey = [-1], continueKey = [-1], featuredKey = [-1]
+    private var sortedByKey: [Title] = []
+    /// How many times the rows were really sorted (the self-test checks that redraws reuse them).
+    private(set) var builds = 0
+
+    @MainActor func update(_ model: AppModel, _ meta: MetaService) {
+        let rk = [model.libraryVersion, meta.kindsVersion]
+        if rk != rowsKey {
+            rowsKey = rk; builds += 1
+            let all = Array(model.library.titles.values)
+            rows = Self.rows(all) { meta.displayKind($0) }
+            sortedByKey = all.sorted { $0.key < $1.key }
+        }
+        let ck = [model.libraryVersion, model.progressVersion]
+        if ck != continueKey {
+            continueKey = ck
+            continueItems = ProgressSession.continueWatching(model.progress).compactMap { r -> ContinueItem? in
+                guard let e = model.library.byItem[r["itemId"] as? String ?? ""] else { return nil }
+                return ContinueItem(record: r, entry: e)
+            }
+        }
+        let fk = [model.libraryVersion, model.progressVersion, meta.version]
+        if fk != featuredKey {
+            featuredKey = fk
+            if let c = continueItems.first, let t = model.library.titles[c.entry.titleKey] { featured = t } else {
+                featured = sortedByKey.first { meta.meta($0)?.backdrop != nil } ?? sortedByKey.first { meta.meta($0)?.poster != nil } ?? sortedByKey.first
+            }
+        }
+    }
+    static func rows(_ all: [Title], kind: (Title) -> String) -> [Row] {
+        let ro = Locale(identifier: "ro")
+        var shows = [Title](), anime = [Title](), movies = [Title]()
+        for t in all.sorted(by: { $0.title.compare($1.title, locale: ro) == .orderedAscending }) {
+            switch kind(t) { case "movie": movies.append(t); case "anime": anime.append(t); default: shows.append(t) }
+        }
+        let recent = all.map { (t: $0, n: newest($0)) }.sorted { $0.n > $1.n }.prefix(15).map { $0.t }
+        var out = [Row]()
+        if all.count > 6 { out.append(Row(id: "recent", name: "Adăugate recent", titles: recent)) }
+        if !shows.isEmpty { out.append(Row(id: "shows", name: "Seriale", titles: shows)) }
+        if !anime.isEmpty { out.append(Row(id: "anime", name: "Anime", titles: anime)) }
+        if !movies.isEmpty { out.append(Row(id: "movies", name: "Filme", titles: movies)) }
+        return out
+    }
+    static func newest(_ t: Title) -> Int64 { t.entries.compactMap { $0.file.mtime }.max() ?? 0 }
+    /// "3" or "3-4" from the correction form. A typo such as "1-99999999" used to build a list of millions of episodes
+    /// and stop the app; a range is kept to at most 50 episodes, numbers to 0…100000.
+    static func episodeList(_ text: String) -> [Int]? {
+        let parts = text.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.filter { (0...100_000).contains($0) }
+        guard let a = parts.first else { return nil }
+        let b = max(a, parts.last ?? a)
+        return Array(a...min(b, a + 49))
     }
 }

@@ -2,26 +2,54 @@ import Foundation
 import AMSMB2
 import HouseholdCore
 
+/// One file found by a folder walk (videos and subtitles only).
+struct WalkEntry { let path: String; let size: Int64; let mtime: Int64? }
+/// A folder walk: the files found, and the folders that did not answer (their old files are kept by the scan).
+struct WalkResult { var entries: [WalkEntry] = []; var failedDirs: [String] = [] }
+
+/// What the app needs from the share besides the record store. SMBShareAdapter is the real one; the DEBUG self-test
+/// uses a share in memory with a local clip.
+protocol AppShare: ShareAdapter {
+    /// Drops the current session so the next call starts a fresh one (after the app was in the background).
+    func reset()
+    /// Every video and subtitle under `dir`. Throws only when `dir` itself can't be listed.
+    func walk(_ dir: String, maxDepth: Int) async throws -> WalkResult
+    func readRange(_ path: String, start: Int64, end: Int64) async throws -> Data
+    /// Address and options for VLC, so the password never appears in a URL that could be logged or shown.
+    func playback(_ path: String, user: String, password: String, domain: String) throws -> (URL, [String])
+}
+
 /// ShareAdapter over AMSMB2 (libsmb2: SMB2/3). Paths are relative to `root` inside the share.
-final class SMBShareAdapter: ShareAdapter, @unchecked Sendable {
+final class SMBShareAdapter: AppShare, @unchecked Sendable {
     let host: String, shareName: String, root: String
     private var _manager: SMB2Manager
     private var connected = false
     private let lock = NSLock()
     private let cred: URLCredential, domain: String
+    private let url: URL
     private var manager: SMB2Manager { lock.withLock { _manager } }
 
-    init(host: String, share: String, root: String, user: String, password: String, domain: String) {
-        self.host = host; self.shareName = share; self.root = root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    /// Throws for an address that is not a plain host name or IP address (a typo in the settings used to stop the app).
+    init(host: String, share: String, root: String, user: String, password: String, domain: String) throws {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SMBShareAdapter.isHost(h), let u = URL(string: "smb://\(h)"), u.host != nil else {
+            throw CoreError.invalid("Adresa routerului nu e bună: scrie doar adresa, de exemplu 192.168.0.1")
+        }
+        self.host = h; self.shareName = share; self.root = root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         cred = URLCredential(user: user.isEmpty ? "guest" : user, password: password, persistence: .forSession)
-        self.domain = domain
-        _manager = SMB2Manager(url: URL(string: "smb://\(host)")!, domain: domain, credential: cred)!
+        self.domain = domain; url = u
+        guard let m = SMB2Manager(url: u, domain: domain, credential: cred) else { throw CoreError.invalid("Adresa routerului nu e bună") }
+        _manager = m
+    }
+    /// A host name, an IPv4 address or a bracketed IPv6 address, optionally with a port; nothing else.
+    static func isHost(_ h: String) -> Bool {
+        h.range(of: #"^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]{2,45}\])(:[0-9]{1,5})?$"#, options: .regularExpression) != nil
     }
     /// After the app returns from the background the router has usually dropped the session: start a fresh one.
     func reset() {
         lock.withLock {
             connected = false
-            if let m = SMB2Manager(url: URL(string: "smb://\(host)")!, domain: domain, credential: cred) { _manager = m }
+            if let m = SMB2Manager(url: url, domain: domain, credential: cred) { _manager = m }
         }
     }
     private func full(_ p: String) -> String {
@@ -46,30 +74,36 @@ final class SMBShareAdapter: ShareAdapter, @unchecked Sendable {
         do { return try await run { try await manager.contentsOfDirectory(atPath: full(dir)) }.compactMap { ($0[.isDirectoryKey] as? Bool) == true ? nil : $0[.nameKey] as? String } }
         catch let e as POSIXError where e.code == .ENOENT { return [] }
     }
-    struct Entry { let path: String; let size: Int64; let mtime: Int64? }
-    func walk(_ dir: String, maxDepth: Int) async throws -> [Entry] {
-        var out = [Entry](), queue = [(dir, 0)]
-        while let (d, depth) = queue.first {
-            queue.removeFirst()
-            let items = try await run { try await manager.contentsOfDirectory(atPath: full(d)) }
-            for it in items {
+    func walk(_ dir: String, maxDepth: Int) async throws -> WalkResult {
+        var out = WalkResult(), queue = [(dir, 0)]
+        while !queue.isEmpty {
+            let (d, depth) = queue.removeFirst()
+            do {
+              let items = try await run { try await manager.contentsOfDirectory(atPath: full(d)) }
+              for it in items {
                 guard let name = it[.nameKey] as? String, !name.hasPrefix("."), name != "HouseholdPlayer", name != "System Volume Information", name != "$RECYCLE.BIN" else { continue }
                 let p = d.isEmpty ? name : d + "/" + name
                 if (it[.isDirectoryKey] as? Bool) == true { if depth < maxDepth { queue.append((p, depth + 1)) } }
                 else {
                     let ext = Naming.ext(name)
                     guard Naming.videoExtensions.contains(ext) || Subtitles.extensions.contains(ext) else { continue }
-                    let size = (it[.fileSizeKey] as? NSNumber)?.int64Value ?? Int64(it[.fileSizeKey] as? Int ?? 0)
-                    let mt = (it[.contentModificationDateKey] as? Date).map { Int64($0.timeIntervalSince1970 * 1000) }
-                    out.append(Entry(path: p, size: size, mtime: mt))
+                    let size = max(0, Num.int64(it[.fileSizeKey]) ?? 0)
+                    let mt = (it[.contentModificationDateKey] as? Date).flatMap { Num.clamp($0.timeIntervalSince1970 * 1000) }
+                    out.entries.append(WalkEntry(path: p, size: size, mtime: mt))
                 }
+              }
+            } catch {
+                // the top folder must answer; a subfolder that doesn't (damaged, no permission) is skipped and reported
+                if d == dir { throw error }
+                out.failedDirs.append(d)
             }
         }
         return out
     }
     func read(_ path: String) async throws -> Data { try await run { try await manager.contents(atPath: full(path)) } }
     func readRange(_ path: String, start: Int64, end: Int64) async throws -> Data {
-        try await run { try await manager.contents(atPath: full(path), range: start..<(end + 1)) }
+        guard start >= 0, end >= start else { throw CoreError.invalid("bad range") }
+        return try await run { try await manager.contents(atPath: full(path), range: start..<(end + 1)) }
     }
     func writeNew(_ path: String, _ data: Data) async throws {
         guard path.hasPrefix("HouseholdPlayer/") else { throw CoreError.invalid("writes only inside HouseholdPlayer/") }
@@ -88,9 +122,11 @@ final class SMBShareAdapter: ShareAdapter, @unchecked Sendable {
             if (try? await run({ try await manager.attributesOfItem(atPath: full(acc)) })) == nil { try? await run { try await manager.createDirectory(atPath: full(acc)) } }
         }
     }
-    /// VLC media options so the password never appears in a URL that could be logged or shown.
-    func vlcURLAndOptions(_ path: String, user: String, password: String, domain: String) -> (URL, [String]) {
-        let enc = (shareName + "/" + full(path)).split(separator: "/").map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }.joined(separator: "/")
-        return (URL(string: "smb://\(host)/\(enc)")!, [":smb-user=\(user)", ":smb-pwd=\(password)", ":smb-domain=\(domain)"])
+    func playback(_ path: String, user: String, password: String, domain: String) throws -> (URL, [String]) {
+        let enc = (shareName + "/" + full(path)).split(separator: "/").map { String($0).addingPercentEncoding(withAllowedCharacters: Self.segment) ?? "" }.joined(separator: "/")
+        guard let u = URL(string: "smb://\(host)/\(enc)") else { throw CoreError.invalid("Adresa fișierului nu e bună") }
+        return (u, [":smb-user=\(user)", ":smb-pwd=\(password)", ":smb-domain=\(domain)"])
     }
+    /// Characters left as they are inside one path segment; everything else (also ?, # and %) is percent-encoded.
+    static let segment: CharacterSet = { var c = CharacterSet.urlPathAllowed; c.remove(charactersIn: "/?#%"); return c }()
 }

@@ -56,6 +56,21 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var chapters: [Skips.Chapter] = [], chapterTries = 0, lastChapterTry = Date.distantPast
     private(set) var completed = false
     private var delayKey: String { "hh.subDelay." + (entry?.titleKey ?? "") }
+    /// The episode now in the player; the screen follows it when the next episode starts.
+    @Published private(set) var current: Entry?
+    /// Bumped by every open and close: work started for an earlier episode (or before Back) sees it changed and stops,
+    /// so a slow stick can never start the picture again behind a closed player.
+    private(set) var generation = 0
+    /// Back was pressed or the screen went away: nothing may start playing in this player any more.
+    private(set) var left = false
+    private var goingNext = false, resumeToken = 0
+    /// Episodes opened by this player (the self-test counts them).
+    private(set) var opens = 0
+    /// Saved delay for a title, kept in the range the panel offers (a damaged value used to overflow and stop the app).
+    static func savedDelay(_ titleKey: String) -> Int {
+        let v = UserDefaults.standard.integer(forKey: "hh.subDelay." + titleKey)
+        return max(-60_000, min(60_000, v))
+    }
 
     override init() {
         let scale = Self.savedScale
@@ -90,16 +105,21 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
 
     func open(_ e: Entry, model m: AppModel, meta: TitleMeta?, fromStart: Bool) async {
-        model = m; entry = e; closing = false; sampled = false; ended = false; startWall = Date()
+        guard !left else { return }
+        generation &+= 1
+        let gen = generation
+        opens += 1
+        model = m; entry = e; current = e; closing = false; sampled = false; ended = false; startWall = Date()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
         titleMeta = meta; chapters = []; chapterTries = 0; completed = false
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
-        subDelayMs = UserDefaults.standard.integer(forKey: "hh.subDelay." + e.titleKey); subScale = Self.savedScale
+        subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
         guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = "Neconectat"; return }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         subPref = localPref("hh.subPref.\(pid).\(e.titleKey)")
         if let c = try? Subtitles.prefCollection(pid), let r = try? await store.get(c, Subtitles.prefKey(e.titleKey)) { subPref = Self.newerPref(subPref, r) }
+        guard gen == generation, !closing else { return }   // Back while the stick answered
         let s = try? ProgressSession(store: store, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
         session = s
         let key = pid + "|" + e.id
@@ -107,14 +127,19 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = st.superseded ? "Progres mai nou de pe alt dispozitiv păstrat" : st.error != nil ? "Se așteaptă sincronizarea…" : st.waitingToSync ? "Se salvează…" : "✓ Salvat" } }
         var resume: Int64 = 0
         do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = "Folderul partajat nu răspunde – se continuă local"; resume = ProgressRules.resumePoint(m.progress[e.id]) }
+        guard gen == generation, !closing else { return }
         if fromStart { resume = 0; if (m.progress[e.id].map { ProgressRules.int64($0["positionMs"]) } ?? 0) > 0 { _ = try? await s?.startOver() } }
+        guard gen == generation, !closing else { return }
         targetMs = resume
-        let (url, opts) = adapter.vlcURLAndOptions(e.file.smbPath ?? e.file.path, user: m.share.username, password: m.password, domain: m.share.domain)
-        mediaURL = url; mediaOpts = opts
+        guard let pb = try? adapter.playback(e.file.smbPath ?? e.file.path, user: m.share.username, password: m.password, domain: m.share.domain) else {
+            syncText = "Adresa fișierului nu e bună"; return
+        }
+        mediaURL = pb.0; mediaOpts = pb.1
         if playerScale != subScale { retire(player); install(Self.makePlayer(scale: subScale), scale: subScale) }
         player.media = makeMedia(startMs: resume)
         player.delegate = self
-        await attachSidecars(e, adapter: adapter)
+        await attachSidecars(e, adapter: adapter, gen: gen)
+        guard gen == generation, !closing else { return }
         player.play()
     }
     /// CI screenshots only (-demoScreen subsize…): plays a clip from the app's Documents folder, no share needed.
@@ -124,11 +149,13 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         player.delegate = self
         player.play()
     }
-    private func attachSidecars(_ e: Entry, adapter: SMBShareAdapter) async {
+    private func attachSidecars(_ e: Entry, adapter: AppShare, gen: Int) async {
         let pick = Subtitles.pickSidecar(e.file.subtitles, remembered: rememberedSub)
         for (i, t) in e.file.subtitles.enumerated() where t.kind != "bitmap" {
             let path = (t.dir.map { $0.isEmpty ? "" : $0 + "/" } ?? "") + t.name
-            guard let raw = try? await adapter.read(path) else { continue }
+            let got = try? await adapter.read(path)
+            guard gen == generation, !closing else { return }
+            guard let raw = got else { continue }
             let utf8 = Subtitles.utf8ForPlayer(raw, format: t.format, lang: t.lang)
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subs-\(e.id)", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -225,12 +252,27 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     // MARK: controls
     func togglePlay() {
-        if player.isPlaying { player.pause() } else {
-            Task {   // a newer position from another device wins before resuming (refresh rule)
-                if let r = try? await session?.refresh(), r.changed { seek(to: r.resumeMs, save: false) }
-                player.play()
-            }
+        if player.isPlaying { player.pause(); return }
+        guard !closing else { return }
+        resumeToken &+= 1
+        let token = resumeToken, gen = generation
+        // A newer position from another device wins before resuming (refresh rule), but a slow stick must not hold the
+        // button: after 1.5 s playback goes on from here, and a late answer is ignored.
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            self?.resume(token, gen, at: nil)
         }
+        Task { [weak self] in
+            let r = try? await self?.session?.refresh()
+            self?.resume(token, gen, at: r?.changed == true ? r?.resumeMs : nil)
+        }
+    }
+    /// The first of the two answers above starts playback; the other one finds the token used.
+    private func resume(_ token: Int, _ gen: Int, at ms: Int64?) {
+        guard token == resumeToken, gen == generation, !closing else { return }
+        resumeToken &+= 1
+        if let ms { seek(to: ms, save: false) }
+        player.play()
     }
     func seek(by deltaMs: Int64) { seek(to: max(0, timeMs + deltaMs), save: true) }
     func seek(to ms: Int64, save: Bool) {
@@ -299,7 +341,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         player.play()
     }
     func changeDelay(_ dir: Int) {
-        subDelayMs = max(-60_000, min(60_000, subDelayMs + dir * 500))
+        subDelayMs = max(-60_000, min(60_000, subDelayMs + max(-1, min(1, dir)) * 500))
         if subDelayMs == 0 { UserDefaults.standard.removeObject(forKey: delayKey) } else { UserDefaults.standard.set(subDelayMs, forKey: delayKey) }
         applyDelay()
     }
@@ -352,18 +394,56 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func background() { inBackground = true; if player.isPlaying { player.pause() }; Task { try? await session?.background(Int64(player.time.intValue)) } }
     func foreground() {
         inBackground = false
+        guard !closing else { return }
         // the connection to the stick may have dropped while in the background: open the file again at the same spot
-        if !ended, !closing, timeMs > 0, player.state == .error || player.state == .stopped { reopen(at: timeMs, playing: false) }
-        Task { if let r = try? await session?.refresh(), r.changed, !player.isPlaying { seek(to: r.resumeMs, save: false) } }
+        if !ended, timeMs > 0, player.state == .error || player.state == .stopped { reopen(at: timeMs, playing: false) }
+        let gen = generation
+        Task { [weak self] in
+            guard let r = try? await self?.session?.refresh(), r.changed, let self, gen == self.generation, !self.closing, !self.player.isPlaying else { return }
+            self.seek(to: r.resumeMs, save: false)
+        }
     }
-    func close() async {
-        guard !closing else { return }; closing = true
-        sizeTask?.cancel()
+    /// Stops picture and sound at once, without waiting for the stick. Answers what is left to save, or nil when the
+    /// player was already closed.
+    private func shutDown() -> (pos: Int64, session: ProgressSession?, save: Bool)? {
+        guard !closing else { return nil }
+        closing = true; generation &+= 1
+        sizeTask?.cancel(); resumeToken &+= 1
         let pos = Int64(player.time.intValue)
         player.stop()
-        if sampled, !completed { _ = try? await session?.stop(pos) }
-        session = nil
+        isPlaying = false
+        let s = session; session = nil
+        return (pos, s, sampled && !completed)
+    }
+    func close() async {
+        guard let c = shutDown() else { return }
+        if c.save { _ = try? await c.session?.stop(c.pos) }
         await model?.refreshProgress()
+    }
+    /// Back, or the player screen going away: everything stops now (also an episode that is still starting, or the next
+    /// one about to start) and the spot is saved in the background, so Back answers at once even on a slow stick.
+    func leave() {
+        left = true
+        guard let c = shutDown() else { return }
+        let m = model
+        Task {
+            if c.save { _ = try? await c.session?.stop(c.pos) }
+            await m?.refreshProgress()
+        }
+    }
+    /// Next episode (countdown, "Redă acum" or the button). Ignored while one is already starting; Back meanwhile
+    /// cancels it. Answers whether the next episode was opened.
+    @discardableResult func playNext(_ nx: Entry, meta: TitleMeta?, markWatched: Bool) async -> Bool {
+        guard !goingNext, !closing, !left, let m = model else { return false }
+        goingNext = true
+        defer { goingNext = false }
+        let gen = generation
+        if markWatched { await markCompleted() }   // the end credits count as watched
+        guard gen == generation, !closing, !left else { return false }
+        await close()
+        guard !left else { return false }
+        await open(nx, model: m, meta: meta, fromStart: false)
+        return !left && current?.id == nx.id
     }
 }
 
@@ -436,7 +516,8 @@ struct PlayerView: View {
         .onChange(of: pc.isPlaying) { _, playing in if playing { scheduleHide() } else { withAnimation { showControls = true } } }
         .onChange(of: pc.timeMs) { _, _ in evaluateUpNext() }
         .onChange(of: pc.ended) { _, ended in if ended { upNextDismissed = false; evaluateUpNext() } }
-        .onDisappear { upNextTask?.cancel(); Orientation.restore(); Task { await pc.close() } }
+        .onChange(of: pc.current) { _, c in if let c, c.id != entry.id { entry = c; upNextDismissed = false } }
+        .onDisappear { upNextTask?.cancel(); Orientation.restore(); pc.leave() }
     }
 
     /// Screens for the CI screenshots (launch arguments -demoLibrary -demoScreen tracks|upnext).
@@ -557,8 +638,7 @@ struct PlayerView: View {
     }
     func goNext(_ nx: Entry, auto: Bool) {
         PlayerController.autoChain = auto ? PlayerController.autoChain + 1 : 0
-        cancelUpNext()
-        Task { await pc.markCompleted(); playNext(nx) }   // the end credits count as watched
+        playNext(nx, markWatched: true)   // the end credits count as watched
     }
     func upNextCard(_ nx: Entry) -> some View {
         let m = meta.meta(key: nx.titleKey)
@@ -637,7 +717,7 @@ struct PlayerView: View {
 
     var topBar: some View {
         HStack(alignment: .center, spacing: 14) {
-            Button { Task { await pc.close(); dismiss() } } label: {
+            Button { pc.leave(); dismiss() } label: {   // the spot is saved in the background: Back never waits for the stick
                 Image(systemName: "chevron.backward").font(.system(size: 18, weight: .bold))
                     .frame(width: 42, height: 42).background(.white.opacity(0.14), in: Circle())
             }
@@ -717,13 +797,13 @@ struct PlayerView: View {
         .buttonStyle(CardButtonStyle())
     }
 
-    func playNext(_ nx: Entry) {
+    /// The player saves this episode, opens the next one and the screen follows it (see pc.current). A second tap while
+    /// it starts, or Back meanwhile, never opens a second episode or one behind a closed screen.
+    func playNext(_ nx: Entry, markWatched: Bool = false) {
         cancelUpNext()
         Task {
-            await pc.close()
-            entry = nx
+            guard await pc.playNext(nx, meta: meta.meta(key: nx.titleKey), markWatched: markWatched) else { return }
             upNextDismissed = false
-            await pc.open(nx, model: model, meta: meta.meta(key: nx.titleKey), fromStart: false)
             withAnimation { showControls = true }
             scheduleHide()
         }

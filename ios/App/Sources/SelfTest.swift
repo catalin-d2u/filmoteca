@@ -1,0 +1,482 @@
+#if DEBUG
+import SwiftUI
+import UIKit
+import HouseholdCore
+
+/// Checks of the app itself, run by CI in the simulator with the launch argument -selfTest: the iOS twin of the TV's
+/// tools/dev/e2e-stress.js. It uses the real player (VLC, with the clip tools/ci/fixtures/subsize.mkv copied to
+/// Documents), the real record store and progress rules, and a share in memory that can be slow, fail or disappear.
+/// Each check prints "SELFTEST PASS name" or "SELFTEST FAIL name: why", and at the end "SELFTEST DONE passed/total";
+/// the same lines go to Documents/selftest.txt, which the workflow reads. Not part of the Release build.
+enum SelfTestFlag { static let on = CommandLine.arguments.contains("-selfTest") }
+
+@MainActor
+final class SelfTest: ObservableObject {
+    @Published var lines: [String] = []
+    /// The player under test, on screen so VLC has a view to draw in.
+    @Published var pc: PlayerController?
+    private var passed = 0, total = 0
+    private let out: URL
+    let clip: URL?
+    let pid = "selftest01"
+
+    init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        out = docs.appendingPathComponent("selftest.txt")
+        try? FileManager.default.removeItem(at: out)
+        let c = docs.appendingPathComponent("subsize.mkv")
+        clip = FileManager.default.fileExists(atPath: c.path) ? c : nil
+    }
+
+    func log(_ s: String) {
+        print(s); fflush(stdout)
+        lines.append(s)
+        let d = Data((s + "\n").utf8)
+        if let h = try? FileHandle(forWritingTo: out) { h.seekToEndOfFile(); h.write(d); try? h.close() } else { try? d.write(to: out) }
+    }
+    func check(_ name: String, _ body: () async -> String?) async {
+        total += 1
+        let t0 = Date()
+        if let why = await body() { log("SELFTEST FAIL \(name): \(why)") } else {
+            passed += 1
+            log("SELFTEST PASS \(name) (\(Int(Date().timeIntervalSince(t0) * 1000)) ms)")
+        }
+        pc?.leave(); pc = nil
+    }
+
+    func runAll() async {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        log("SELFTEST START clip=\(clip != nil)")
+        await check("damaged settings on this device do not stop the app") { await self.damagedSettings() }
+        await check("router address typos are refused, file names with # ? % play") { self.badHosts() }
+        await check("corrections with odd episode numbers") { self.oddCorrections() }
+        await check("1500 titles: library and home rows are quick and sorted once") { await self.bigLibrary() }
+        await check("scan started twice walks the stick once") { await self.scanTwice() }
+        await check("scan keeps the files of a folder that does not answer") { await self.scanFailingFolder() }
+        await check("a clip plays and its spot is saved") { await self.playsAndSaves() }
+        await check("Back while an episode is starting: nothing plays after") { await self.leaveWhileStarting() }
+        await check("Back while the next episode is starting: nothing plays after") { await self.nextThenLeave() }
+        await check("next episode tapped twice opens it once") { await self.doubleNext() }
+        await check("Back answers at once on a slow stick, the spot is kept") { await self.slowBack() }
+        await check("stick gone while watching: the spot is saved when it returns") { await self.stickGoneAndBack() }
+        await check("play after pause does not wait for a slow stick") { await self.playDoesNotWait() }
+        log("SELFTEST DONE \(passed)/\(total)")
+    }
+
+    // MARK: helpers
+    func makeModel(_ share: FakeShare) async -> AppModel {
+        let m = AppModel()
+        await m.use(share: share)
+        m.profile = ["profileId": pid, "name": "Test", "avatar": "fox", "color": "#e5484d"]
+        return m
+    }
+    static func bytes(_ seed: String, _ n: Int) -> Data {
+        var x: UInt64 = seed.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+        var d = Data(count: n)
+        for i in 0..<n { x = x &* 6364136223846793005 &+ 1442695040888963407; d[i] = UInt8(truncatingIfNeeded: x >> 33) }
+        return d
+    }
+    static let episodes = (1...4).map { "Seriale/Serial Test/Season 1/Serial.Test.S01E0\($0).mkv" }
+    struct Fixture { let share: FakeShare; let m: AppModel }
+    /// A model on a fresh share with four episodes, scanned. The title's saved subtitle delay is damaged on purpose
+    /// (the player used to overflow on it).
+    func libraryModel() async -> Fixture? {
+        UserDefaults.standard.removeObject(forKey: "hh.ids"); UserDefaults.standard.removeObject(forKey: "hh.library")
+        let share = FakeShare(clip: clip)
+        for p in Self.episodes { share.put(p, Self.bytes(p, 3000)) }
+        let m = await makeModel(share)
+        _ = try? await m.scan { _ in }
+        guard m.library.byItem.count == Self.episodes.count, let e = episode(m, 1) else { return nil }
+        UserDefaults.standard.set(Int.max, forKey: "hh.subDelay." + e.titleKey)
+        return Fixture(share: share, m: m)
+    }
+    func episode(_ m: AppModel, _ n: Int) -> Entry? { m.library.byItem.values.first { $0.file.path == Self.episodes[n - 1] } }
+    func newPlayer() async -> PlayerController {
+        pc?.leave()
+        let p = PlayerController()
+        pc = p
+        try? await Task.sleep(nanoseconds: 300_000_000)   // the view appears and gives VLC its surface
+        return p
+    }
+    /// "Bcd"-style name from a number, so titles differ by letters (numbers in names are read as episodes or years).
+    static func letters(_ i: Int) -> String {
+        let a = Array("abcdefghij")
+        return "Q" + String(String(i).map { a[Int(String($0))!] })
+    }
+    func sleep(_ ms: Int) async { try? await Task.sleep(nanoseconds: UInt64(max(0, ms)) * 1_000_000) }
+    func waitFor(_ seconds: Double, _ cond: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { if cond() { return true }; await sleep(100) }
+        return cond()
+    }
+    func record(_ m: AppModel, _ e: Entry) async -> Record? {
+        guard let s = m.store, let col = try? ProgressRules.collection(pid) else { return nil }
+        return try? await s.get(col, e.id)
+    }
+    func pendingKeys() -> [String] { Array((UserDefaults.standard.dictionary(forKey: "hh.pending") ?? [:]).keys) }
+
+    // MARK: settings and input
+    func damagedSettings() async -> String? {
+        let d = UserDefaults.standard
+        d.set("junk", forKey: "hh.share"); d.set(Data([0xFF, 0x00, 0x7B]), forKey: "hh.library"); d.set(42, forKey: "hh.dlna")
+        d.set(["a": 1, "b": [1, 2]] as [String: Any], forKey: "hh.ids"); d.set(Data("[1,2,{\"name\":5}]".utf8), forKey: "hh.profiles")
+        d.set("x", forKey: "hh.subScale"); d.set(7, forKey: "hh.subPref.\(pid).serial test")
+        let pendingJunk: [String: Any] = ["k1": 5, "k2": Data([1, 2, 3]), "k3": Data("{\"body\":{\"profileId\":5}}".utf8),
+                                          "k4": Data("{\"body\":{\"profileId\":\"\(pid)\",\"itemId\":\"f1_x\",\"positionMs\":\"abc\"},\"createdAt\":1e300}".utf8)]
+        d.set(pendingJunk, forKey: "hh.pending")
+        // a delay far outside what the panel offers: the player multiplied it by 1000 and the overflow stopped the app
+        d.set(Int.max, forKey: "hh.subDelay.selftest-title"); d.set(Int.min, forKey: "hh.subDelay.selftest-title2")
+        let m = AppModel()
+        guard m.library.byItem.isEmpty else { return "a damaged library cache was used" }
+        guard m.share == AppModel.ShareSettings() else { return "damaged share settings were used" }
+        await m.use(share: FakeShare(clip: clip))   // flushes the damaged leftovers
+        await m.loadProfiles()
+        guard PlayerController.savedDelay("selftest-title") == 60_000, PlayerController.savedDelay("selftest-title2") == -60_000 else {
+            return "delay not kept in range: \(PlayerController.savedDelay("selftest-title"))"
+        }
+        guard PlayerController.sizes.contains(PlayerController.savedScale) else { return "subtitle size out of the list" }
+        for key in ["hh.share", "hh.library", "hh.dlna", "hh.ids", "hh.profiles", "hh.subScale", "hh.pending"] { d.removeObject(forKey: key) }
+        return nil
+    }
+    func badHosts() -> String? {
+        let bad = ["", " ", "my router", "192.168.0.1/sda1", "smb://192.168.0.1", "http://x", "[::1", "a?b", "a#b", "ăîș", "🎬", "%%", "a@b", "\u{0}"]
+        for h in bad where (try? SMBShareAdapter(host: h, share: "sda1", root: "", user: "", password: "", domain: "WORKGROUP")) != nil {
+            return "accepted the address \(h.debugDescription)"
+        }
+        let good = ["192.168.0.1", "  192.168.0.1  ", "router.local", "192.168.0.1:445", "tplinkwifi.net"]
+        for h in good {
+            guard let a = try? SMBShareAdapter(host: h, share: "sda1", root: "Media", user: "u", password: "p@ss/word", domain: "WORKGROUP") else { return "refused \(h.debugDescription)" }
+            for name in ["Filme/A#B ?%.mkv", "Seriale/Ș/E 01 (1).mkv", "x=z&w (2).mkv", "日本/🎬.mkv"] {
+                guard let pb = try? a.playback(name, user: "u", password: "p@ss/word", domain: "WORKGROUP") else { return "no address for \(name)" }
+                let u = pb.0, opts = pb.1
+                guard u.path == "/sda1/Media/" + name else { return "address \(u.absoluteString) does not lead to \(name)" }
+                guard !u.absoluteString.contains("p@ss"), opts.contains(":smb-pwd=p@ss/word") else { return "password placement" }
+            }
+        }
+        return nil
+    }
+    func oddCorrections() -> String? {
+        guard HomeRows.episodeList("1-99999999")?.count == 50 else { return "huge range not capped" }
+        guard HomeRows.episodeList("5") == [5], HomeRows.episodeList("3-1") == [3], HomeRows.episodeList("2 - 3") == [2, 3] else { return "plain ranges" }
+        guard HomeRows.episodeList("-") == nil, HomeRows.episodeList("abc") == nil, HomeRows.episodeList("") == nil else { return "junk gave episodes" }
+        guard HomeRows.episodeList("99999999999999999999") == nil else { return "number past Int" }
+        // a correction written elsewhere with an empty episode list (the TV keeps it as it is); used to stop the app
+        let f = MediaFile(itemId: "f1_corr", path: "Seriale/Corr/Corr.S01E02.mkv", size: 10)
+        let lib = Library(files: [f], corrections: ["f1_corr": Correction(season: 1, episodes: [])])
+        guard let e = lib.byItem["f1_corr"] else { return "entry missing" }
+        let meta = MetaService()
+        var tm = TitleMeta(source: "tvmaze"); tm.episodes = ["s1e2": EpisodeMeta(name: "Doi")]; tm.absoluteOrder = ["s1e2"]
+        meta.setForTest(e.titleKey, tm)
+        _ = meta.episode(e); _ = Library.episodeLabel(e)
+        meta.setForTest(e.titleKey, nil)
+        return nil
+    }
+    func bigLibrary() async -> String? {
+        var files = [MediaFile]()
+        for i in 0..<1500 {
+            for ep in 1...3 {
+                let n = Self.letters(i)
+                let p = i % 3 == 0 ? "Filme/Film \(n) (\(1950 + i % 70))/Film.\(n).\(1950 + i % 70).mkv" : "Seriale/Serial \(n)/Season 1/Serial.\(n).S01E0\(ep).mkv"
+                files.append(MediaFile(itemId: "f1_big\(i)_\(ep)", path: p, size: 1_000_000 + Int64(i), mtime: 1_700_000_000_000 + Int64(i * 3 + ep)))
+                if i % 3 == 0 { break }
+            }
+        }
+        var t0 = Date()
+        let lib = Library(files: files)
+        let libMs = Date().timeIntervalSince(t0) * 1000
+        guard lib.titles.count >= 1000 else { return "\(lib.titles.count) titles from 1500 names" }
+        let m = AppModel()
+        let meta = MetaService()
+        m.library = lib
+        var progress = [String: Record]()
+        for (i, f) in files.enumerated() where i % 2 == 0 {
+            let wall = String(1_795_300_000_000 + i)
+            progress[f.itemId] = ["itemId": f.itemId, "positionMs": 120_000 + i, "durationMs": 1_400_000, "watched": false,
+                                  "hlc": String(repeating: "0", count: 15 - wall.count) + wall + "-0000-ios"]
+        }
+        m.progress = progress
+        let cache = HomeRows()
+        t0 = Date()
+        cache.update(m, meta)
+        let rowsMs = Date().timeIntervalSince(t0) * 1000
+        t0 = Date()
+        for _ in 0..<200 { cache.update(m, meta) }   // redraws: the scan counter, a poster arriving, a tap
+        let redrawMs = Date().timeIntervalSince(t0) * 1000
+        log("  \(lib.titles.count) titles: library \(Int(libMs)) ms, rows \(Int(rowsMs)) ms, 200 redraws \(Int(redrawMs)) ms, rows sorted \(cache.builds)×")
+        guard cache.builds == 1 else { return "rows sorted \(cache.builds) times for 200 redraws" }
+        guard cache.continueItems.count == 30, cache.featured != nil else { return "continue row \(cache.continueItems.count), featured \(cache.featured == nil ? "none" : "ok")" }
+        let names = cache.rows.first { $0.id == "shows" }?.titles.map { $0.title } ?? []
+        let ro = Locale(identifier: "ro")
+        guard zip(names, names.dropFirst()).allSatisfy({ $0.compare($1, locale: ro) != .orderedDescending }) else { return "shows row not in order" }
+        guard libMs < 4000, rowsMs < 2500, redrawMs < 300 else { return "too slow: library \(Int(libMs)) ms, rows \(Int(rowsMs)) ms, redraws \(Int(redrawMs)) ms" }
+        m.progress[files[1].itemId] = ["itemId": files[1].itemId, "positionMs": 200_000, "durationMs": 1_400_000, "hlc": "001795399999999-0000-ios"]
+        cache.update(m, meta)
+        guard cache.builds == 1, cache.continueItems.first?.entry.id == files[1].itemId else { return "new progress not first in the continue row, or rows sorted again" }
+        return nil
+    }
+
+    // MARK: scan
+    func scanTwice() async -> String? {
+        UserDefaults.standard.removeObject(forKey: "hh.ids"); UserDefaults.standard.removeObject(forKey: "hh.library")
+        let share = FakeShare(clip: clip)
+        for i in 0..<30 { let p = "Filme/Film \(i)/Film.\(i).mkv"; share.put(p, Self.bytes(p, 3000)) }
+        share.delayMs = 15
+        let m = await makeModel(share)
+        let a = Task { try? await m.scan { _ in } }
+        await sleep(30)
+        let b = Task { try? await m.scan { _ in } }
+        _ = await a.value; _ = await b.value
+        guard m.library.byItem.count == 30 else { return "\(m.library.byItem.count) files instead of 30" }
+        guard share.rangeReads == 30 else { return "\(share.rangeReads) fingerprint reads for 30 files (a second walk ran)" }
+        return nil
+    }
+    func scanFailingFolder() async -> String? {
+        UserDefaults.standard.removeObject(forKey: "hh.ids"); UserDefaults.standard.removeObject(forKey: "hh.library")
+        let share = FakeShare(clip: clip)
+        let first = ["Seriale/A/A.S01E01.mkv", "Seriale/A/A.S01E02.mkv", "Seriale/B/B.S01E01.mkv", "Seriale/B/B.S01E02.mkv", "Filme/C (2001).mkv"]
+        for p in first { share.put(p, Self.bytes(p, 3000)) }
+        let m = await makeModel(share)
+        var last = ""
+        do { try await m.scan { last = $0 } } catch { return "first scan: \(error)" }
+        guard m.library.byItem.count == 5 else { return "first scan found \(m.library.byItem.count)" }
+        share.failDirs = ["Seriale/B"]
+        share.failReads = ["Filme/E (2003).mkv"]
+        for p in ["Filme/D (2002).mkv", "Filme/E (2003).mkv"] { share.put(p, Self.bytes(p, 3000)) }
+        do { try await m.scan { last = $0 } } catch { return "scan with a folder that does not answer threw \(error)" }
+        let paths = Set(m.library.byItem.values.map { $0.file.path })
+        guard paths == Set(first + ["Filme/D (2002).mkv"]) else { return "after the second scan: \(paths.sorted())" }
+        guard last.contains("nu au răspuns") else { return "the result does not say some folders did not answer: \(last)" }
+        share.failDirs = [""]
+        let before = m.library.byItem.count
+        if (try? await m.scan { _ in }) != nil { return "a stick whose top folder does not answer gave a scan" }
+        guard m.library.byItem.count == before else { return "the library changed after a failed scan" }
+        return nil
+    }
+
+    // MARK: player
+    func playsAndSaves() async -> String? {
+        guard clip != nil else { return "no clip in Documents (the workflow copies tools/ci/fixtures/subsize.mkv)" }
+        guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }
+        let m = f.m
+        let p = await newPlayer()
+        await p.open(e, model: m, meta: nil, fromStart: false)
+        guard await waitFor(12, { p.timeMs >= 1500 }) else { return "the clip did not play (time \(p.timeMs) ms, state \(p.player.state.rawValue))" }
+        p.leave()
+        guard await waitFor(5, { !p.player.isPlaying }) else { return "still playing after Back" }
+        await sleep(800)
+        guard let r = await record(m, e), ProgressRules.int64(r["positionMs"]) >= 1000 else { return "no saved spot on the stick" }
+        guard p.opens == 1 else { return "\(p.opens) opens" }
+        return nil
+    }
+    func leaveWhileStarting() async -> String? {
+        guard clip != nil else { return "no clip" }
+        for backAfter in [0, 40, 150, 400, 900] {
+            guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }
+            let share = f.share, m = f.m
+            share.delayMs = 120   // every answer from the stick takes 120 ms
+            let p = await newPlayer()
+            let t = Task { await p.open(e, model: m, meta: nil, fromStart: false) }
+            await sleep(backAfter)
+            p.leave()
+            let atBack = p.timeMs
+            await t.value
+            await sleep(1500)
+            if p.player.isPlaying || p.timeMs > atBack + 300 { return "plays after Back pressed \(backAfter) ms into the start" }
+            if backAfter <= 40, await record(m, e) != nil { return "a spot was saved for an episode that never played (Back at \(backAfter) ms)" }
+        }
+        return nil
+    }
+    func nextThenLeave() async -> String? {
+        guard clip != nil else { return "no clip" }
+        for backAfter in [30, 300, 900, 1800] {
+            guard let f = await libraryModel(), let e1 = episode(f.m, 1), let e2 = episode(f.m, 2) else { return "library" }
+            let share = f.share, m = f.m
+            let p = await newPlayer()
+            await p.open(e1, model: m, meta: nil, fromStart: false)
+            guard await waitFor(12, { p.timeMs >= 800 }) else { return "episode 1 did not play" }
+            share.delayMs = 400   // the stick slows down
+            let t = Task { await p.playNext(e2, meta: nil, markWatched: true) }
+            await sleep(backAfter)
+            p.leave()
+            _ = await t.value
+            await sleep(2000)
+            if p.player.isPlaying { return "episode 2 plays after Back pressed \(backAfter) ms after Next" }
+            if p.opens > 2 { return "\(p.opens) opens" }
+        }
+        return nil
+    }
+    func doubleNext() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await libraryModel(), let e1 = episode(f.m, 1), let e2 = episode(f.m, 2), let e3 = episode(f.m, 3) else { return "library" }
+        let share = f.share, m = f.m
+        let p = await newPlayer()
+        await p.open(e1, model: m, meta: nil, fromStart: false)
+        guard await waitFor(12, { p.timeMs >= 800 }) else { return "episode 1 did not play" }
+        share.delayMs = 150
+        let a = Task { await p.playNext(e2, meta: nil, markWatched: false) }
+        await sleep(20)
+        let b = Task { await p.playNext(e2, meta: nil, markWatched: false) }   // second tap on the same button
+        let c = Task { await p.playNext(e3, meta: nil, markWatched: true) }    // and the countdown ending meanwhile
+        let ra = await a.value, rb = await b.value, rc = await c.value
+        guard ra, !rb, !rc else { return "answers \(ra) \(rb) \(rc): only the first may open" }
+        guard p.opens == 2, p.current?.id == e2.id else { return "\(p.opens) opens, now on \(p.current?.file.path ?? "nothing")" }
+        guard await waitFor(12, { p.timeMs >= 500 && p.player.isPlaying }) else { return "episode 2 does not play" }
+        share.delayMs = 0
+        guard await p.playNext(e3, meta: nil, markWatched: false), p.current?.id == e3.id else { return "a later Next was refused" }
+        return nil
+    }
+    func slowBack() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }
+        let share = f.share, m = f.m
+        let p = await newPlayer()
+        await p.open(e, model: m, meta: nil, fromStart: false)
+        guard await waitFor(12, { p.timeMs >= 1500 }) else { return "did not play" }
+        UserDefaults.standard.removeObject(forKey: "hh.pending")
+        share.delayMs = 3000
+        let t0 = Date()
+        p.leave()
+        let ms = Date().timeIntervalSince(t0) * 1000
+        guard ms < 100 else { return "Back took \(Int(ms)) ms" }
+        guard await waitFor(1, { !p.player.isPlaying }) else { return "still playing after Back" }
+        // the spot is kept on the device right away, even if the app were closed before the slow stick answers
+        guard await waitFor(2, { self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "spot not kept on the device: \(pendingKeys())" }
+        share.delayMs = 0
+        guard await waitFor(15, { !self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the save did not reach the stick" }
+        guard let r = await record(m, e), ProgressRules.int64(r["positionMs"]) >= 1000 else { return "no saved spot on the stick" }
+        return nil
+    }
+    func stickGoneAndBack() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }
+        let share = f.share, m = f.m
+        UserDefaults.standard.removeObject(forKey: "hh.pending")
+        let p = await newPlayer()
+        await p.open(e, model: m, meta: nil, fromStart: false)
+        guard await waitFor(12, { p.timeMs >= 2500 }) else { return "did not play" }
+        share.offline = true
+        p.leave()
+        let key = pid + "|" + e.id
+        guard await waitFor(3, { self.pendingKeys().contains(key) }) else { return "the spot was not kept on the device" }
+        await sleep(500)
+        guard pendingKeys().contains(key) else { return "the spot was dropped while the stick was gone" }
+        share.offline = false
+        await m.flushLeftovers()
+        guard await waitFor(5, { !self.pendingKeys().contains(key) }) else { return "still waiting after the stick returned" }
+        guard let r = await record(m, e), ProgressRules.int64(r["positionMs"]) >= 2000 else { return "the spot on the stick is missing or too early" }
+        return nil
+    }
+    func playDoesNotWait() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }
+        let share = f.share, m = f.m
+        let p = await newPlayer()
+        await p.open(e, model: m, meta: nil, fromStart: false)
+        guard await waitFor(12, { p.timeMs >= 800 }) else { return "did not play" }
+        p.player.pause()
+        guard await waitFor(3, { !p.player.isPlaying }) else { return "did not pause" }
+        share.delayMs = 20_000   // the stick does not answer at all
+        let t0 = Date()
+        p.togglePlay()
+        guard await waitFor(6, { p.player.isPlaying }) else { return "play waited for the stick" }
+        let ms = Date().timeIntervalSince(t0) * 1000
+        guard ms < 4000 else { return "play started after \(Int(ms)) ms" }
+        share.delayMs = 0
+        return nil
+    }
+}
+
+/// Share in memory: the record store works on it as on the stick; playback goes to the local clip. It can be slow
+/// (delayMs for every answer), gone (offline), or have folders and files that do not answer.
+final class FakeShare: AppShare, @unchecked Sendable {
+    private let lock = NSLock()
+    private var files: [String: Data] = [:]
+    private var _delayMs = 0, _offline = false, _failDirs = Set<String>(), _failReads = Set<String>(), _rangeReads = 0
+    let clip: URL?
+    init(clip: URL?) { self.clip = clip }
+    var delayMs: Int { get { lock.withLock { _delayMs } } set { lock.withLock { _delayMs = newValue } } }
+    var offline: Bool { get { lock.withLock { _offline } } set { lock.withLock { _offline = newValue } } }
+    var failDirs: Set<String> { get { lock.withLock { _failDirs } } set { lock.withLock { _failDirs = newValue } } }
+    var failReads: Set<String> { get { lock.withLock { _failReads } } set { lock.withLock { _failReads = newValue } } }
+    var rangeReads: Int { lock.withLock { _rangeReads } }
+    func put(_ path: String, _ data: Data) { lock.withLock { files[path] = data } }
+
+    private func wait() async throws {
+        let d = delayMs
+        if d > 0 { try? await Task.sleep(nanoseconds: UInt64(d) * 1_000_000) }
+        if offline { throw CoreError.offline("the stick does not answer (self-test)") }
+    }
+    func list(_ dir: String) async throws -> [String] {
+        try await wait()
+        let p = dir.isEmpty ? "" : dir + "/"
+        return lock.withLock {
+            files.keys.compactMap { k -> String? in
+                guard k.hasPrefix(p) else { return nil }
+                let rest = k.dropFirst(p.count)
+                return rest.contains("/") ? nil : String(rest)
+            }
+        }
+    }
+    func read(_ path: String) async throws -> Data {
+        try await wait()
+        guard let d = lock.withLock({ files[path] }) else { throw CoreError.notFound("NOT_FOUND \(path)") }
+        return d
+    }
+    func writeNew(_ path: String, _ data: Data) async throws {
+        try await wait()
+        let ok = lock.withLock { () -> Bool in
+            if files[path] != nil { return false }
+            files[path] = data; return true
+        }
+        if !ok { throw CoreError.invalid("EEXIST \(path)") }
+    }
+    func remove(_ path: String) async throws { try await wait(); lock.withLock { files[path] = nil } }
+    func mkdirp(_ dir: String) async throws { try await wait() }
+    func reset() {}
+    func walk(_ dir: String, maxDepth: Int) async throws -> WalkResult {
+        try await wait()
+        let (all, fails) = lock.withLock { (files, _failDirs) }
+        if fails.contains(dir) { throw CoreError.offline("the folder does not answer (self-test)") }
+        var r = WalkResult()
+        for (k, d) in all where !k.hasPrefix("HouseholdPlayer/") {
+            if let f = fails.first(where: { k.hasPrefix($0 + "/") }) { if !r.failedDirs.contains(f) { r.failedDirs.append(f) }; continue }
+            let ext = Naming.ext((k as NSString).lastPathComponent)
+            guard Naming.videoExtensions.contains(ext) || Subtitles.extensions.contains(ext) else { continue }
+            r.entries.append(WalkEntry(path: k, size: Int64(d.count), mtime: 1_700_000_000_000))
+        }
+        r.entries.sort { $0.path < $1.path }
+        return r
+    }
+    func readRange(_ path: String, start: Int64, end: Int64) async throws -> Data {
+        try await wait()
+        let (d, fail) = lock.withLock { () -> (Data?, Bool) in _rangeReads += 1; return (files[path], _failReads.contains(path)) }
+        if fail { throw CoreError.offline("the file does not answer (self-test)") }
+        guard let d else { throw CoreError.notFound("NOT_FOUND \(path)") }
+        let a = Int(max(0, start)), b = Int(min(Int64(d.count - 1), end))
+        guard a <= b else { return Data() }
+        return d.subdata(in: a..<(b + 1))
+    }
+    func playback(_ path: String, user: String, password: String, domain: String) throws -> (URL, [String]) {
+        guard let c = clip else { throw CoreError.notFound("no clip") }
+        return (c, [])
+    }
+}
+
+/// What the simulator shows during the self-test: the player under test and the results so far.
+struct SelfTestView: View {
+    @StateObject private var t = SelfTest()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Autotest Filmoteca").font(.headline)
+            if let pc = t.pc { VLCVideoView(pc: pc).id(ObjectIdentifier(pc)).frame(height: 180) } else { Color.black.frame(height: 180) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(t.lines.enumerated()), id: \.offset) { Text($0.element).font(.caption2.monospaced()) }
+                }
+            }
+        }
+        .padding()
+        .task { await t.runAll() }
+    }
+}
+#endif

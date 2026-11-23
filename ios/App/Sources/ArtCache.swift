@@ -8,7 +8,7 @@ import HouseholdCore
 actor ArtCache {
     static let shared = ArtCache()
     nonisolated let memory: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 400; return c }()
-    private var share: SMBShareAdapter?
+    private var share: ShareAdapter?
     private var shareDirReady = false
     private var inflight: [String: Task<UIImage?, Never>] = [:]
     private let dir: URL
@@ -18,7 +18,7 @@ actor ArtCache {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    func setShare(_ adapter: SMBShareAdapter?) { share = adapter; shareDirReady = false }
+    func setShare(_ adapter: ShareAdapter?) { share = adapter; shareDirReady = false }
 
     nonisolated func cached(_ url: String) -> UIImage? { memory.object(forKey: url as NSString) }
 

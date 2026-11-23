@@ -53,14 +53,24 @@ struct TitleMeta: Codable, Hashable, Sendable {
     init?(record: Record) {
         var r = [String: Any]()
         for (k, v) in record where !["hlc", "crc", "device", "key", "schema", "titleKey"].contains(k) { r[k] = v }
-        guard let d = try? JSONSerialization.data(withJSONObject: r), let m = try? JSONDecoder().decode(TitleMeta.self, from: d) else { return nil }
+        guard let d = JSON.data(r), let m = try? JSONDecoder().decode(TitleMeta.self, from: d) else { return nil }
         self = m
     }
 }
 
 @MainActor
 final class MetaService: ObservableObject {
-    @Published private(set) var byKey: [String: TitleMeta] = [:]
+    @Published private(set) var byKey: [String: TitleMeta] = [:] {
+        didSet {
+            version &+= 1
+            let anime = byKey.reduce(into: 0) { h, kv in if kv.value.isAnime { h ^= kv.key.hashValue } }
+            if anime != animeHash { animeHash = anime; kindsVersion &+= 1 }
+        }
+    }
+    /// Change counters for the home screen: `version` on any change (pictures), `kindsVersion` only when the set of
+    /// titles shown as anime changed (that moves titles between rows).
+    private(set) var version = 0, kindsVersion = 0
+    private var animeHash = 0
     @Published private(set) var busy = false
     private var loadedShared = false
     private let localURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("meta-v1.json")
@@ -70,15 +80,19 @@ final class MetaService: ObservableObject {
     }
 
     func meta(_ t: Title) -> TitleMeta? { meta(key: t.key) }
+    #if DEBUG
+    /// Self-test only.
+    func setForTest(_ key: String, _ m: TitleMeta?) { byKey[key] = m }
+    #endif
     func meta(key: String) -> TitleMeta? { byKey[key].flatMap { $0.source == "none" ? nil : $0 } }
     func displayKind(_ t: Title) -> String { t.kind == "show" && (byKey[t.key]?.isAnime ?? false) ? "anime" : t.kind }
     func displayName(_ t: Title) -> String { t.title }
 
     func episode(_ e: Entry) -> EpisodeMeta? {
         guard let m = byKey[e.titleKey] else { return nil }
-        if let eps = e.parsed.episodes, let x = m.episodes["s\(e.parsed.season ?? 1)e\(eps[0])"] { return x }
+        if let ep = e.parsed.episodes?.first, let x = m.episodes["s\(e.parsed.season ?? 1)e\(ep)"] { return x }
         if let a = e.parsed.absolute, a >= 1, a <= m.absoluteOrder.count { return m.episodes[m.absoluteOrder[a - 1]] }
-        if let eps = e.parsed.episodes, e.parsed.season == nil, eps[0] >= 1, eps[0] <= m.absoluteOrder.count { return m.episodes[m.absoluteOrder[eps[0] - 1]] }
+        if let ep = e.parsed.episodes?.first, e.parsed.season == nil, ep >= 1, ep <= m.absoluteOrder.count { return m.episodes[m.absoluteOrder[ep - 1]] }
         return nil
     }
 

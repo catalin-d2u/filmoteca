@@ -20,7 +20,7 @@ final class SkipService {
         }
     }
     private func saveLocal() {
-        if let d = try? JSONSerialization.data(withJSONObject: ["skips": skips]) { try? d.write(to: localURL, options: .atomic) }
+        if let d = JSON.data(["skips": skips]) { try? d.write(to: localURL, options: .atomic) }
     }
     private static func clean(_ r: Record) -> Record { r.filter { !["hlc", "crc", "device", "key", "schema"].contains($0.key) } }
 

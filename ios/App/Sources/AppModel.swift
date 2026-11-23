@@ -10,8 +10,12 @@ final class AppModel: ObservableObject {
     @Published var deviceLabel: String { didSet { save() } }
     @Published var profiles: [Record] = []
     @Published var profile: Record?
-    @Published var library = Library()
-    @Published var progress: [String: Record] = [:]
+    @Published var library = Library() { didSet { libraryVersion &+= 1 } }
+    @Published var progress: [String: Record] = [:] { didSet { progressVersion &+= 1 } }
+    /// Change counters, so the home screen sorts its rows again only when the library or the progress changed.
+    private(set) var libraryVersion = 0, progressVersion = 0
+    /// The profile whose records are in `progress` (a refresh rereads only what changed for the same profile).
+    private var progressOf = ""
     @Published var status: String = ""
     @Published var pendingCount = 0
     /// True once the stick answered; the profile screen waits for it instead of showing an empty list.
@@ -20,7 +24,9 @@ final class AppModel: ObservableObject {
     private var connectTask: Task<Bool, Never>?
     let deviceId: String
     private(set) var store: RecordStore?
-    private(set) var adapter: SMBShareAdapter?
+    private(set) var adapter: AppShare?
+    /// True while a scan runs: a second tap on "Rescanează" does not start another walk over the same stick.
+    @Published private(set) var scanning = false
     let defaults = UserDefaults.standard
 
     init() {
@@ -57,8 +63,11 @@ final class AppModel: ObservableObject {
         defaults.set(dlnaLocation, forKey: "hh.dlna"); defaults.set(deviceLabel, forKey: "hh.label")
     }
     func connect() async throws {
-        let a = SMBShareAdapter(host: share.host, share: share.share, root: share.root, user: share.username, password: password, domain: share.domain)
+        let a = try SMBShareAdapter(host: share.host, share: share.share, root: share.root, user: share.username, password: password, domain: share.domain)
         _ = try await a.list("")
+        await attach(a)
+    }
+    private func attach(_ a: AppShare) async {
         adapter = a
         await ArtCache.shared.setShare(a)
         store = RecordStore(adapter: a, hlc: HLC(device: deviceId))
@@ -66,6 +75,10 @@ final class AppModel: ObservableObject {
         if dlnaLocation.isEmpty, let cfg = try? await store?.get("config", "dlna"), let loc = cfg["location"] as? String { dlnaLocation = loc }
         await flushLeftovers()
     }
+    #if DEBUG
+    /// Self-test only: works on a share in memory instead of the stick.
+    func use(share a: AppShare) async { await attach(a) }
+    #endif
     /// Called when the app becomes active again: drop the stale SMB session and pick up progress saved elsewhere.
     func resumeFromBackground() async {
         adapter?.reset()
@@ -99,7 +112,7 @@ final class AppModel: ObservableObject {
         do {
             let all = try await s.getAll("profiles")
             profiles = all.values.filter { ($0["deleted"] as? Bool) != true }.sorted { ($0["createdAt"] as? String ?? "") < ($1["createdAt"] as? String ?? "") }
-            defaults.set(try? JSONSerialization.data(withJSONObject: profiles), forKey: "hh.profiles")
+            defaults.set(JSON.data(profiles), forKey: "hh.profiles")
         } catch {
             status = "Folderul partajat nu răspunde: \(error.localizedDescription)"
             if let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
@@ -114,12 +127,13 @@ final class AppModel: ObservableObject {
     func select(_ p: Record) async { profile = p; await refreshProgress() }
     func refreshProgress() async {
         guard let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
-        if let all = try? await s.getAll(col) { progress = all }
+        // records that did not change since the last refresh are not read again (thousands of files on a big library)
+        if let all = try? await s.getAll(col, known: progressOf == pid ? progress : [:]) { progress = all; progressOf = pid }
     }
     func loadCorrections() async -> [String: Correction] {
         guard let s = store, let all = try? await s.getAll("corrections") else { return [:] }
         var out = [String: Correction]()
-        for (k, r) in all { if let d = try? JSONSerialization.data(withJSONObject: r), let c = try? JSONDecoder().decode(Correction.self, from: d) { out[k] = c } }
+        for (k, r) in all { if let d = JSON.data(r), let c = try? JSONDecoder().decode(Correction.self, from: d) { out[k] = c } }
         return out
     }
     func saveCorrection(_ itemId: String, _ c: Correction) async throws {
@@ -132,10 +146,19 @@ final class AppModel: ObservableObject {
 
     // MARK: scan (SMB walk + fingerprint; reuses the shared index so known files need no reads)
     func scan(progress report: @escaping (String) -> Void) async throws {
+        guard !scanning else { return }
         guard let a = adapter, let s = store else { throw CoreError.offline("Neconectat") }
+        scanning = true
+        defer { scanning = false }
         report("Se citește structura folderelor…")
-        let walked = try await a.walk("", maxDepth: 8)
+        let result = try await a.walk("", maxDepth: 8)
+        let walked = result.entries
         let videos = walked.filter { Naming.isVideo($0.path) }
+        // files under a folder that did not answer, or that could not be read now, stay as they were (they are not deleted)
+        let old = library.byItem.values.map { $0.file }
+        let kept = old.filter { f in result.failedDirs.contains { f.path.hasPrefix($0 + "/") } }
+        let oldByPath = Dictionary(old.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        var unreadable = 0
         var known = [String: String]()   // path|size -> itemId from shared index + local cache
         if let idx = try? await s.get("index", "library"), let files = idx["files"] as? [Record] {
             for f in files { if let p = f["path"] as? String, let id = f["itemId"] as? String { known["\(p)|\(ProgressRules.int64(f["size"]))"] = id } }
@@ -148,7 +171,11 @@ final class AppModel: ObservableObject {
             let k = "\(v.path)|\(v.size)"
             let id: String
             if let hit = known[k] { id = hit } else {
-                id = try await MediaIdentity.fingerprint(size: v.size) { st, en in try await a.readRange(v.path, start: st, end: en) }
+                do { id = try await MediaIdentity.fingerprint(size: v.size) { st, en in try await a.readRange(v.path, start: st, end: en) } } catch {
+                    unreadable += 1
+                    if let f = oldByPath[v.path], !seen.contains(f.itemId) { seen.insert(f.itemId); files.append(f) }
+                    continue
+                }
                 known[k] = id
             }
             if seen.contains(id) { continue }; seen.insert(id)
@@ -159,17 +186,19 @@ final class AppModel: ObservableObject {
             let subs = Subtitles.findSidecars(video: name, siblings: sibs, subsDir: subsDirs).map { t -> SubtitleTrack in var t = t; t.dir = t.dir ?? dir; return t }
             files.append(MediaFile(itemId: id, path: v.path, size: v.size, mtime: v.mtime, smbPath: v.path, subtitles: subs))
         }
+        for f in kept where !seen.contains(f.itemId) { seen.insert(f.itemId); files.append(f) }
         defaults.set(known, forKey: "hh.ids")
         defaults.set(try? JSONEncoder().encode(files), forKey: "hh.library")
         library = Library(files: files, corrections: await loadCorrections())
         _ = try? await s.put("index", "library", ["files": files.map { ["itemId": $0.itemId, "path": $0.path, "size": $0.size, "mtime": $0.mtime ?? NSNull()] as Record }, "scannedBy": deviceLabel])
-        report("✓ \(files.count) fișiere")
+        let missed = result.failedDirs.count + unreadable
+        report(missed == 0 ? "✓ \(files.count) fișiere" : "✓ \(files.count) fișiere (\(missed) nu au răspuns, rămân cele de dinainte)")
     }
 
     // MARK: pending saves after an abrupt exit
     func persistPending(_ key: String, _ list: [(body: Record, createdAt: Int64)], _ observed: String) {
         var all = defaults.dictionary(forKey: "hh.pending") ?? [:]
-        if let last = list.last, let data = try? JSONSerialization.data(withJSONObject: ["body": last.body, "createdAt": last.createdAt, "observed": observed]) { all[key] = data } else { all[key] = nil }
+        if let last = list.last, let data = JSON.data(["body": last.body, "createdAt": last.createdAt, "observed": observed] as [String: Any]) { all[key] = data } else { all[key] = nil }
         defaults.set(all, forKey: "hh.pending"); pendingCount = all.count
     }
     func flushLeftovers() async {
@@ -184,4 +213,10 @@ final class AppModel: ObservableObject {
             _ = try? await sess.flush()
         }
     }
+}
+
+/// JSONSerialization stops the app (an Objective-C exception that `try?` does not catch) on a value JSON can't hold,
+/// such as an infinite number in a damaged record; this checks first.
+enum JSON {
+    static func data(_ o: Any) -> Data? { JSONSerialization.isValidJSONObject(o) ? try? JSONSerialization.data(withJSONObject: o) : nil }
 }

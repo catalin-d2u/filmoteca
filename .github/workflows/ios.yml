@@ -1,5 +1,5 @@
 # Manually triggered macOS build. Start it from GitHub (Actions → ios → Run workflow); no Mac needed.
-# mode=simulator : unsigned Simulator build + core tests (free, no Apple account).
+# mode=simulator : unsigned Simulator build + core tests + the in-app self-test (free, no Apple account).
 # mode=unsigned  : unsigned device .ipa for sideloading from Windows with Sideloadly + a free Apple ID (re-sign every 7 days).
 # mode=device    : signed .ipa for your own devices (needs the secrets below; see docs/ro/ghid-rapid.md §6).
 # upload_testflight is off by default and must stay off until you decide to publish to TestFlight.
@@ -10,7 +10,7 @@ on:
       mode: { type: choice, options: [unsigned, simulator, device], default: unsigned }
       export_method: { type: choice, options: [development, release-testing], default: development }
       upload_testflight: { type: boolean, default: false }
-      screens: { type: string, default: "home detail player tracks upnext subsize subsize2", description: "simulator mode: demo screens to capture (subsize* run on iPhone only)" }
+      screens: { type: string, default: "home detail player tracks upnext subsize subsize2", description: "simulator mode: demo screens to capture (subsize* run on iPhone only; empty = none)" }
 jobs:
   build:
     runs-on: macos-15
@@ -39,6 +39,26 @@ jobs:
           xcodebuild -project Filmoteca.xcodeproj -scheme Filmoteca -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
           cd build/Build/Products/Debug-iphonesimulator && zip -qr ../../../../Filmoteca-simulator.zip Filmoteca.app
+      - name: In-app self-test (real player and store; slow, failing or missing stick; Back while starting; next episode; damaged settings; 1500 titles)
+        if: inputs.mode == 'simulator'
+        run: |
+          cd ios
+          APP=build/Build/Products/Debug-iphonesimulator/Filmoteca.app
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl install "$UDID" "$APP"
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BID" data)
+          mkdir -p "$DATA/Documents" && cp ../tools/ci/fixtures/subsize.mkv "$DATA/Documents/"
+          OUT="$DATA/Documents/selftest.txt"; rm -f "$OUT"
+          ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BID" -selfTest > selftest-console.log 2>&1 & )
+          for i in $(seq 1 150); do grep -q "SELFTEST DONE" "$OUT" 2>/dev/null && break; sleep 2; done
+          echo "== self-test"; cat "$OUT" || echo "no results file"
+          echo "== console (last lines)"; tail -60 selftest-console.log || true
+          for f in ~/Library/Logs/DiagnosticReports/Filmoteca*; do [ -f "$f" ] && { echo "== crash $f"; head -120 "$f"; }; done || true
+          xcrun simctl terminate "$UDID" "$BID" || true
+          grep -q "SELFTEST DONE" "$OUT" || { echo "::error::the self-test did not finish (crash or hang)"; exit 1; }
+          if grep -q "SELFTEST FAIL" "$OUT"; then grep "SELFTEST FAIL" "$OUT" | sed 's/^/::error::/'; exit 1; fi
       - name: Simulator launch smoke test (does the app start and stay up?)
         if: inputs.mode == 'simulator'
         env: { SCREENS: "${{ inputs.screens }}" }
@@ -49,7 +69,7 @@ jobs:
           echo "== dyld deps"; otool -L "$APP/Filmoteca" || true
           echo "== Info.plist"; plutil -p "$APP/Info.plist" || true
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
-          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
           BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
           ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BID" > launch.log 2>&1 & )
@@ -74,6 +94,7 @@ jobs:
               echo "=====BEGIN $2-$screen"; base64 -i "small-$2-$screen.jpg" | fold -w 120; echo "=====END $2-$screen"
             done
           }
+          [ -z "$SCREENS" ] && exit 0   # no demo screens asked for: save the macOS minutes
           demo "$UDID" iphone
           xcrun simctl shutdown "$UDID" || true
           PAD=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=[x for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for x in v if x["name"].startswith("iPad")];p=[x for x in d if x["name"].startswith("iPad (")] or [x for x in d if "Air" in x["name"]] or d;print(p[0]["udid"], p[0]["name"], file=sys.stderr);print(p[0]["udid"])')

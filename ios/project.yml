@@ -6,7 +6,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.3.3"
+    MARKETING_VERSION: "0.3.4"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.10"
     TARGETED_DEVICE_FAMILY: "1,2"            # iPhone + iPad, one universal app
@@ -14,6 +14,9 @@ settings:
     HH_BUNDLE_ID: local.household.filmoteca   # override in CI with your own reverse-DNS id when signing
     DEVELOPMENT_TEAM: "$(HH_TEAM_ID)"
     CODE_SIGN_STYLE: Manual
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"   # the in-app self-test (-selfTest) exists only in Debug
 packages:
   HouseholdCore: { path: HouseholdCore }
   AMSMB2: { url: https://github.com/amosavian/AMSMB2, exactVersion: 4.0.3 }
