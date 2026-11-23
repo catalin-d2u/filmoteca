@@ -8,39 +8,55 @@ struct ProfilePickerView: View {
     @Environment(\.horizontalSizeClass) var sizeClass
     @State var creating = false
     var wide: Bool { sizeClass == .regular }
-    var tile: CGFloat { wide ? 150 : 112 }
-    var columns: [GridItem] {
-        Array(repeating: GridItem(.fixed(tile), spacing: wide ? 36 : 28, alignment: .top), count: wide ? max(1, min(5, model.profiles.count + 1)) : 2)
+
+    /// Tile size and columns for the width at hand: two columns on the phone; on the iPad one row while the tiles stay
+    /// at least 110 pt (portrait included), else fewer columns.
+    static func layout(width: CGFloat, count: Int, wide: Bool) -> (tile: CGFloat, cols: Int, gap: CGFloat) {
+        let gap: CGFloat = wide ? 32 : 28, usable = max(220, width - 48)
+        guard wide else { return (min(124, (usable - gap) / 2), 2, gap) }
+        var cols = max(1, min(5, count))
+        while cols > 1 {
+            let t = (usable - gap * CGFloat(cols - 1)) / CGFloat(cols)
+            if t >= 110 { return (min(150, t), cols, gap) }
+            cols -= 1
+        }
+        return (min(150, usable), 1, gap)
     }
 
     var body: some View {
-        ZStack {
-            ProfileScreen.bg.ignoresSafeArea()
-            VStack(spacing: 0) {
-                BrandMark().frame(maxWidth: .infinity, alignment: wide ? .leading : .center).padding(.horizontal, 28).padding(.top, 10)
-                Spacer(minLength: 16)
-                Text("Cine se uită?").font(.system(size: wide ? 46 : 30, weight: .medium)).foregroundStyle(.white)
-                LazyVGrid(columns: columns, spacing: wide ? 36 : 26) {
-                    ForEach(model.profiles.map { ProfileItem(record: $0) }) { item in
-                        let p = item.record
-                        Button { Task { await model.select(p) } } label: {
-                            ProfileTile(emoji: avatarEmoji[p["avatar"] as? String ?? ""] ?? "🙂", tint: color(p["color"] as? String), name: p["name"] as? String ?? "", size: tile)
+        VStack(spacing: 0) {
+            BrandMark().frame(maxWidth: .infinity, alignment: wide ? .leading : .center).padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 6)
+            GeometryReader { g in
+                let l = Self.layout(width: g.size.width, count: model.profiles.count + 1, wide: wide)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Text("Cine se uită?").font(.system(size: wide ? 46 : 30, weight: .medium)).foregroundStyle(.white)
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(l.tile), spacing: l.gap, alignment: .top), count: l.cols), spacing: wide ? 36 : 26) {
+                            ForEach(model.profiles.map { ProfileItem(record: $0) }) { item in
+                                let p = item.record
+                                Button { Task { await model.select(p) } } label: {
+                                    ProfileTile(emoji: avatarEmoji[p["avatar"] as? String ?? ""] ?? "🙂", tint: color(p["color"] as? String), name: p["name"] as? String ?? "", size: l.tile)
+                                }
+                                .buttonStyle(ProfileButtonStyle())
+                            }
+                            Button { creating = true } label: { AddProfileTile(size: l.tile) }
+                                .buttonStyle(ProfileButtonStyle())
+                                .disabled(!model.isConnected).opacity(model.isConnected ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
                         }
-                        .buttonStyle(ProfileButtonStyle())
+                        .padding(.top, wide ? 44 : 30)
+                        connection.padding(.top, 24)
+                        NavigationLink { DiagnosticsView() } label: { Text("Diagnostic") }
+                            .buttonStyle(OutlineButtonStyle())
+                            .padding(.top, wide ? 40 : 28)
                     }
-                    Button { creating = true } label: { AddProfileTile(size: tile) }
-                        .buttonStyle(ProfileButtonStyle())
-                        .disabled(!model.isConnected).opacity(model.isConnected ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
+                    .padding(.vertical, 20)
+                    .frame(width: g.size.width)
+                    .frame(minHeight: g.size.height)   // centred while it fits, scrolls when it does not
                 }
-                .padding(.top, wide ? 44 : 30)
-                connection.padding(.top, 24)
-                Spacer(minLength: 16)
-                NavigationLink { DiagnosticsView() } label: { Text("Diagnostic") }
-                    .buttonStyle(OutlineButtonStyle())
-                    .padding(.bottom, 18)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal)
         }
+        .background(ProfileScreen.bg.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $creating) { NewProfileView() }
         .task {
@@ -214,7 +230,7 @@ struct NewProfileView: View {
                         .focused($nameFocused).submitLabel(.done).textInputAutocapitalization(.words)
                 }
                 label("Avatar")
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 52, maximum: 60), spacing: 10)], alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(52), spacing: 10), count: 5), alignment: .leading, spacing: 10) {   // two even rows of five
                     ForEach(ProfileScreen.avatars, id: \.self) { a in
                         Button { avatar = a } label: {
                             Text(avatarEmoji[a] ?? "🙂").font(.system(size: 30)).frame(width: 52, height: 52)
