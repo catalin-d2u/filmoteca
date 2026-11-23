@@ -504,7 +504,7 @@ final class HomeRows {
     /// "3" or "3-4" from the correction form. A typo such as "1-99999999" used to build a list of millions of episodes
     /// and stop the app; a range is kept to at most 50 episodes, numbers to 0…100000.
     static func episodeList(_ text: String) -> [Int]? {
-        let parts = text.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.filter { (0...100_000).contains($0) }
+        let parts = text.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.map { min(max($0, 0), 100_000) }
         guard let a = parts.first else { return nil }
         let b = max(a, parts.last ?? a)
         return Array(a...min(b, a + 49))

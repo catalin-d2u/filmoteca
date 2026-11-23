@@ -56,6 +56,7 @@ Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
 - Dacă te oprești sau ieși din aplicație înainte de ultimele 30 de secunde, episodul **nu** se marchează ca văzut și continuă de unde ai rămas, chiar dacă erai în genericul de final.
 - În **Audio și subtitrări** reglezi **Mărimea** (A− / A+) și **Decalajul** subtitrării, în pași de 0,5 s (**+** = apare mai târziu). Fiecare dispozitiv își ține mărimea lui: la început e 80% pe telefon și 70% pe tabletă. La o mărime nouă imaginea se oprește cam o secundă și filmul continuă din același loc, cu aceeași subtitrare. Subtitrările cu stil (ASS, des la anime) își păstrează mărimea lor.
 - **Sari peste intro** apare doar când aplicația știe singură unde e introul: din capitolele fișierului sau, la anime, din AniSkip. Butonul **Intro** pentru marcaje puse de mână a fost scos (de la 0.3.2).
+- **Înapoi** răspunde imediat, chiar dacă stick-ul e lent sau nu răspunde (de la 0.3.4). Locul la care ai rămas se ține pe telefon și ajunge pe stick când acesta răspunde din nou.
 
 ## Dacă ceva nu merge
 
@@ -65,4 +66,5 @@ Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
 | „maximum App ID limit” | ai atins 10 ID-uri în 7 zile; aștepți sau folosești alt Apple ID |
 | „only have 3 sideloaded apps” | șterge o altă aplicație instalată prin Sideloadly |
 | Aplicația nu pornește după o săptămână | semnătura a expirat; refaci pasul 4 |
+| „Adresa routerului nu e bună” | în **Setări** scrie doar adresa, de exemplu `192.168.0.1`, fără `smb://` și fără `/sda1` |
 | Aplicația nu vede routerul | **Configurări → Confidențialitate → Rețea locală → Filmoteca** pornit (**Settings → Privacy & Security → Local Network → Filmoteca**) |

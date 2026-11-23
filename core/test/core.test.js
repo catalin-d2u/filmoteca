@@ -214,3 +214,10 @@ test('rename semantics probe reports replace vs fail', function () {
   v.rename = function (a, b, replace) { if (share.files.has(b) && !replace) return Promise.reject(new Error('EEXIST')); share.files.set(b, share.files.get(a)); share.files.delete(a); return Promise.resolve(); };
   return core.probe.renameSemantics(v, '/HP/v1/probe').then(function (r) { assert.ok(/^fails-if-exists/.test(r.plain), JSON.stringify(r)); assert.strictEqual(r.replace, 'replaces'); assert.strictEqual(share.files.size, 0); });
 });
+
+test('xml vectors (shared with Swift) match core/src/xml.js', function () {
+  var fresh = require('../tools/gen-xml-vectors').build();
+  var saved = require('../vectors/xml.json');
+  assert.ok(saved.cases.length > 300);
+  assert.deepStrictEqual(saved, JSON.parse(JSON.stringify(fresh)), 'run: node core/tools/gen-xml-vectors.js');
+});

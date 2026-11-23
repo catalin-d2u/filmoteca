@@ -16,6 +16,8 @@ final class SelfTest: ObservableObject {
     /// The player under test, on screen so VLC has a view to draw in.
     @Published var pc: PlayerController?
     private var passed = 0, total = 0
+    /// Every player of the run stays alive: libVLC must not free a player that is still stopping.
+    private var keep: [PlayerController] = []
     private let out: URL
     let clip: URL?
     let pid = "selftest01"
@@ -95,6 +97,7 @@ final class SelfTest: ObservableObject {
         pc?.leave()
         let p = PlayerController()
         pc = p
+        keep.append(p)
         try? await Task.sleep(nanoseconds: 300_000_000)   // the view appears and gives VLC its surface
         return p
     }

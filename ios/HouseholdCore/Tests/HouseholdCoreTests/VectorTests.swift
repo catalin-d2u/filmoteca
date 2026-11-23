@@ -55,6 +55,32 @@ final class VectorTests: XCTestCase {
         let out = Subtitles.utf8ForPlayer(cp1250, format: "srt", lang: "ro")
         XCTAssertEqual(String(data: out.data, encoding: .utf8), "Și țară"); XCTAssertEqual(out.encoding, "windows-1250")
     }
+    /// The XML reader gives the same tree as core/src/xml.js on the DLNA fixtures and hundreds of damaged copies of them
+    /// (core/vectors/xml.json, made by core/tools/gen-xml-vectors.js).
+    func testXmlVectorsReadAsOnTheTV() throws {
+        func same(_ a: String, _ b: String) -> Bool { Array(a.unicodeScalars) == Array(b.unicodeScalars) }
+        func diff(_ n: XNode, _ t: [String: Any], _ at: String) -> String? {
+            guard same(n.name, t["name"] as? String ?? "") else { return "\(at): name \(n.name.debugDescription) vs \(String(describing: t["name"]))" }
+            let attrs = t["attrs"] as? [String: String] ?? [:]
+            guard n.attrs.count == attrs.count, attrs.allSatisfy({ k, v in n.attrs[k].map { same($0, v) } ?? false }) else { return "\(at)/\(n.name): attrs \(n.attrs) vs \(attrs)" }
+            guard same(n.text, t["text"] as? String ?? "") else { return "\(at)/\(n.name): text \(n.text.debugDescription) vs \(String(describing: t["text"]).debugDescription)" }
+            let kids = t["children"] as? [[String: Any]] ?? []
+            guard n.children.count == kids.count else { return "\(at)/\(n.name): \(n.children.count) children vs \(kids.count)" }
+            for (i, (c, k)) in zip(n.children, kids).enumerated() { if let d = diff(c, k, "\(at)/\(n.name)[\(i)]") { return d } }
+            return nil
+        }
+        let cases = try load("xml.json")["cases"] as? [[String: Any]] ?? []
+        XCTAssertGreaterThan(cases.count, 300)
+        var bad = 0
+        for (i, c) in cases.enumerated() {
+            guard let input = c["input"] as? String, let tree = c["tree"] as? [String: Any] else { XCTFail("case \(i) unreadable"); continue }
+            if let d = diff(MiniXML.parse(input), tree, "") {
+                bad += 1
+                if bad <= 5 { XCTFail("case \(i): \(d)\ninput: \(input.prefix(300).debugDescription)") }
+            }
+        }
+        XCTAssertEqual(bad, 0, "cases that differ from the TV's reader")
+    }
     func testDlnaFixtures() throws {
         let fx = VectorTests.vectors.deletingLastPathComponent().appendingPathComponent("test/fixtures")
         let d = try DLNA.parseDescription(Data(contentsOf: fx.appendingPathComponent("rootDesc.xml")), location: "http://192.168.0.1:8200/rootDesc.xml")

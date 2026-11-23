@@ -425,10 +425,12 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func leave() {
         left = true
         guard let c = shutDown() else { return }
-        let m = model
+        let m = model, p = player
         Task {
             if c.save { _ = try? await c.session?.stop(c.pos) }
             await m?.refreshProgress()
+            try? await Task.sleep(nanoseconds: 3_000_000_000)   // libVLC finishes stopping before the player is freed (see retire)
+            withExtendedLifetime(p) {}
         }
     }
     /// Next episode (countdown, "Redă acum" or the button). Ignored while one is already starting; Back meanwhile
