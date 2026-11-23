@@ -161,11 +161,28 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.waitForSelector('#skip-intro:not(.hidden)', { timeout: 30000 });
     await page.screenshot({ path: path.join(shots, '08-skip-intro.png') });
     var skipInfo = await page.evaluate(function () { return { t: document.getElementById('video').currentTime, text: document.getElementById('skip-intro').textContent }; });
+    // Like the TV: while it seeks, the video keeps reporting the old spot for a while (1.5 s here), and the viewer
+    // keeps pressing OK. The button used to come back and every OK jumped to the intro's end again.
+    await page.evaluate(function () {
+      var v = document.getElementById('video'), d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+      window.__seeks = []; var stale = null, until = 0;
+      Object.defineProperty(v, 'currentTime', { configurable: true,
+        get: function () { return Date.now() < until ? stale : d.get.call(v); },
+        set: function (x) { window.__seeks.push(x); stale = d.get.call(v); until = Date.now() + 1500; d.set.call(v, x); } });
+    });
     await page.keyboard.press('Enter');
+    var reshown = 0;
+    for (var press = 0; press < 12; press++) {
+      await sleep(130);
+      if (await page.evaluate(function () { return !document.getElementById('skip-intro').classList.contains('hidden'); })) { reshown++; await page.keyboard.press('Enter'); }
+    }
+    var seeks = await page.evaluate(function () { var v = document.getElementById('video'); delete v.currentTime; return window.__seeks; });
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime >= 19.5 && !v.seeking; }, null, { timeout: 10000 });
     var afterSkip = await page.evaluate(function () { return document.getElementById('video').currentTime; });
     step('skip intro: button shows during the "Opening" chapter and OK jumps to its end (00:00:20)', /Sari peste intro/.test(skipInfo.text) && skipInfo.t >= 5 && skipInfo.t < 20 && afterSkip >= 19.5 && afterSkip < 23,
       'shown at ' + skipInfo.t.toFixed(1) + ' s, after OK ' + afterSkip.toFixed(1) + ' s');
+    step('skip intro: the button goes away once pressed, even while the TV still reports the old spot; one jump only',
+      reshown === 0 && seeks.length === 1, 'button back ' + reshown + ' times in 1.5 s, jumps: ' + JSON.stringify(seeks));
     await page.waitForFunction(function () { var t = document.querySelector('#video track'); return t && t.track.cues && t.track.cues.length > 30; }, null, { timeout: 15000 });
     var cue0 = await page.evaluate(function () { return document.querySelector('#video track').track.cues[0].startTime; });
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });

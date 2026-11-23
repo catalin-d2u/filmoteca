@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Filmoteca app icon, "Cinema acasă": a dark house whose door is the play button, on warm amber.
+       Full-bleed square (iOS rounds the corners itself). PNGs for iOS and webOS: node tools/make-icons.js -->
+  <defs>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#000" flood-opacity="0.55"/>
+    </filter>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFD978"/><stop offset="0.55" stop-color="#F5A93A"/><stop offset="1" stop-color="#E0701F"/>
+    </linearGradient>
+    <radialGradient id="hl" cx="0.25" cy="0.1" r="0.8">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#hl)"/>
+  <g filter="url(#sh)">
+    <path d="M512 196 L842 470 Q862 487 836 487 L790 487 L790 776 Q790 828 738 828 L286 828 Q234 828 234 776 L234 487 L188 487 Q162 487 182 470 Z"
+      fill="#10121A" stroke="#10121A" stroke-width="34" stroke-linejoin="round"/>
+    <path d="M648 640 L465.1 533.8 L465.1 746.2 Z" fill="#F5B544" stroke="#F5B544" stroke-width="25.96" stroke-linejoin="round"/>
+  </g>
+</svg>

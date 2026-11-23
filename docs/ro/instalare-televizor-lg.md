@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.4_all.ipk`.
+`com.household.player_0.3.5_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.4_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.5_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.4_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.5_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.3 la 0.3.4): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.4 la 0.3.5): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -116,7 +116,7 @@ Posterele apar singure în câteva secunde. Dacă iPhone-ul a găsit deja imagin
 
 ### Sari peste intro și episodul următor
 
-- Cât rulează introul, apare butonul alb **Sari peste intro** în dreapta-jos. Apeși **OK** dacă vrei să-l sari, sau nu apeși nimic și introul merge mai departe.
+- Cât rulează introul, apare butonul alb **Sari peste intro** în dreapta-jos. Apeși **OK** dacă vrei să-l sari, sau nu apeși nimic și introul merge mai departe. După ce l-ai apăsat, butonul dispare și nu mai sare încă o dată (de la 0.3.5); revine doar dacă te întorci tu în intro.
 - Când începe genericul de final (sau cu 20 de secunde înainte de final, dacă genericul nu e cunoscut), apare cardul **Episodul următor** cu **Redă acum** și o numărătoare de 10 secunde. La zero pornește singur episodul următor, iar cel curent se marchează ca văzut. **OK** îl pornește imediat, **Înapoi** închide cardul.
 - După 3 episoade pornite singure fără să apeși nimic pe telecomandă, cardul nu mai numără și așteaptă să apeși **Redă acum**. Așa nu rulează serialul toată noaptea dacă ai adormit.
 

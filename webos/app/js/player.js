@@ -23,7 +23,7 @@
     entry = e; profile = p; opts = o || {};
     state = { userSeekTarget: null, seekTimer: null, programmaticSeek: false, firstFrame: false, retryTimer: null, startWall: Date.now(), subs: [], subIndex: -1, overlayCues: null,
       subToken: 0, userPickedSub: false, subPrefKey: 'hh.subPref.' + p.profileId + '.' + (e.titleKey || ''),
-      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, upnext: null, upnextDismissed: false, completed: false };
+      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, introSkipped: false, upnext: null, upnextDismissed: false, completed: false };
     state.subDelayMs = Data.lsGet(state.delayKey, 0) || 0;
     state.subPref = HH.subtitles.newerPref(Data.lsGet(state.subPrefKey, null), null);
     loadSharedSubPref();
@@ -387,7 +387,7 @@
   function showOsd(autohide) {
     state.osdAuto = false;
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
-    var intro = HH.skips.inIntro(state.skip, v.currentTime * 1000);
+    var intro = offersSkip(v.currentTime * 1000);
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
     var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId);
     $('osd-actions').innerHTML = [
@@ -425,7 +425,7 @@
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
     else if (a === 'tracks') { listAudio(); showMenu('tracks'); }
     else if (a === 'skip') { skipIntro(); hideOsd(); }
-    else if (a === 'startover') { state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
+    else if (a === 'startover') { state.introSkipped = false; state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
   }
   /** Before resuming from a pause, check whether another device moved on (rule 3). */
@@ -451,7 +451,7 @@
   function commitSeek() {
     clearTimeout(state.seekTimer);
     if (state.userSeekTarget === null) return;
-    var t = state.userSeekTarget; state.userSeekTarget = null; v.currentTime = t; paintSeek(t);
+    var t = state.userSeekTarget; state.userSeekTarget = null; state.introSkipped = false; v.currentTime = t; paintSeek(t);   // went back into the intro: offer it again
   }
   /** Netflix-style scrubbing on the focused bar: 10 s per press, faster while the key is held (up to 1/40 of the file). */
   var scrub = { n: 0, last: 0, dir: 0 };
@@ -521,7 +521,7 @@
   function tickSkips(t) {
     if (!entry || state.closing) return;
     var ms = t * 1000, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
-    if (HH.skips.inIntro(state.skip, ms) && !osdOpen && !menuOpen && !state.upnext) showSkip(); else hideSkip();
+    if (offersSkip(ms) && !v.seeking && !osdOpen && !menuOpen && !state.upnext) showSkip(); else hideSkip();
     var at = HH.skips.upNextAt(state.skip, durMs()), nx;
     if (at === null || v.seeking || state.userSeekTarget !== null) return;
     if (ms < at - 2000) { if (state.upnext && !v.ended) hideUpNext(); state.upnextDismissed = false; return; }   // seeked back before the credits
@@ -532,8 +532,12 @@
     b.innerHTML = Icon.x('skip') + ' ' + T.skipIntro; b.onclick = skipIntro; b.classList.remove('hidden');
   }
   function hideSkip() { var b = $('skip-intro'); if (b) b.classList.add('hidden'); }
+  /** Once pressed, "Sari peste intro" stays away until the viewer seeks back themselves. The TV keeps reporting the old
+   * spot for a moment while it seeks, so the button used to come back, and each new OK jumped to the intro's end again. */
+  function offersSkip(ms) { return !state.introSkipped && HH.skips.inIntro(state.skip, ms); }
   function skipIntro() {
-    if (!state.skip || !state.skip.intro) return;
+    if (!state.skip || !state.skip.intro || state.introSkipped) return;
+    state.introSkipped = true;
     hideSkip(); v.currentTime = state.skip.intro.end / 1000;   // 'seeked' saves the new position
   }
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */

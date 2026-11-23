@@ -62,6 +62,7 @@ final class SelfTest: ObservableObject {
         await check("Back answers at once on a slow stick, the spot is kept") { await self.slowBack() }
         await check("stick gone while watching: the spot is saved when it returns") { await self.stickGoneAndBack() }
         await check("play after pause does not wait for a slow stick") { await self.playDoesNotWait() }
+        await check("skip intro tapped: the button goes away, more taps do nothing, going back brings it again") { await self.skipIntroOnce() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
 
@@ -269,6 +270,28 @@ final class SelfTest: ObservableObject {
         await sleep(800)
         guard let r = await record(m, e), ProgressRules.int64(r["positionMs"]) >= 1000 else { return "no saved spot on the stick" }
         guard p.opens == 1 else { return "\(p.opens) opens" }
+        return nil
+    }
+    func skipIntroOnce() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }
+        let p = await newPlayer()
+        await p.open(e, model: f.m, meta: nil, fromStart: true)
+        p.useChaptersForTest([Skips.Chapter(start: 0, end: 3000, name: "Recap"), Skips.Chapter(start: 3000, end: 15000, name: "Opening"),
+                              Skips.Chapter(start: 15000, end: nil, name: "Episode")])
+        guard p.skipTimes?.intro?.end == 15000 else { return "no intro from the chapters: \(String(describing: p.skipTimes))" }
+        guard await waitFor(15, { p.offersSkipIntro }) else { return "the button never showed (time \(p.timeMs) ms)" }
+        let before = p.seeksForTest.count
+        p.skipIntro()
+        var shown = 0
+        for _ in 0..<12 { await sleep(130); if p.offersSkipIntro { shown += 1 }; p.skipIntro() }   // tapping on and on
+        let jumps = Array(p.seeksForTest.dropFirst(before))
+        guard shown == 0 else { return "the button came back \(shown) times after the tap" }
+        guard jumps == [15000] else { return "jumps after the taps: \(jumps)" }
+        guard await waitFor(6, { p.timeMs >= 15_500 }) else { return "did not play on after the intro (time \(p.timeMs) ms)" }
+        p.seek(by: -10_000)
+        guard await waitFor(6, { p.offersSkipIntro }) else { return "going back into the intro did not bring the button back (time \(p.timeMs) ms)" }
+        p.leave()
         return nil
     }
     func leaveWhileStarting() async -> String? {

@@ -21,6 +21,13 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var ended = false
     /// Intro and end credits of this episode, found by the app itself (chapters in the file, AniSkip).
     @Published private(set) var skipTimes: Skips.Times? = nil
+    /// "Sari peste intro" was tapped: the button stays away until the viewer seeks back themselves. VLC keeps reporting
+    /// the old spot for a moment while it seeks, so the button used to come back, and each tap jumped to the intro's end again.
+    @Published private(set) var introSkipped = false
+    var offersSkipIntro: Bool { !introSkipped && Skips.inIntro(skipTimes, timeMs) }
+    #if DEBUG
+    private(set) var seeksForTest: [Int64] = []
+    #endif
     @Published private(set) var subScale: Double = 1
     @Published private(set) var subDelayMs = 0
     /// Episodes started by the countdown with nobody touching the screen; after 3 the countdown waits for someone.
@@ -111,7 +118,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         opens += 1
         model = m; entry = e; current = e; closing = false; sampled = false; ended = false; startWall = Date()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
-        titleMeta = meta; chapters = []; chapterTries = 0; completed = false
+        titleMeta = meta; chapters = []; chapterTries = 0; completed = false; introSkipped = false
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
@@ -274,13 +281,18 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if let ms { seek(to: ms, save: false) }
         player.play()
     }
-    func seek(by deltaMs: Int64) { seek(to: max(0, timeMs + deltaMs), save: true) }
+    /// The viewer's own seeks (±10 s, the seek bar, from the start): going back into the intro offers the button again.
+    func seek(by deltaMs: Int64) { scrub(to: max(0, timeMs + deltaMs)) }
+    func scrub(to ms: Int64) { introSkipped = false; seek(to: ms, save: true) }
     func seek(to ms: Int64, save: Bool) {
+        #if DEBUG
+        seeksForTest.append(ms)
+        #endif
         player.time = VLCTime(int: Int32(clamping: ms))
         timeMs = ms
         if save { Task { try? await session?.seeked(ms) } }
     }
-    func startOver() { seek(to: 0, save: false); Task { try? await session?.startOver() } }
+    func startOver() { introSkipped = false; seek(to: 0, save: false); Task { try? await session?.startOver() } }
     func setAudio(_ i: Int32) { player.currentAudioTrackIndex = i; currentAudio = i }
     func setSubtitle(_ i: Int32) {
         player.currentVideoSubTitleIndex = i; currentSub = i; userPickedSub = true
@@ -381,9 +393,13 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         updateSkips()
     }
     func skipIntro() {
-        guard let i = skipTimes?.intro else { return }
+        guard !introSkipped, let i = skipTimes?.intro else { return }
+        introSkipped = true
         seek(to: i.end, save: true)
     }
+    #if DEBUG
+    func useChaptersForTest(_ c: [Skips.Chapter]) { chapters = c; updateSkips() }
+    #endif
     /// The countdown (or "Redă acum") moves on from the end credits: this episode counts as watched.
     func markCompleted() async {
         guard !completed else { return }
@@ -488,7 +504,7 @@ struct PlayerView: View {
         let name = meta.episode(entry)?.name ?? entry.parsed.episodeTitle
         return Library.episodeLabel(entry) + (name.map { " · " + $0 } ?? "")
     }
-    var showSkipIntro: Bool { (demoSkip || Skips.inIntro(pc.skipTimes, pc.timeMs)) && upNextLeft == nil && !showTracks }
+    var showSkipIntro: Bool { (demoSkip || pc.offersSkipIntro) && upNextLeft == nil && !showTracks }
 
     var body: some View {
         ZStack {
@@ -766,7 +782,7 @@ struct PlayerView: View {
                 Text(formatClock(Int64(shown))).font(.caption.monospacedDigit())
                 Slider(value: Binding(get: { min(shown, length) }, set: { scrub = $0 }), in: 0...length, onEditingChanged: { editing in
                     if editing { hideTask?.cancel() } else {
-                        if let s = scrub { pc.seek(to: Int64(s), save: true) }
+                        if let s = scrub { pc.scrub(to: Int64(s)) }
                         scrub = nil; scheduleHide()
                     }
                 })

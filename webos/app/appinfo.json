@@ -1,6 +1,6 @@
 {
   "id": "com.household.player",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "vendor": "Household",
   "type": "web",
   "main": "index.html",
@@ -8,7 +8,7 @@
   "icon": "img/icon.png",
   "largeIcon": "img/largeIcon.png",
   "bgColor": "#0b0d12",
-  "iconColor": "#0b0d12",
+  "iconColor": "#F5A93A",
   "resolution": "1920x1080",
   "disableBackHistoryAPI": true,
   "handlesRelaunch": true
