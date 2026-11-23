@@ -316,8 +316,7 @@ struct TitleDetailView: View {
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     Text(m?.name ?? title.title).font(.system(size: regular ? 38 : 30, weight: .heavy))
-                    if let info = infoText(years: meta.years(title), rating: meta.rating(title),
-                                           rest: (title.kind != "movie" ? ["\(title.entries.count) episoade"] : []) + (m?.genres ?? []).prefix(3)) {
+                    if let info = infoText(years: meta.years(title), rating: meta.rating(title), rest: infoRest(m)) {
                         info.font(.subheadline).foregroundStyle(.secondary)
                     }
                     let p = primary
@@ -377,6 +376,14 @@ struct TitleDetailView: View {
             if seasons[season] == nil { season = keys.first ?? 0 }
         }
         .sheet(item: $correcting) { e in CorrectionView(entry: e).environmentObject(model).environmentObject(meta) }
+    }
+
+    /// Episode count (series), then up to three genres.
+    func infoRest(_ m: TitleMeta?) -> [String] {
+        var rest = [String]()
+        if title.kind != "movie" { rest.append("\(title.entries.count) episoade") }
+        rest.append(contentsOf: (m?.genres ?? []).prefix(3))
+        return rest
     }
 
     @ViewBuilder func episodeRow(_ e: Entry) -> some View {

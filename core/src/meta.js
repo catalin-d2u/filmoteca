@@ -44,8 +44,12 @@
     m.sourceId = String(show.id); m.name = show.name || null; m.year = yearOf(show.premiered);
     m.overview = stripHtml(show.summary); m.genres = show.genres || []; m.isAnime = m.genres.indexOf('Anime') >= 0;
     m.poster = (show.image && show.image.original) || null; m.link = show.url || null;
-    m.running = show.status === 'Running'; m.endYear = show.status === 'Ended' ? yearOf(show.ended) : null;
+    m.running = show.status === 'Running';
     m.imdbId = imdbId(show.externals && show.externals.imdb);
+    // last year: the last regular episode's (TVmaze's "ended" can be a later special or film, Breaking Bad 2019)
+    var lastAired = null;
+    (episodes || []).forEach(function (e) { var y = typeof e.season === 'number' && typeof e.number === 'number' ? yearOf(e.airdate) : null; if (y && (!lastAired || y > lastAired)) lastAired = y; });
+    m.endYear = show.status === 'Ended' ? lastAired || yearOf(show.ended) : null;
     if (images) {
       var bgs = images.filter(function (i) { return i.type === 'background'; });
       var pick = bgs.filter(function (i) { return i.main === true; })[0] || bgs[0];
@@ -160,7 +164,7 @@
     var chain;
     if (t.kind === 'movie') chain = firstOf([itunes, wikipedia]).then(withImdb);
     else if (t.kind === 'anime') chain = firstOf([
-      function () { return anilist(y).then(function (m) { if (!m) return null; return tvmaze(null, false).then(function (tv) { if (tv) withTvmaze(m, tv); return m; }, function () { return m; }); }); },
+      function () { return anilist(y).then(function (m) { if (!m) return null; return tvmaze(m.year, false).then(function (tv) { if (tv) withTvmaze(m, tv); return m; }, function () { return m; }); }); },
       function () { return tvmaze(y, true).then(function (m) { if (m) m.isAnime = true; return m; }); }]);
     else chain = firstOf([function () { return tvmaze(y, true).then(withMal); }, function () { return anilist(y); }]);
     /* AniList describes one season at a time; TVmaze describes the whole series, as the files on the stick usually are:

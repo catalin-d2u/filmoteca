@@ -263,7 +263,7 @@ enum MetaProviders {
                 if let m = try await wikipedia(q, y, wiki) { return await withImdb(m, q, y, wiki) }
             case "anime":
                 if var m = try await anilist(q, y) {
-                    if let tv = try? await tvmaze(q, nil, withImages: false) { withTvmaze(&m, tv) }
+                    if let tv = try? await tvmaze(q, m.year, withImages: false) { withTvmaze(&m, tv) }   // the series that started the same year
                     return m
                 }
                 if var m = try await tvmaze(q, y) { m.isAnime = true; return m }
@@ -336,10 +336,10 @@ enum MetaProviders {
         req.timeoutInterval = 60
         let (data, resp) = try await session.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw Transient() }
-        return try await Task.detached(priority: .utility) { try decodeRatings(data, ids: ids, minBytes: 1_000_000) }.value
+        return try await Task.detached(priority: .utility) { try MetaProviders.decodeRatings(data, ids: ids, minBytes: 1_000_000) }.value
     }
     /// Unpacks the gzip file (unless URLSession already did) and keeps the ids asked for; minBytes guards against a cut file.
-    nonisolated static func decodeRatings(_ data: Data, ids: [String], minBytes: Int = 0) throws -> [String: ImdbRating?] {
+    static func decodeRatings(_ data: Data, ids: [String], minBytes: Int = 0) throws -> [String: ImdbRating?] {
         var tsv = data
         if let payload = ImdbRatings.gzipPayload(data) {
             guard let d = try? (Data(payload) as NSData).decompressed(using: .zlib) as Data else { throw Transient() }
@@ -368,7 +368,6 @@ enum MetaProviders {
         m.link = show["url"] as? String
         let status = show["status"] as? String
         m.running = status == "Running"
-        m.endYear = status == "Ended" ? (show["ended"] as? String).flatMap { Int($0.prefix(4)) } : nil
         let imdb = (show["externals"] as? [String: Any])?["imdb"] as? String
         m.imdbId = ImdbRatings.isId(imdb) ? imdb : nil
         if withImages, let imgs = try? await json(URL(string: "https://api.tvmaze.com/shows/\(id)/images")!) as? [[String: Any]] {
@@ -376,6 +375,7 @@ enum MetaProviders {
             let pick = bgs.first { $0["main"] as? Bool == true } ?? bgs.first
             m.backdrop = ((pick?["resolutions"] as? [String: Any])?["original"] as? [String: Any])?["url"] as? String
         }
+        var lastAired: Int?
         if let eps = try? await json(URL(string: "https://api.tvmaze.com/shows/\(id)/episodes")!) as? [[String: Any]] {
             for e in eps {
                 guard let s = e["season"] as? Int, let n = e["number"] as? Int else { continue }
@@ -385,8 +385,11 @@ enum MetaProviders {
                                             overview: stripHTML(e["summary"] as? String).map { String($0.prefix(320)) },
                                             runtime: e["runtime"] as? Int)
                 m.absoluteOrder.append(k)
+                if let y = (e["airdate"] as? String).flatMap({ Int($0.prefix(4)) }), y > (lastAired ?? 0) { lastAired = y }
             }
         }
+        // last year: the last regular episode's (TVmaze's "ended" can be a later special or film, Breaking Bad 2019)
+        m.endYear = status == "Ended" ? lastAired ?? (show["ended"] as? String).flatMap { Int($0.prefix(4)) } : nil
         return m
     }
 

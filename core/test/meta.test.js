@@ -22,6 +22,8 @@ test('TVmaze: show, main background and episodes in broadcast order', function (
   // record keys match the iOS TitleMeta fields, so both apps read each other's lookups
   assert.deepStrictEqual(Object.keys(m).sort(), ['absoluteOrder', 'backdrop', 'endYear', 'episodeCount', 'episodes', 'fetchedAt', 'genres', 'imdbId', 'isAnime', 'link', 'malId', 'name', 'overview', 'poster', 'running', 'source', 'sourceId', 'v', 'year']);
   assert.strictEqual(m.v, 3); assert.strictEqual(m.endYear, 2012); assert.strictEqual(m.running, false); assert.strictEqual(m.imdbId, 'tt0434665');
+  var bb = M.fromTvmaze({ id: 169, premiered: '2008-01-20', ended: '2019-10-11', status: 'Ended' }, null, [{ season: 5, number: 16, airdate: '2013-09-29' }, { season: 1, number: 1, airdate: '2008-01-20' }, { season: 0, number: null, airdate: '2019-10-11' }], 1);
+  assert.strictEqual(bb.endYear, 2013, 'the last regular episode, not a later film');
   var running = M.fromTvmaze({ id: 1, premiered: '2021-01-01', ended: null, status: 'Running', externals: { imdb: 'not an id' } }, null, null, 1);
   assert.strictEqual(running.running, true); assert.strictEqual(running.endYear, null); assert.strictEqual(running.imdbId, null);
   assert.strictEqual(M.fromTvmaze({ id: 2, premiered: '2019-01-01', ended: '2020-05-01', status: 'To Be Determined' }, null, null, 1).endYear, null, 'only a finished series gets a last year');
@@ -115,11 +117,11 @@ test('lookup order per kind, "none" when nothing matched, null when a service is
     .then(function (m) {
       assert.strictEqual(m.source, 'itunes'); assert.strictEqual(m.imdbId, null, 'Wikidata down: the film is still found, without its IMDb id');
       calls = [];
-      return M.fetchTitle({ kind: 'anime', title: 'Fairy Tail' }, fake({ 'graphql.anilist.co': { data: { Media: { id: 1, title: { english: 'Fairy Tail' }, startDate: { year: 2004 }, endDate: { year: 2005 }, status: 'FINISHED' } } }, 'search/shows': [{ show: SHOW }], '/episodes': EPISODES }), 5);
+      return M.fetchTitle({ kind: 'anime', title: 'Fairy Tail' }, fake({ 'graphql.anilist.co': { data: { Media: { id: 1, title: { english: 'Fairy Tail' }, startDate: { year: 2004 }, endDate: { year: 2005 }, status: 'FINISHED' } } }, 'search/shows': [{ show: OTHER }, { show: SHOW }], '/episodes': EPISODES }), 5);
     })
     .then(function (m) {
       assert.strictEqual(m.source, 'anilist'); assert.strictEqual(m.absoluteOrder.length, 3, 'episode names come from TVmaze');
-      assert.strictEqual(m.endYear, 2012, 'the whole series, as TVmaze has it'); assert.strictEqual(m.imdbId, 'tt0434665');
+      assert.strictEqual(m.endYear, 2012, 'the whole series, as TVmaze has it'); assert.strictEqual(m.imdbId, 'tt0434665', 'the TVmaze series that started the same year (not a newer remake listed first)');
       assert.ok(calls.every(function (c) { return c.indexOf('/images') < 0; }), 'no TVmaze images needed for anime');
       return M.fetchTitle({ kind: 'anime', title: 'Fairy Tail' }, fake({ 'graphql.anilist.co': { data: { Media: { id: 1, title: { english: 'Fairy Tail' }, startDate: { year: 2018 }, endDate: { year: 2019 }, status: 'FINISHED' } } }, 'search/shows': [{ show: SHOW }], '/episodes': EPISODES }), 5);
     })

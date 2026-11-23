@@ -291,7 +291,7 @@ final class SelfTest: ObservableObject {
             return "wrong values: \(v)"
         }
         // a fresh record on the stick is used as it is: nothing is downloaded
-        let share = FakeShare()
+        let share = FakeShare(clip: nil)
         let m = await makeModel(share)
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         _ = try? await m.store?.put(ImdbRatings.collection, ImdbRatings.key, RatingsRecord(fetchedAt: now, values: ["tt0434665": ImdbRating(rating: 8.2, votes: 98765)]).record)
