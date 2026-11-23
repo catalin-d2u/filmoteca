@@ -41,7 +41,8 @@
       t.entries.sort(function (a, b) { return a.sortKey - b.sortKey || (a.fileName < b.fileName ? -1 : 1); });
       (t.kind === 'movie' ? out.movies : t.kind === 'anime' ? out.anime : out.shows).push(t);
     });
-    [out.movies, out.shows, out.anime].forEach(function (list) { list.sort(function (a, b) { return a.title.localeCompare(b.title, 'ro'); }); });
+    var coll = typeof Intl !== 'undefined' && Intl.Collator ? new Intl.Collator('ro') : null;   // one collator: localeCompare(…, 'ro') builds one per call
+    [out.movies, out.shows, out.anime].forEach(function (list) { list.sort(function (a, b) { return coll ? coll.compare(a.title, b.title) : a.title.localeCompare(b.title); }); });
     return out;
   }
   function sortKey(p) {

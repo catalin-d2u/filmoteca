@@ -17,6 +17,7 @@
     if (current) current.classList.remove('focus');
     current = el; el.classList.add('focus');
     if (el.tagName === 'INPUT') el.focus(); else if (document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
+    if (handlers.moved) handlers.moved(el);   // long rows and lists draw their next cards before the focus reaches the end
     if (!(opts && opts.noScroll)) ensureVisible(el, !!(opts && opts.instant));
     if (!(opts && opts.silent) && el.dataset.onfocus && handlers.focus) handlers.focus(el);
   }
@@ -151,6 +152,7 @@
     current: function () { return current; },
     first: function () { var l = focusables(); if (l.length) setFocus(l[0]); },
     remember: function (screen) { if (current && current.dataset.id) memory[screen] = current.dataset.id; },
+    remembered: function (screen) { return memory[screen] || null; },
     restore: function (screen, fallbackSelector) {
       var id = memory[screen], el = id ? rootEl().querySelector('[data-id="' + cssEsc(id) + '"]') : null;
       if (!el && fallbackSelector) el = rootEl().querySelector(fallbackSelector);
@@ -158,7 +160,9 @@
     },
     forget: function (screen) { delete memory[screen]; },
     /** Moves a row or page by `delta` pixels (row arrows for the pointer). */
-    scrollBy: function (el, axis, delta) { scrollTo(el, axis, scrolled(el, axis) + delta); }
+    scrollBy: function (el, axis, delta) { scrollTo(el, axis, scrolled(el, axis) + delta); },
+    /** How far a row or page has been moved (its target while it is still moving). */
+    offset: function (el, axis) { return scrolled(el, axis); }
   };
   function cssEsc(s) { return String(s).replace(/["\\]/g, '\\$&'); }
 })();

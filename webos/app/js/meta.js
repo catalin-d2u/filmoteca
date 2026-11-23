@@ -18,6 +18,8 @@
     });
     Data.lsSet('hh.meta', slim);
   }
+  var saveTimer = null, lastFailAt = 0;
+  function saveLocalSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveLocal, 3000); }   // not the whole list after every title
   function changed() { listeners.forEach(function (fn) { try { fn(); } catch (e) { /* ignore */ } }); }
   var changeTimer = null;
   function changedSoon() { clearTimeout(changeTimer); changeTimer = setTimeout(changed, 600); }
@@ -39,23 +41,28 @@
   /** Loads the household's lookups from the stick, then looks up the titles still missing (two at a time). */
   function ensure(lib, force) {
     if (busy) return Promise.resolve();
-    busy = true; changedSoon();
+    busy = true; var shown = false;   // the screen is drawn again only when there is something new to show (each redraw costs on the TV)
     if (force) { byKey = {}; loadedShared = false; }
     return loadShared().then(function () {
       var now = Date.now(), todo = Object.keys(lib.titles).map(function (k) { return lib.titles[k]; })
         .filter(function (t) { return M.needsLookup(byKey[t.key], now); })
         .sort(function (a, b) { return a.title < b.title ? -1 : 1; });
+      if (lastFailAt && now - lastFailAt < 10 * 60 * 1000) todo = [];   // no internet a moment ago: not again on every screen
+      if (todo.length) { shown = true; changedSoon(); }   // "Imagini…" while titles are looked up
       var i = 0, failures = 0;
       function worker() {
         if (i >= todo.length || failures >= 4) return Promise.resolve();
         var t = todo[i++];
         return Luna.svc('metaFetch', { kind: t.kind, title: t.title, year: t.year || null }, 60000).then(function (r) {
-          byKey[t.key] = r.meta; saveLocal(); changedSoon();
+          byKey[t.key] = r.meta; saveLocalSoon(); changedSoon(); shown = true;
           if (Data.settings.share && Data.settings.share.host) return Data.store.put('meta', M.storeKey(t.key), M.toRecord(r.meta, t.key)).catch(function () {});
         }, function (e) { failures++; if (window.Diag) Diag.log('warn', 'artwork lookup failed for "' + t.title + '": ' + e.message); }).then(worker);
       }
-      return Promise.all([worker(), worker()]).then(function () { if (failures >= 4 && window.Diag) Diag.log('warn', 'artwork lookups paused: the TV could not reach the internet services'); });
-    }).then(function () { busy = false; changedSoon(); }, function () { busy = false; changedSoon(); });
+      return Promise.all([worker(), worker()]).then(function () {
+        if (failures >= 4) { lastFailAt = Date.now(); if (window.Diag) Diag.log('warn', 'artwork lookups paused: the TV could not reach the internet services'); }
+        else if (todo.length) lastFailAt = 0;
+      });
+    }).then(function () { busy = false; if (shown) changedSoon(); }, function () { busy = false; if (shown) changedSoon(); });
   }
 
   // ---------- pictures ----------

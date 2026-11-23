@@ -5,19 +5,26 @@ var http = require('http'), https = require('https'), URL = require('url');
 function request(method, url, headers, body, opts) {
   opts = opts || {};
   return new Promise(function (resolve, reject) {
-    var u = URL.parse(url), mod = u.protocol === 'https:' ? https : http;
-    var req = mod.request({ method: method, hostname: u.hostname, port: u.port, path: u.path, headers: headers || {}, timeout: opts.timeout || 15000 }, function (res) {
+    var u = URL.parse(url), mod = u.protocol === 'https:' ? https : http, settled = false, req;
+    function ok(v) { if (!settled) { settled = true; resolve(v); } }
+    function fail(e) { if (settled) return; settled = true; try { req.abort(); } catch (e2) { /* ignore */ } reject(e); }
+    if (!/^https?:$/.test(u.protocol || '') || !u.hostname) return reject(new Error('not an http address: ' + String(url).slice(0, 80)));
+    req = mod.request({ method: method, hostname: u.hostname, port: u.port, path: u.path, headers: headers || {}, timeout: opts.timeout || 15000 }, function (res) {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (opts.redirects || 0) < 3) {
-        res.resume();
+        res.resume(); settled = true;
         return resolve(request(method, URL.resolve(url, res.headers.location), headers, body, { timeout: opts.timeout, redirects: (opts.redirects || 0) + 1, maxBytes: opts.maxBytes }));
       }
-      var chunks = [], total = 0, max = opts.maxBytes || 8 * 1024 * 1024;
-      res.on('data', function (c) { total += c.length; if (total > max) { req.abort(); reject(new Error('response too large')); return; } chunks.push(c); });
-      res.on('end', function () { resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }); });
-      res.on('error', reject);
+      var chunks = [], total = 0, max = opts.maxBytes || 8 * 1024 * 1024, ended = false;
+      res.on('data', function (c) { total += c.length; if (total > max) return fail(new Error('response too large')); chunks.push(c); });
+      res.on('end', function () { ended = true; ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }); });
+      res.on('error', fail);
+      // Node 12 (webOS 23) reports a server that drops the connection in the middle of an answer only with "aborted":
+      // without these the call waited forever
+      res.on('aborted', function () { fail(new Error('the server cut the answer short: ' + method + ' ' + u.host)); });
+      res.on('close', function () { if (!ended) fail(new Error('the server closed the connection before the end: ' + method + ' ' + u.host)); });
     });
-    req.on('timeout', function () { req.abort(); reject(new Error('timeout after ' + (opts.timeout || 15000) + ' ms: ' + method + ' ' + u.host)); });
-    req.on('error', reject);
+    req.on('timeout', function () { fail(new Error('timeout after ' + (opts.timeout || 15000) + ' ms: ' + method + ' ' + u.host)); });
+    req.on('error', fail);
     if (body) req.write(body);
     req.end();
   });

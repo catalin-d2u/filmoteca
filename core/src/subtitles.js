@@ -146,15 +146,19 @@
     return s + String.fromCharCode.apply(null, chunk);
   }
   function decodeUtf8Strict(bytes) {
-    var out = [], i = 0, s = '';
+    var out = [], i = 0, s = '', multi = false;
     while (i < bytes.length) {
       var b = bytes[i], cp, need;
       if (b < 0x80) { cp = b; need = 0; } else if ((b & 0xe0) === 0xc0) { cp = b & 0x1f; need = 1; }
       else if ((b & 0xf0) === 0xe0) { cp = b & 0x0f; need = 2; } else if ((b & 0xf8) === 0xf0) { cp = b & 0x07; need = 3; } else return null;
-      if (i + need >= bytes.length + (need ? 0 : 1)) return null;
+      if (need && i + need >= bytes.length) {   // a file cut inside its last letter is still UTF-8: the half letter is dropped
+        for (var r = i + 1; r < bytes.length; r++) if ((bytes[r] & 0xc0) !== 0x80) return null;
+        if (!multi) return null;   // nothing else proves UTF-8 (a legacy file ending in "ă" looks the same)
+        break;
+      }
       for (var k = 1; k <= need; k++) { var c = bytes[i + k]; if ((c & 0xc0) !== 0x80) return null; cp = (cp << 6) | (c & 0x3f); }
       if (need && cp < [0, 0x80, 0x800, 0x10000][need]) return null;
-      i += need + 1;
+      i += need + 1; if (need) multi = true;
       if (cp >= 0x10000) { cp -= 0x10000; out.push(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff)); } else out.push(cp);
       if (out.length > 4096) { s += String.fromCharCode.apply(null, out); out = []; }
     }
@@ -218,8 +222,15 @@
         .replace(/<font[^>]*>|<\/font>/gi, '')
         .replace(/<(\/?)(i|b|u)>/gi, function (_, sl, t) { return '<' + sl + t.toLowerCase() + '>'; })
         .trim();
-      if (body) cues.push({ start: start, end: Math.max(end, start + 1), text: body });
+      if (body) cues.push({ start: start, end: end > start ? end : start + 2000, text: body });
     });
+    return sortCues(cues);
+  }
+  /** Files edited by hand often have lines out of order; the player looks lines up by time, so they are sorted (stable). */
+  function sortCues(cues) {
+    cues.forEach(function (c, i) { c._i = i; });
+    cues.sort(function (a, b) { return a.start - b.start || a._i - b._i; });
+    cues.forEach(function (c) { delete c._i; });
     return cues;
   }
   /** ASS/SSA -> {cues:[{start,end,text,style}], styles:{name:{...}}, plainFallback:true}.
@@ -244,13 +255,14 @@
           var raw = o.text || '', italic = /\{[^}]*\\i1[^}]*\}/.test(raw), pos = /\\an?(\d)/.exec(raw);
           var t = raw.replace(/\{[^}]*\}/g, '').replace(/\\N/g, '\n').replace(/\\n/g, '\n').replace(/\\h/g, ' ').trim();
           if (!t || /\\p[1-9]/.test(raw)) return;   // drawing commands are not text
-          cues.push({ start: parseTime(o.start), end: parseTime(o.end), text: italic ? '<i>' + t + '</i>' : t, style: o.style || null,
+          var st0 = parseTime(o.start), en0 = parseTime(o.end);
+          if (isNaN(st0)) return;   // a line with a broken time would break the order the player relies on
+          cues.push({ start: st0, end: en0 > st0 ? en0 : st0 + 2000, text: italic ? '<i>' + t + '</i>' : t, style: o.style || null,
             top: pos ? (parseInt(pos[1], 10) >= 7) : null });
         }
       }
     });
-    cues.sort(function (a, b) { return a.start - b.start; });
-    return { cues: cues, styles: styles, plainFallback: true };
+    return { cues: sortCues(cues), styles: styles, plainFallback: true };
   }
   function assColor(c) {
     var m = /&H([0-9A-Fa-f]{2})?([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})/.exec(c || ''); if (!m) return null;

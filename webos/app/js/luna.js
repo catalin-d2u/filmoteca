@@ -5,12 +5,15 @@
   var SERVICE = 'luna://com.household.player.service/';
   var keep = {};   // hold bridges until they answer (prevents GC)
   var seq = 0;
-  function bridgeCall(uri, params) {
+  function bridgeCall(uri, params, timeoutMs) {
     return new Promise(function (resolve, reject) {
-      var id = ++seq, b = new window.PalmServiceBridge();
+      var id = ++seq, b = new window.PalmServiceBridge(), timer = null;
       keep[id] = b;
+      // a call that never answers lets its bridge go (they used to pile up in memory for the app's whole life)
+      if (timeoutMs) timer = setTimeout(function () { if (!keep[id]) return; delete keep[id]; try { b.cancel(); } catch (e) { /* older engines */ } reject(new Error('timeout ' + uri)); }, timeoutMs);
       b.onservicecallback = function (msg) {
-        delete keep[id];
+        if (!keep[id]) return;   // answered after the time limit
+        delete keep[id]; clearTimeout(timer);
         var r; try { r = JSON.parse(msg); } catch (e) { return reject(new Error('bad luna reply')); }
         if (r.returnValue === false) { var e2 = new Error(r.errorText || r.errorCode || 'luna error'); e2.code = r.errorCode; reject(e2); } else resolve(r);
       };
@@ -26,7 +29,8 @@
   }
   var onTv = typeof window.PalmServiceBridge === 'function';
   function call(uri, params, timeoutMs) {
-    var p = onTv ? bridgeCall(uri, params) : devCall(uri, params);
+    if (onTv) return bridgeCall(uri, params, timeoutMs);
+    var p = devCall(uri, params);
     if (!timeoutMs) return p;
     return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('timeout ' + uri)); }, timeoutMs); })]);
   }

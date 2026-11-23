@@ -22,7 +22,7 @@
     for (var i = 1; i < len; i++) { v = v * 256 + b[o + i]; if (b[o + i] !== 0xff) allOnes = false; }
     return { value: v, length: len, unknown: !keepMarker && allOnes };
   }
-  function uint(b, o, n) { var v = 0; for (var i = 0; i < n; i++) v = v * 256 + b[o + i]; return v; }
+  function uint(b, o, n) { var v = 0; n = Math.min(n, 8, b.length - o); for (var i = 0; i < n; i++) v = v * 256 + b[o + i]; return v; }
   function str(b, o, n) { var s = ''; for (var i = 0; i < n; i++) { if (!b[o + i]) break; s += String.fromCharCode(b[o + i]); } try { return decodeURIComponent(escape(s)); } catch (e) { return s; } }
 
   /** Walk elements in [start, end). cb(id, dataStart, size) returns true to descend (masters only). */
@@ -57,20 +57,26 @@
     var res = { container: 'matroska', docType: null, tracks: [], complete: false, chapters: null }, cur = null, sub = null, segStart = null, tracksPos = null, seek = null;
     var chaptersPos = null, editions = 0, chap = null, cuesPos = null;
     res.timestampScale = 1000000;
+    var TRACK_FIELDS = [IDS.TrackNumber, IDS.TrackType, IDS.CodecID, IDS.CodecPrivate, IDS.Language, IDS.LanguageBCP47, IDS.Name, IDS.FlagDefault, IDS.FlagForced,
+      IDS.Video, IDS.Audio, IDS.Colour, IDS.BlockAdditionMapping, IDS.PixelWidth, IDS.PixelHeight, IDS.BitsPerChannel, IDS.Transfer, IDS.Channels, IDS.BitDepth, IDS.BlockAddIDType];
     walk(b, 0, b.length, function (id, ds, size) {
+      // a damaged file can put a field outside the element it belongs to: it is ignored
+      if (!cur && TRACK_FIELDS.indexOf(id) >= 0) return false;
+      if (!seek && (id === IDS.SeekID || id === IDS.SeekPosition)) return false;
+      if (size > b.length - ds && id !== IDS.Segment && id !== IDS.Cluster && MASTER.indexOf(id) < 0) return false;   // a value cut short
       switch (id) {
         case IDS.EBML: return true;
         case IDS.DocType: res.docType = str(b, ds, size); if (res.docType === 'webm') res.container = 'webm'; return false;
         case IDS.Segment: segStart = ds; res.segmentStart = ds; return true;
         case IDS.Info: return true;
-        case IDS.TimestampScale: res.timestampScale = uint(b, ds, size) || 1000000; return false;
+        case IDS.TimestampScale: res.timestampScale = (size <= 8 && uint(b, ds, size)) || 1000000; return false;
         case IDS.SeekHead: case IDS.Tracks: if (id === IDS.Tracks) res.complete = ds + size <= b.length; return true;
         case IDS.Seek: seek = {}; return true;
         case IDS.SeekID: seek.id = uint(b, ds, size); return false;
         case IDS.SeekPosition: seek.pos = uint(b, ds, size); if (seek.id === IDS.Tracks) tracksPos = seek.pos; if (seek.id === IDS.Chapters) chaptersPos = seek.pos; if (seek.id === IDS.Cues) cuesPos = seek.pos; return false;
         case IDS.Chapters: res.chapters = res.chapters || []; return true;
         case IDS.EditionEntry: editions++; return editions === 1;
-        case IDS.ChapterAtom: chap = { start: 0, end: null, name: null, hidden: false }; res.chapters.push(chap); return true;
+        case IDS.ChapterAtom: chap = { start: 0, end: null, name: null, hidden: false }; (res.chapters = res.chapters || []).push(chap); return true;
         case IDS.ChapterTimeStart: if (chap) chap.start = Math.round(uint(b, ds, size) / 1e6); return false;
         case IDS.ChapterTimeEnd: if (chap) chap.end = Math.round(uint(b, ds, size) / 1e6); return false;
         case IDS.ChapterFlagHidden: if (chap) chap.hidden = !!uint(b, ds, size); return false;
@@ -136,39 +142,70 @@
    * {blocks:[{track, ts, dur, data}], next, ctx}: `next` is where to continue (a block cut by the end of the piece is read
    * again from its start) and ctx carries the cluster timestamp into the next call. ts and dur are in TimestampScale units.
    */
+  // what can sit between clusters or inside one; anything else means the bytes are damaged
+  var KNOWN = [IDS.EBML, IDS.Segment, IDS.SeekHead, IDS.Info, IDS.Tracks, IDS.Chapters, IDS.Cluster, IDS.Cues, 0x1941a469 /* Attachments */, 0x1254c367 /* Tags */,
+    0xec /* Void */, 0xbf /* CRC-32 */, IDS.Timestamp, 0xa7 /* Position */, 0xab /* PrevSize */, IDS.SimpleBlock, IDS.BlockGroup, 0xaf /* EncryptedBlock */, 0x5854 /* SilentTracks */];
+  var BLOCK_MAX = 64 * 1024 * 1024, SUB_MAX = 1024 * 1024;
+  // Block, BlockVirtual, BlockAdditions, BlockDuration, ReferencePriority, ReferenceBlock, CodecState, DiscardPadding, Slices
+  var GROUP_KIDS = [0xa1, 0xa2, 0x75a1, 0x9b, 0xfa, 0xfb, 0xa4, 0x75a2, 0x8e];
+  function nextCluster(b, from) {
+    for (var i = from; i + 3 < b.length; i++) if (b[i] === 0x1f && b[i + 1] === 0x43 && b[i + 2] === 0xb6 && b[i + 3] === 0x75) return i;
+    return -1;
+  }
   function extractBlocks(b, base, tracks, ctx) {
     var want = {}; (tracks || []).forEach(function (n) { want[n] = 1; });
-    var out = [], o = 0, ts = ctx && typeof ctx.ts === 'number' ? ctx.ts : null;
+    var out = [], o = 0, ts = ctx && typeof ctx.ts === 'number' ? ctx.ts : null, resyncs = 0;
     while (o < b.length) {
-      var id = readVint(b, o, true); if (!id) break;
-      var sz = readVint(b, o + id.length, false); if (!sz) break;
+      var id = readVint(b, o, true), sz = id && id.length <= 4 ? readVint(b, o + id.length, false) : null;
+      var bad = !id || id.length > 4 || (!sz && o + 12 <= b.length) || (sz && KNOWN.indexOf(id.value) < 0) ||
+        (sz && !sz.unknown && (id.value === IDS.SimpleBlock || id.value === IDS.BlockGroup) && sz.value > BLOCK_MAX);
+      if (bad) {
+        if (!id && o + 12 > b.length) break;                                    // cut by the end of the piece: read it again
+        // damaged bytes (a bad sector, a cut download): go on from the next cluster instead of stopping for good
+        var q = nextCluster(b, o + 1); resyncs++; ts = null;
+        if (q < 0) { o = Math.max(o + 1, b.length - 3); return { blocks: out, next: base + o, ctx: { ts: null }, resyncs: resyncs }; }
+        o = q; continue;
+      }
+      if (!sz) break;
       var ds = o + id.length + sz.length, v = id.value;
       if (v === IDS.Segment || v === IDS.Cluster) { if (v === IDS.Cluster) ts = null; o = ds; continue; }
       if (sz.unknown) { o = ds; continue; }
       var end = ds + sz.value, full = end <= b.length;
+      if (v === IDS.Timestamp && sz.value > 8) { var q2 = nextCluster(b, o + 1); resyncs++; ts = null; if (q2 < 0) return { blocks: out, next: base + Math.max(o + 1, b.length - 3), ctx: { ts: null }, resyncs: resyncs }; o = q2; continue; }
       if (v === IDS.Timestamp) { if (!full) break; ts = uint(b, ds, sz.value); o = end; continue; }
       if (v === IDS.SimpleBlock || v === IDS.BlockGroup) {
-        var bh = null, dur = null, bend = end;
+        var bh = null, dur = null, bend = end, groupBad = false;
         if (v === IDS.SimpleBlock) bh = blockHead(b, ds, end);
         else {
           for (var p = ds, gEnd = Math.min(end, b.length); p < gEnd;) {
-            var cid = readVint(b, p, true); if (!cid) break;
-            var csz = readVint(b, p + cid.length, false); if (!csz) break;
+            var cid = readVint(b, p, true); if (!cid) { groupBad = p + 12 <= b.length; break; }
+            if (GROUP_KIDS.indexOf(cid.value) < 0) { groupBad = true; break; }
+            var csz = readVint(b, p + cid.length, false); if (!csz) { groupBad = p + 12 <= b.length; break; }
             var cds = p + cid.length + csz.length;
             if (cid.value === IDS.Block) { bh = blockHead(b, cds, cds + csz.value); bend = cds + csz.value; }
             else if (cid.value === IDS.BlockDuration && cds + csz.value <= b.length) dur = uint(b, cds, csz.value);
             p = cds + csz.value;
           }
         }
-        if (!bh) break;                                  // header not in this piece yet
+        if (groupBad) {                                  // not what a block group holds: damaged bytes
+          var q4 = nextCluster(b, o + 1); resyncs++; ts = null;
+          if (q4 < 0) return { blocks: out, next: base + Math.max(o + 1, b.length - 3), ctx: { ts: null }, resyncs: resyncs };
+          o = q4; continue;
+        }
+        if (!bh) { if (full) { o = end; continue; } break; }   // an empty block is skipped; a header cut by the end is read again
         if (!want[bh.track]) { o = end; continue; }      // video/audio: skip, even past the end of the piece
+        if (sz.value > SUB_MAX) {                        // no subtitle line is that big: damaged bytes that look like one
+          var q3 = nextCluster(b, o + 1); resyncs++; ts = null;
+          if (q3 < 0) return { blocks: out, next: base + Math.max(o + 1, b.length - 3), ctx: { ts: null }, resyncs: resyncs };
+          o = q3; continue;
+        }
         if (!full) break;                                // a wanted block cut by the end: read it again
-        if (!((bh.flags >> 1) & 3) && ts !== null) out.push({ track: bh.track, ts: ts + bh.rel, dur: dur, data: b.subarray(bh.data, bend) });
+        if (!((bh.flags >> 1) & 3) && ts !== null) out.push({ track: bh.track, ts: ts + bh.rel, dur: dur, data: b.subarray(bh.data, Math.min(bend, end)) });
         o = end; continue;
       }
       o = end;                                           // SeekHead, Info, Tracks, Attachments, Cues, Tags, cluster extras
     }
-    return { blocks: out, next: base + o, ctx: { ts: ts } };
+    return { blocks: out, next: base + o, ctx: { ts: ts }, resyncs: resyncs };
   }
   /** Block text -> what to show: ASS events keep only their text field, without override tags. */
   function subText(s, ass) {

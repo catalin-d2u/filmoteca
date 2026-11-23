@@ -60,6 +60,7 @@
     this.flushing = null;
     this.superseded = null;      // the record that beat us, if any
     this.attempt = 0;
+    this.startedAt = this.now(); // local time this viewing began
   }
   ProgressSession.prototype.now = function () { return this.d.now ? this.d.now() : Date.now(); };
 
@@ -125,6 +126,10 @@
       if (!current) return true;
       if (current.sessionId === self.sessionId) return true;
       if (S.compareHlc(current.hlc, self.observed) <= 0) return true;   // we already saw it
+      // Written by this same device before this viewing began, e.g. when the share did not answer at the start and the
+      // record could not be read: same clock, so the order is certain, and nothing another device did is overwritten.
+      var cur = S.parseHlc(current.hlc), me = self.d.store.hlc && self.d.store.hlc.device;
+      if (cur && me && cur.device === me && cur.wall < self.startedAt) return true;
       var t = self.now();
       var live = (t - self.lastAckAt) <= LIVE_WINDOW_MS && (t - createdAt) <= LIVE_WINDOW_MS;
       if (live) return true;   // concurrent live playback: last active writer wins
@@ -166,7 +171,7 @@
    * to any foreign newer record by rule 2. */
   ProgressSession.prototype.restoreQueue = function (list, observed) {
     this.pending = (list || []).slice(-1); this.observed = observed || (this.pending[0] && this.pending[0].body.basis) || '';
-    this.lastAckAt = 0;
+    this.lastAckAt = 0; this.startedAt = (this.pending[0] && this.pending[0].createdAt) || 0;   // the leftover is as new as when it was made
   };
 
   /** Continue Watching: newest-first items with a resumable, unwatched position. */

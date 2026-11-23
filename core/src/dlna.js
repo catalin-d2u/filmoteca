@@ -18,6 +18,8 @@
     return h.location ? { location: h.location, st: h.st || h.nt || '', usn: h.usn || '', server: h.server || '' } : null;
   }
   function resolveUrl(base, rel) {
+    rel = rel == null ? '' : String(rel).trim();
+    if (!rel) throw new Error('missing URL in the media server description');
     if (/^https?:\/\//i.test(rel)) return rel;
     var m = /^(https?:\/\/[^\/]+)(\/[^?#]*)?/i.exec(base); if (!m) throw new Error('bad base URL');
     if (rel.charAt(0) === '/') return m[1] + rel;
@@ -26,12 +28,13 @@
   }
   /** Device description XML -> {friendlyName, manufacturer, modelName, udn, contentDirectory:{controlURL, eventSubURL, SCPDURL}} */
   function parseDescription(xmlText, location) {
-    var doc = X.parse(xmlText), base = X.textOf(X.find(doc, 'root'), 'URLBase') || location;
+    var doc = X.parse(String(xmlText || '')), base = X.textOf(X.find(doc, 'root'), 'URLBase') || location;
+    if (!/^https?:\/\/[^\/]/i.test(base)) base = location;
     var dev = X.find(doc, 'device'), out = { friendlyName: X.textOf(dev, 'friendlyName'), manufacturer: X.textOf(dev, 'manufacturer'),
       modelName: X.textOf(dev, 'modelName'), udn: X.textOf(dev, 'UDN'), deviceType: X.textOf(dev, 'deviceType'), contentDirectory: null, location: location };
     X.findAll(doc, 'service').forEach(function (s) {
       var type = X.textOf(s, 'serviceType') || '';
-      if (type.indexOf('urn:schemas-upnp-org:service:ContentDirectory:') === 0 && !out.contentDirectory)
+      if (type.indexOf('urn:schemas-upnp-org:service:ContentDirectory:') === 0 && !out.contentDirectory && X.textOf(s, 'controlURL'))
         out.contentDirectory = { serviceType: type, controlURL: resolveUrl(base, X.textOf(s, 'controlURL')), SCPDURL: resolveUrl(base, X.textOf(s, 'SCPDURL') || '/') };
     });
     return out;
@@ -50,13 +53,14 @@
     var m = /^(\d+):(\d{1,2}):(\d{1,2})(?:\.(\d+))?/.exec(s || ''); if (!m) return null;
     return ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 + (m[4] ? Math.round(parseFloat('0.' + m[4]) * 1000) : 0);
   }
+  function count(s) { var n = parseInt(s, 10); return isFinite(n) && n >= 0 ? n : 0; }
   /** SOAP BrowseResponse -> {items, containers, numberReturned, totalMatches} */
   function parseBrowseResponse(soapText) {
     var soap = X.parse(soapText), fault = X.find(soap, 'Fault');
     if (fault) throw new Error('UPnP fault: ' + (X.textOf(X.find(fault, 'errorDescription')) || X.textOf(fault, 'faultstring') || 'unknown'));
     var resultNode = X.find(soap, 'Result');
     var didl = X.parse(resultNode ? resultNode.text : '');
-    var out = { containers: [], items: [], numberReturned: +(X.textOf(X.find(soap, 'NumberReturned')) || 0), totalMatches: +(X.textOf(X.find(soap, 'TotalMatches')) || 0) };
+    var out = { containers: [], items: [], numberReturned: count(X.textOf(X.find(soap, 'NumberReturned'))), totalMatches: count(X.textOf(X.find(soap, 'TotalMatches'))) };
     X.findAll(didl, 'container').forEach(function (c) {
       out.containers.push({ id: c.attrs.id, parentId: c.attrs.parentID, title: X.textOf(c, 'title'), childCount: c.attrs.childCount ? +c.attrs.childCount : null, upnpClass: X.textOf(c, 'class') });
     });

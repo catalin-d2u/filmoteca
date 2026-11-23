@@ -39,17 +39,21 @@
     var sid = HH.progress.randId(10);
     session = new HH.progress.ProgressSession({ store: Data.store, sessionId: sid, onState: syncLabel,
       persistQueue: Data.persistPending(profile.profileId, e.itemId, sid, function () { return session.observed; }) }, profile.profileId, e.itemId, e.durationMs || 0);
+    var st = state;
     return session.start().catch(function (err) {
+      if (state !== st || st.closing) return null;
       App.toast(T.offline); var cached = (Data.lsGet('hh.progress.' + profile.profileId, {}) || {})[e.itemId];
       return { record: cached || null, resumeMs: HH.progress.resumePointMs(cached), offline: true, error: err };
     }).then(function (r) {
+      // Back pressed while the stick was still answering: the episode is closed, nothing may start playing behind the menus
+      if (!r || state !== st || st.closing) return false;
       var startAt = opts.mode === 'start' ? 0 : r.resumeMs;
       state.target = startAt / 1000;
       if (opts.mode === 'start' && r.record && r.record.positionMs > 0) session.startOver().catch(function () {});
       bindVideo();
       v.src = e.dlna.url;
       v.load();
-      showOsd(true);
+      showOsd(true); state.osdAuto = true;   // shown by the app at the start: Back leaves at once
       loadSubtitles();
       return true;
     });
@@ -62,7 +66,7 @@
       $('osd-dur').textContent = fmt(v.duration);
       updateSkips();
       if (state.target > 0) { state.programmaticSeek = true; state.seekIssuedAt = Date.now(); v.currentTime = state.target; }
-      var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+      play();
       listAudio(); scanInband();
     };
     if (v.textTracks) v.textTracks.onaddtrack = function () { if (session && !state.closing) scanInband(); };
@@ -103,6 +107,7 @@
       if (!state.upnext) showUpNext(nx);   // dismissed during the credits: offer it again now
     };
     v.onerror = function () {
+      if (!session || state.closing || !v.getAttribute('src')) return;   // the file was let go on purpose
       var err = v.error, code = err ? err.code : 0;
       Diag.log('bad', 'Playback error code ' + code + ' (' + ({ 1: 'aborted', 2: 'network', 3: 'decode', 4: 'format not supported' })[code] + ') for ' + entry.fileName + ' ' + (entry.dlna.mime || ''));
       App.toast(T.playError + ' (' + code + ')');
@@ -110,8 +115,9 @@
     };
   }
   function onSaveError() {
-    clearTimeout(state.retryTimer);
-    state.retryTimer = setTimeout(function () { if (session) session.flush().catch(onSaveError); }, session ? session.retryDelayMs() : 5000);
+    var st = state, s = session; if (!s) return;
+    clearTimeout(st.retryTimer);
+    st.retryTimer = setTimeout(function () { if (session === s && state === st) s.flush().catch(onSaveError); }, s.retryDelayMs());
   }
 
   // ---------- subtitles ----------
@@ -206,15 +212,16 @@
     var s = state.subs[i]; if (!s || s.disabled) return;
     if (s.inband) { showInband(s.inband); return; }
     if (s.mkv) { startEmbedded(s); return; }
+    var st = state;
     fetchBytes(s).then(function (bytes) {
-      if (token !== state.subToken || !session) return;   // another track was picked meanwhile
+      if (state !== st || st.closing || token !== st.subToken || !session) return;   // another track or another episode meanwhile
       var conv = HH.subtitles.convert(bytes, s.format, { lang: s.lang });
       Diag.log('info', 'Subtitle ' + s.label + ': ' + conv.cues.length + ' cues, ' + conv.encoding + (conv.plainFallback ? ', ' + T.plainFallback : ''));
       var useOverlay = Data.settings.subtitleRenderer === 'overlay' || (conv.styled && Data.settings.subtitleRenderer !== 'track');
       if (useOverlay) { state.overlayCues = conv; state.overlayStyles = conv.styles; return; }
       state.subConv = conv; state.subTrackLabel = s;
       attachTrack(conv, s, true);
-    }).catch(function (e) { Diag.log('bad', 'Subtitle load failed: ' + e.message); });
+    }).catch(function (e) { if (state === st && !st.closing) Diag.log('bad', 'Subtitle load failed: ' + e.message); });
   }
   /** A WebVTT <track> built from the cues, shifted by the delay; built again when the delay changes. */
   function attachTrack(conv, s, check) {
@@ -247,7 +254,9 @@
     state.subDelayMs = Math.max(-60000, Math.min(60000, (state.subDelayMs || 0) + dir * DELAY_STEP));
     if (state.subDelayMs) Data.lsSet(state.delayKey, state.subDelayMs); else { try { localStorage.removeItem(state.delayKey); } catch (e) { /* ignore */ } }
     clearTimeout(delayTimer);
+    var st = state;
     delayTimer = setTimeout(function () {   // several presses in a row rebuild the track once
+      if (state !== st || st.closing) return;
       if (state.subConv && state.subTrackLabel) attachTrack(state.subConv, state.subTrackLabel, false);
       if (state.inband) showInband(state.inband);
       overlay.innerHTML = ''; renderOverlay(v.currentTime);
@@ -376,6 +385,7 @@
   // ---------- OSD / menu ----------
   var osdTimer = null;
   function showOsd(autohide) {
+    state.osdAuto = false;
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
     var intro = HH.skips.inIntro(state.skip, v.currentTime * 1000);
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
@@ -415,17 +425,19 @@
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
     else if (a === 'tracks') { listAudio(); showMenu('tracks'); }
     else if (a === 'skip') { skipIntro(); hideOsd(); }
-    else if (a === 'startover') { state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); v.play(); }
+    else if (a === 'startover') { state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
   }
   /** Before resuming from a pause, check whether another device moved on (rule 3). */
+  function play() { if (!v || !v.getAttribute('src')) return; var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
   function refreshThenPlay() {
     var st = state;
+    if (!session) return;
     session.refresh().then(function (r) {
       if (state !== st || st.closing) return;
       if (r.changed) { state.programmaticSeek = true; v.currentTime = r.resumeMs / 1000; App.toast(T.resumeAt + ' ' + fmt(r.resumeMs / 1000) + ' (' + (r.record.device || '') + ')'); }
-      v.play();
-    }, function () { if (state === st && !st.closing) v.play(); });
+      play();
+    }, function () { if (state === st && !st.closing) play(); });
   }
   function userSeek(delta) {
     var base = state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime;
@@ -495,7 +507,13 @@
     });
   }
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
-  function playNext(nx) { var p = profile; hideUpNext(); stopSession().then(function () { menu.classList.add('hidden'); open(nx, p, { mode: 'resume', title: App.titleFor(nx) }); }); }
+  /** The next episode starts once this one is saved; Back pressed meanwhile wins (it used to pop the next episode up
+   *  over the menus a moment after leaving). */
+  function playNext(nx) {
+    var p = profile, st = state; if (st.userClosed || st.goingNext) return;
+    st.goingNext = true; hideUpNext();
+    stopSession().then(function () { if (state !== st || st.userClosed) return; menu.classList.add('hidden'); open(nx, p, { mode: 'resume', title: App.titleFor(nx) }); });
+  }
 
   // ---------- intro and credits ----------
   function durMs() { return v && v.duration && isFinite(v.duration) ? v.duration * 1000 : (entry && entry.durationMs) || 0; }
@@ -546,26 +564,28 @@
     state.upnext = null; var c = $('upnext'); if (c) { c.classList.add('hidden'); c.innerHTML = ''; }
   }
   function upNextGo(auto) {
-    var u = state.upnext; if (!u || state.closing) return;
+    var u = state.upnext, st = state; if (!u || state.closing) return;
     autoChain = auto ? autoChain + 1 : 0;
     var nx = u.nx; hideUpNext();
     var done = state.completed ? Promise.resolve() : (state.completed = true, session.complete().catch(function () {}));   // credits count as watched
-    done.then(function () { playNext(nx); });
+    done.then(function () { if (state === st && !st.userClosed) playNext(nx); });
   }
   function stopSession() {
-    if (state.closing) return state.closingPromise || Promise.resolve();
+    if (state.closing) return state.stopPromise || Promise.resolve();
     state.closing = true;
     var pos = v && !isNaN(v.currentTime) ? v.currentTime * 1000 : 0;
     var p = session && state.firstFrame && !v.ended && !state.completed ? session.stop(pos).catch(function () {}) : Promise.resolve();
     hideSkip(); hideUpNext();
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+    state.stopPromise = p;
     return p;
   }
   /** Leaves the player at once; the last position is saved in the background (a slow stick must not freeze the remote),
    *  and the screen behind is drawn again when the save is done so "Continuă" shows the new spot. */
   function close() {
-    if (state.closing) return state.closingPromise || Promise.resolve();   // Back pressed twice: save once
-    var saving = stopSession(), closed = state;
+    if (state.userClosed) return state.closingPromise || Promise.resolve();   // Back pressed twice: save once
+    state.userClosed = true;
+    var saving = stopSession(), closed = state;   // also while the next episode was being prepared: Back stops that
     clearTimeout(osdTimer); clearTimeout(state.seekTimer); state.userSeekTarget = null;
     stopEmbedded();
     clearTracks(); overlay.innerHTML = ''; menu.classList.add('hidden'); osd.classList.add('hidden'); $('player').classList.remove('osd-on');
@@ -579,9 +599,10 @@
   }
   function onKey(e) {
     if ($('player').classList.contains('hidden')) return false;
-    if (state.closing) return true;
+    if (state.closing) { if (!state.userClosed && (e.keyCode === Nav.KEY.BACK || e.keyCode === Nav.KEY.ESC || e.keyCode === Nav.KEY.BACKSPACE || e.keyCode === Nav.KEY.STOP)) close(); return true; }
     var k = e.keyCode, K = Nav.KEY, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
     autoChain = 0;   // someone is watching
+    if (k !== K.BACK && k !== K.ESC && k !== K.BACKSPACE) state.osdAuto = false;
     if (state.upnext && !menuOpen && !osdOpen) {
       if (k === K.OK) { upNextGo(false); return true; }
       if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) { hideUpNext(); state.upnextDismissed = true; if (v.ended) close(); return true; }
@@ -589,7 +610,8 @@
     }
     if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipIntro(); return true; }
     if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) {
-      if (menuOpen) { menu.classList.add('hidden'); showOsd(true); } else if (osdOpen) hideOsd(); else close();
+      // Back hides the controls the viewer opened; the ones the app shows at the start do not need a second Back to leave
+      if (menuOpen) { menu.classList.add('hidden'); showOsd(true); } else if (osdOpen && !state.osdAuto) hideOsd(); else close();
       return true;
     }
     if (k === K.PLAY) { refreshThenPlay(); return true; } if (k === K.PAUSE) { v.pause(); showOsd(true); return true; }
@@ -622,13 +644,15 @@
   });
   // Flush on background/suspend; refresh when visible again.
   document.addEventListener('visibilitychange', function () {
-    if (!session || !v) return;
+    if (!session || !v || state.closing || !state.firstFrame) return;
+    var st = state;
     if (document.hidden) { if (!v.paused) v.pause(); session.background(v.currentTime * 1000).catch(onSaveError); }
-    else session.refresh().then(function (r) { if (r.changed && v.paused) { state.programmaticSeek = true; v.currentTime = r.resumeMs / 1000; App.toast(T.resumeAt + ' ' + fmt(r.resumeMs / 1000)); } }).catch(function () {});
+    else session.refresh().then(function (r) { if (state === st && !st.closing && r.changed && v.paused) { state.programmaticSeek = true; v.currentTime = r.resumeMs / 1000; App.toast(T.resumeAt + ' ' + fmt(r.resumeMs / 1000)); } }).catch(function () {});
   });
   window.addEventListener('beforeunload', function () { if (session && v) session.background(v.currentTime * 1000).catch(function () {}); });
 
   window.Player = { open: open, close: close, onKey: onKey, isOpen: function () { return !$('player').classList.contains('hidden'); }, fmt: fmt, session: function () { return session; },
+    startedAt: function () { return (state && state.startWall) || 0; },
     preview: { skip: showSkip, upNext: showUpNext, hide: function () { hideSkip(); hideUpNext(); } },   // for the demo screenshots (tools/dev/tv-demo.js)
     embedded: function () { var j = state && state.embedActive; return j && { lines: j.cues.length, ranges: j.ranges.map(function (r) { return [r[0], r[1]]; }), resumeAt: j.resumeAt, atEnd: j.atEnd, running: j.running }; } };   // browser test
 })();

@@ -15,8 +15,35 @@ function smbLib() {
     require.cache[ntlmPath] = m;
     SMB2 = require('@marsaud/smb2');
     patchPendingResponses(require(path.join(smbDir, 'lib/tools/smb2-forge')), require(path.join(smbDir, 'lib/tools/smb2-message')));
+    patchReaddir(SMB2, smbDir);
   }
   return SMB2;
+}
+/* @marsaud/smb2 0.18 never closed a listed folder: its readdir sent CLOSE with the list of names instead of the folder's
+ * handle, so every listing left one folder open on the router. The app lists HouseholdPlayer folders on every save
+ * (every 10 s while a video plays), so a long evening left thousands of open handles on the router's SMB server.
+ * The same steps, with the right handle closed (also after an error). */
+function patchReaddir(SMB, smbDir) {
+  var Forge = require(path.join(smbDir, 'lib/tools/smb2-forge')), Conn = require(path.join(smbDir, 'lib/tools/smb2-connection'));
+  var autoPromise = require(path.join(smbDir, 'lib/tools/auto-promise')), stats = require(path.join(smbDir, 'lib/tools/stats.js'));
+  function readdir(dir, options, cb) {
+    var connection = this;
+    if (typeof options === 'function') { cb = options; options = {}; }
+    var map = options && options.stats ? function (v) { var o = stats(v); o.name = v.Filename; return o; } : function (v) { return v.Filename; };
+    Forge.request('open', { path: dir }, connection, function (err, handle) {
+      if (err) return cb(err);
+      var out = [];
+      function close(e, v) { Forge.request('close', handle, connection, function () { cb(e, v); }); }
+      (function query() {
+        Forge.request('query_directory', handle, connection, function (e2, files) {
+          if (e2) return e2.code === 'STATUS_NO_MORE_FILES' ? close(null, out) : close(e2);
+          try { files.forEach(function (v) { if (v.Filename !== '.' && v.Filename !== '..') out.push(map(v)); }); } catch (e3) { return close(e3); }
+          query();
+        });
+      })();
+    });
+  }
+  SMB.prototype.readdir = autoPromise(Conn.requireConnect(readdir));
 }
 /* @marsaud/smb2 dispatches the first reply it sees for a MessageId. An SMB2 server may first send an
  * interim STATUS_PENDING reply (async), then the real one, so the client failed with STATUS_PENDING.

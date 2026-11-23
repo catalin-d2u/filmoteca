@@ -2,7 +2,12 @@
 (function () {
   'use strict';
   var HH = window.HH, LS = window.localStorage;
-  function lsGet(k, d) { try { var v = LS.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+  // what was saved is only used when it still has the expected shape: a damaged entry (a full or wiped storage, an older
+  // version) gives the default instead of breaking the start of the app
+  function shape(v) { return v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v; }
+  function lsGet(k, d) {
+    try { var v = LS.getItem(k); if (!v) return d; v = JSON.parse(v); return shape(v) === (d === null ? 'object' : shape(d)) ? v : d; } catch (e) { return d; }
+  }
   function lsSet(k, v) { try { LS.setItem(k, JSON.stringify(v)); } catch (e) { /* quota */ } }
 
   var settings = lsGet('hh.settings', null) || {};
@@ -17,12 +22,15 @@
     try { params.cfg = cfg(); } catch (e) { return Promise.reject(e); }
     return Luna.svc(method, params);
   }
+  // Folders known to exist on the stick: every save used to check each folder of its path again (4 extra calls per save,
+  // one save every 10 s while a video plays). A write that fails because a folder vanished forgets them.
+  var dirsMade = {};
   var adapter = {
     list: function (dir) { return sh('shareList', { dir: dir }).then(function (r) { return r.entries.filter(function (e) { return !e.isDir; }); }); },
     read: function (path) { return sh('shareRead', { path: path, encoding: 'utf8' }).then(function (r) { return r.text; }); },
-    writeNew: function (path, text) { return sh('shareWriteNew', { path: path, text: text }); },
+    writeNew: function (path, text) { return sh('shareWriteNew', { path: path, text: text }).catch(function (e) { if (/NOT_FOUND|PATH/i.test((e.code || '') + ' ' + e.message)) dirsMade = {}; throw e; }); },
     remove: function (path) { return sh('shareRemove', { path: path }); },
-    mkdirp: function (dir) { return sh('shareMkdirp', { dir: dir }); },
+    mkdirp: function (dir) { if (dirsMade[dir]) return Promise.resolve({}); return sh('shareMkdirp', { dir: dir }).then(function (r) { dirsMade[dir] = true; return r; }); },
     rename: function (a, b, replace) { return sh('shareRename', { from: a, to: b, replace: !!replace }); }
   };
   var hlc = new HH.store.Hlc(settings.deviceId);
@@ -31,6 +39,7 @@
 
   // ---------- pending saves (survive abrupt exit) ----------
   var pendingAll = lsGet('hh.pending', {});
+  Object.keys(pendingAll).forEach(function (k) { var e = pendingAll[k]; if (!e || typeof e !== 'object' || !Array.isArray(e.list) || typeof e.profileId !== 'string' || typeof e.itemId !== 'string') delete pendingAll[k]; });
   function persistPending(profileId, itemId, sessionId, observed) {
     return function (list) {
       var k = profileId + '|' + itemId;
@@ -55,6 +64,7 @@
 
   // ---------- library ----------
   var cache = lsGet('hh.library', { files: [], scannedAt: null });
+  cache.files = (Array.isArray(cache.files) ? cache.files : []).filter(function (f) { return f && typeof f.path === 'string' && typeof f.itemId === 'string'; });
   var idCache = lsGet('hh.ids', {});
   var corrections = lsGet('hh.corrections', {});
   var lib = HH.library.build(cache.files, corrections);
@@ -68,23 +78,36 @@
   /** Breadth-first DLNA walk. Returns [{title, path, size, url, durationMs, mime, captions, objectId}] */
   function walkDlna(onProgress) {
     var d = settings.dlna; if (!d || !d.controlURL) return Promise.resolve([]);
-    var out = [], queue = [{ id: '0', path: '' }], visited = 0, seen = {};
+    var out = [], queue = [{ id: '0', path: '' }], visited = 0, seen = {}, failed = 0;
+    function browse(c, start, tries) {
+      return Luna.svc('browse', { controlURL: d.controlURL, serviceType: d.serviceType, objectId: c.id, start: start, count: 200 }).catch(function (e) {
+        // a busy router sometimes drops one answer; a folder left out here would make its episodes vanish from the library
+        if (tries >= 2) throw e;
+        return new Promise(function (r) { setTimeout(r, 800 * (tries + 1)); }).then(function () { return browse(c, start, tries + 1); });
+      });
+    }
     function page(c, start) {
-      return Luna.svc('browse', { controlURL: d.controlURL, serviceType: d.serviceType, objectId: c.id, start: start, count: 200 }).then(function (r) {
-        r.containers.forEach(function (ct) { if (!seen[ct.id]) { seen[ct.id] = 1; queue.push({ id: ct.id, path: (c.path ? c.path + '/' : '') + ct.title }); } });
+      return browse(c, start, 0).then(function (r) {
+        var fresh = 0;
+        r.containers.forEach(function (ct) { if (!ct.id || seen[ct.id]) return; seen[ct.id] = 1; fresh++; queue.push({ id: ct.id, path: (c.path ? c.path + '/' : '') + (ct.title || '') }); });
         r.items.forEach(function (it) {
-          if (!it.primary || !/^object\.item\.videoItem/.test(it.upnpClass || 'object.item.videoItem')) return;
-          if (seen['i' + it.primary.url]) return; seen['i' + it.primary.url] = 1;
-          out.push({ title: it.title, path: (c.path ? c.path + '/' : '') + it.title, size: it.primary.size, url: it.primary.url, durationMs: it.primary.durationMs, mime: it.primary.mime, captions: it.captions, objectId: it.id, resolution: it.primary.resolution });
+          if (!it.primary || !it.primary.url || !/^object\.item\.videoItem/.test(it.upnpClass || 'object.item.videoItem')) return;
+          if (seen['i' + it.primary.url]) return; seen['i' + it.primary.url] = 1; fresh++;
+          out.push({ title: it.title || '', path: (c.path ? c.path + '/' : '') + (it.title || ''), size: it.primary.size, url: it.primary.url, durationMs: it.primary.durationMs, mime: it.primary.mime, captions: it.captions, objectId: it.id, resolution: it.primary.resolution });
         });
-        if (r.numberReturned > 0 && start + r.numberReturned < r.totalMatches) return page(c, start + r.numberReturned);
+        // a server that keeps sending the same page (or a total it never reaches) must not keep the scan going forever
+        if (fresh && r.numberReturned > 0 && start + r.numberReturned < r.totalMatches && start < 50000) return page(c, start + r.numberReturned);
       });
     }
     function next() {
-      if (!queue.length || visited > 2000 || out.length > 10000) return Promise.resolve(out);
+      if (!queue.length || visited > 2000 || out.length > 10000) { out.failed = failed; return Promise.resolve(out); }
       var c = queue.shift(); visited++;
       if (onProgress) onProgress('DLNA: ' + visited + ' foldere, ' + out.length + ' video');
-      return page(c, 0).catch(function () {}).then(next);
+      return page(c, 0).catch(function (e) {
+        // the media server itself not answering must not empty the library: the scan stops and the old one stays
+        if (c.id === '0') { var e2 = new Error('Serverul media nu răspunde (' + e.message + ')'); e2.code = 'HH_DLNA_DOWN'; throw e2; }
+        failed++; if (window.Diag) Diag.log('warn', 'DLNA folder "' + (c.path || '/') + '" not readable: ' + e.message);
+      }).then(next);
     }
     return next();
   }
@@ -135,6 +158,11 @@
           var entry = { itemId: f.itemId, path: f.path, size: f.size, mtime: f.mtime, subs: HH.subtitles.findSidecars(name, siblings, subsDirs).map(function (s) { s.path = (s.dir || dir) ? (s.dir || dir) + '/' + s.name : s.name; return s; }) };
           if (!byId[f.itemId]) { byId[f.itemId] = entry; files.push(entry); } else dupes.push(f.path + ' = ' + byId[f.itemId].path);
         });
+        // folders of the media server that could not be read this time keep their playback addresses from the last scan
+        if (dlna.failed) {
+          var seenNow = {}; dlna.forEach(function (it) { if (it.itemId) seenNow[it.itemId] = 1; });
+          (cache.files || []).forEach(function (old) { var e = byId[old.itemId]; if (e && old.dlna && !seenNow[old.itemId]) { e.dlna = old.dlna; e.durationMs = old.durationMs || e.durationMs; } });
+        }
         dlna.forEach(function (it) {
           if (!it.itemId) return;
           var e = byId[it.itemId];
@@ -166,16 +194,46 @@
     var body = { itemId: itemId }; for (var k in fix) body[k] = fix[k];
     return store.put('corrections', itemId, body).then(function (r) { corrections[itemId] = r.record; lsSet('hh.corrections', corrections); lib = HH.library.build(cache.files, corrections); });
   }
+  /** Viewing progress of a profile. Records already on the TV are reused when the stick still has the same version, so a
+   *  refresh costs one folder listing plus what really changed. */
+  var progressMem = {};
   function progressFor(profileId) {
-    return store.getAll(HH.progress.collectionFor(profileId)).then(function (all) { lsSet('hh.progress.' + profileId, all); return all; },
-      function () { return lsGet('hh.progress.' + profileId, {}); });
+    var known = progressMem[profileId] || lsGet('hh.progress.' + profileId, {});
+    return store.getAll(HH.progress.collectionFor(profileId), { known: known }).then(function (all) {
+      progressMem[profileId] = all;
+      if (!sameRecords(known, all)) lsSet('hh.progress.' + profileId, all);
+      return all;
+    }, function () { return known; });
+  }
+  function sameRecords(a, b) {
+    var ka = Object.keys(a || {}), kb = Object.keys(b || {});
+    return ka.length === kb.length && ka.every(function (k) { return b[k] && a[k] && b[k].hlc === a[k].hlc; });
+  }
+
+  // ---------- keeping the shared folder small ----------
+  // Every save is a new small file (nothing is ever overwritten), one every 10 s while a video plays, so a folder grew by
+  // hundreds of files per evening and every save and every listing got slower. Once a day the TV deletes all but the
+  // newest versions of each record (core Store.compact); it waits while a video starts or the remote is in use.
+  var MAINT_MS = 12 * 3600 * 1000;
+  function maintain(profileIds, busy) {
+    if (!(settings.share && settings.share.host)) return Promise.resolve(0);
+    var last = lsGet('hh.maint', {}), now = Date.now(), cols = [];
+    profileIds.forEach(function (id) { try { cols.push(HH.progress.collectionFor(id), HH.subtitles.prefCollection(id)); } catch (e) { /* not a valid id */ } });
+    cols = cols.filter(function (c) { return !(last[c] > now - MAINT_MS && last[c] <= now); });
+    var removed = 0;
+    return cols.reduce(function (p, c) {
+      return p.then(function () {
+        return store.compact(c, HH.store.KEEP, { busy: busy }).then(function (n) { removed += n; last[c] = Date.now(); lsSet('hh.maint', last); },
+          function (e) { if (window.Diag) Diag.log('warn', 'clean-up of ' + c + ' failed: ' + e.message); });
+      });
+    }, Promise.resolve()).then(function () { if (removed && window.Diag) Diag.log('ok', 'Shared folder clean-up: ' + removed + ' old versions removed'); return removed; });
   }
 
   window.Data = {
     settings: settings, saveSettings: function () { lsSet('hh.settings', settings); },
     store: store, adapter: adapter, profiles: profiles, hlc: hlc,
     lib: function () { return lib; }, cache: function () { return cache; }, scan: scan, walkDlna: walkDlna,
-    loadCorrections: loadCorrections, saveCorrection: saveCorrection, progressFor: progressFor,
+    loadCorrections: loadCorrections, saveCorrection: saveCorrection, progressFor: progressFor, maintain: maintain,
     persistPending: persistPending, flushLeftovers: flushLeftovers, pendingCount: pendingCount,
     lsGet: lsGet, lsSet: lsSet
   };

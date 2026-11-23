@@ -7,7 +7,7 @@ try { core = require('./core'); } catch (e) { core = require('../../core/src'); 
 var httpx = require('./lib/http');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.3';
+var VERSION = '0.3.4';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -16,6 +16,7 @@ function err(e) {
 }
 function b64(buf) { return Buffer.from(buf).toString('base64'); }
 function num(v, d) { v = Number(v); return isFinite(v) ? v : d; }
+function list(v) { return Array.isArray(v) ? v : []; }
 
 var handlers = {
   ping: function () { return { version: VERSION, node: process.version, platform: process.platform, arch: process.arch }; },
@@ -89,7 +90,7 @@ var handlers = {
   /** Text of embedded MKV subtitles (SRT/ASS) in one piece of the file: the TV's player does not hand them to apps.
    *  p: {url, size, offset, tracks:[n], ass:{n:true}, ctx, scale, bytes}. Call again from `next` until done. */
   mkvText: function (p) {
-    var off = num(p.offset, -1), size = num(p.size, Infinity), want = (p.tracks || []).map(Number), ass = p.ass || {};
+    var off = num(p.offset, -1), size = num(p.size, Infinity), want = list(p.tracks).map(Number), ass = p.ass && typeof p.ass === 'object' ? p.ass : {};
     if (off < 0 || off >= size) return Promise.resolve({ cues: [], next: off, done: true, lastMs: null });
     var end = Math.min(off + Math.min(num(p.bytes, 4194304), 8388608), size) - 1;
     return httpx.getRange(p.url, off, end).then(function (r) {
@@ -121,7 +122,7 @@ var handlers = {
    *  every episode in the library, not when one is played, so the service never learns what is being watched.
    *  Answers {found: {n: [[type, startMs, endMs, lengthMs], ...]}}; episodes that could not be asked are left out. */
   aniskip: function (p) {
-    var malId = num(p.malId, 0), eps = (p.episodes || []).map(Number).filter(function (n) { return n > 0 && n < 5000; }).slice(0, 40);
+    var malId = num(p.malId, 0), eps = list(p.episodes).map(Number).filter(function (n) { return n > 0 && n < 5000; }).slice(0, 40);
     if (!malId) throw new Error('malId required');
     var found = {}, failures = 0;
     return eps.reduce(function (pr, n) {

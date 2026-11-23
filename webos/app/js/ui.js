@@ -2,13 +2,34 @@
 (function () {
   'use strict';
   var HH = window.HH, S = Data.settings, screenEl = document.getElementById('screen');
-  var stack = [], profile = null, progress = {}, profilesCache = Data.lsGet('hh.profiles', []), homeRedraw = null;
+  var stack = [], profile = null, progress = {}, profilesCache = Data.lsGet('hh.profiles', []).filter(function (p) { return p && typeof p.profileId === 'string'; }), homeRedraw = null, scanning = false;
+  var COLL = window.Intl && Intl.Collator ? new Intl.Collator('ro') : { compare: function (a, b) { return a < b ? -1 : a > b ? 1 : 0; } };
   var AV = { fox: '🦊', owl: '🦉', cat: '🐱', panda: '🐼', robot: '🤖', rocket: '🚀', star: '⭐', wave: '🌊', leaf: '🍃', moon: '🌙' };
 
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
   function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
   function toast(msg, ms) { var t = document.getElementById('toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(t._h); t._h = setTimeout(function () { t.classList.add('hidden'); }, ms || 3500); }
   function bind(sel, fn) { Array.prototype.forEach.call(screenEl.querySelectorAll(sel), function (el) { el.onclick = function () { fn(el); }; }); }
+  /* Long rows and episode lists draw their first cards only (or up to the one the focus comes back to) and add more as
+   * the focus or the pointer nears the end. With every card of a big library drawn, each key press made the TV repaint
+   * and hit-test thousands of boxes, and a held arrow stuttered. */
+  var GROW = {};
+  function growList(key, screen, items, idOf, render, first) {
+    var n = first, rem = Nav.remembered(screen);
+    if (rem && items.length > n) for (var i = n; i < items.length; i++) if (idOf(items[i]) === rem) { n = i + 12; break; }
+    n = Math.min(items.length, n);
+    GROW[key] = { items: items, render: render, n: n };
+    return items.slice(0, n).map(render).join('');
+  }
+  function grow(key, by) {
+    var g = GROW[key], box = g && screenEl.querySelector('[data-grow="' + key + '"]');
+    if (!box || g.n >= g.items.length) return false;
+    var m = Math.min(g.items.length, g.n + by);
+    box.insertAdjacentHTML('beforeend', g.items.slice(g.n, m).map(g.render).join(''));
+    g.n = m; return true;
+  }
+  function nearEnd(el, k) { for (var i = 0; i < k && el; i++) el = el.nextElementSibling; return !el; }
+  Nav.on('moved', function (el) { var box = el.parentNode, key = box && box.getAttribute && box.getAttribute('data-grow'); if (key && nearEnd(el, 10)) grow(key, 24); });
   function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
 
   function go(name, params, replace) {
@@ -24,8 +45,9 @@
   }
   var shown = null;
   function render(restore) {
-    var top = stack[stack.length - 1]; Nav.setLayer(null);
+    var top = stack[stack.length - 1]; Nav.setLayer(null); GROW = {};
     SCREENS[top.name](top.params);
+    if (stack[stack.length - 1] !== top) return;   // the screen went somewhere else by itself (a title gone after a rescan)
     // a new screen fades in (forward slides up a little, back slides down); redrawing the same screen does not
     var id = top.name + ':' + (top.params.key || ''), el = screenEl.firstElementChild;
     if (el && id !== shown) el.classList.add(restore ? 'screen-back' : 'screen-in');
@@ -127,13 +149,13 @@
         list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"><div class="avatar" style="background:' + esc(p.color) + '">' + (AV[p.avatar] || '🙂') + '</div>' + esc(p.name) + '</div>'; }).join('') +
         '<div class="profile" data-f data-id="p-new" id="p-new"><div class="avatar" style="background:#2a3142">＋</div>' + T.addProfile + '</div></div>' +
         '<div style="position:absolute;bottom:60px;left:96px"><span class="btn" data-f id="b-setup">' + T.settings + '</span><span class="btn" data-f id="b-diag">' + T.diagnostics + '</span>' + (Data.pendingCount() ? '<span class="muted">' + T.waiting + '</span>' : '') + '</div></div>';
-      bind('[data-pid]', function (el) { profile = list.filter(function (p) { return p.profileId === el.dataset.pid; })[0]; S.lastProfileId = profile.profileId; Data.saveSettings(); go('home'); });
+      bind('[data-pid]', function (el) { profile = list.filter(function (p) { return p.profileId === el.dataset.pid; })[0]; progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings(); go('home'); });
       document.getElementById('p-new').onclick = function () { go('newProfile'); };
       document.getElementById('b-setup').onclick = function () { go('setup'); };
       document.getElementById('b-diag').onclick = function () { go('diag'); };
     }
     draw(profilesCache);
-    if (S.share) Data.profiles.list().then(function (l) { profilesCache = l; Data.lsSet('hh.profiles', l); var top = stack[stack.length - 1]; if (top.name === 'profiles') { draw(l); Nav.restore('profiles'); } }, function (e) { Diag.log('warn', 'profiles offline: ' + e.message); toast(T.offline); });
+    if (S.share) Data.profiles.list().then(function (l) { profilesCache = l; Data.lsSet('hh.profiles', l); var top = stack[stack.length - 1]; if (top.name === 'profiles' && !Player.isOpen()) { Nav.remember('profiles'); draw(l); Nav.restore('profiles'); } }, function (e) { Diag.log('warn', 'profiles offline: ' + e.message); toast(T.offline); });
   };
   SCREENS.newProfile = function () {
     var avatar = 'fox', color = HH.profiles.COLORS[profilesCache.length % HH.profiles.COLORS.length];
@@ -144,20 +166,26 @@
     bind('[data-av]', function (el) { avatar = el.dataset.av; Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('primary', x === el); }); });
     bind('[data-col]', function (el) { color = el.dataset.col; toast('✓'); });
     document.getElementById('np-cancel').onclick = function () { back(); };
+    var creating = false;
     document.getElementById('np-ok').onclick = function () {
       var name = val('np-name'); if (!name) return toast(T.name + '?');
-      Data.profiles.create(name, avatar, color).then(function (p) { profilesCache.push(p); Data.lsSet('hh.profiles', profilesCache); back(); }, function (e) { toast(T.offline + ': ' + e.message); });
+      if (creating) return; creating = true;
+      Data.profiles.create(name, avatar, color).then(function (p) { profilesCache.push(p); Data.lsSet('hh.profiles', profilesCache); if (stack[stack.length - 1].name === 'newProfile') back(); },
+        function (e) { creating = false; toast(T.offline + ': ' + e.message); });
     };
   };
 
   SCREENS.home = function () {
     var lib = Data.lib();
-    function titlesOf(kind) { return Object.keys(lib.titles).map(function (k) { return lib.titles[k]; }).filter(function (t) { return Meta.kindOf(t) === kind; }).sort(function (a, b) { return a.title.localeCompare(b.title, 'ro'); }); }
-    function newest(t) { var n = 0; t.entries.forEach(function (e) { var v = typeof e.mtime === 'number' ? e.mtime : Date.parse(e.mtime || '') || 0; if (v > n) n = v; }); return n; }
-    function row(id, name, cards) {
-      return cards.length ? '<div class="row-block" data-vis="170"><div class="rowname">' + esc(name) + '</div><div class="row"><div class="row-track">' + cards.join('') + '</div>' +
-        (cards.length > 5 ? '<span class="row-arrow l" data-dir="-1">' + Icon.x('back') + '</span><span class="row-arrow r" data-dir="1">' + Icon.x('back') + '</span>' : '') + '</div></div>' : '';
+    // one collator for every comparison: localeCompare(…, 'ro') builds a new one each time, which made sorting a big library slow on the TV
+    function titlesOf(kind) { return Object.keys(lib.titles).map(function (k) { return lib.titles[k]; }).filter(function (t) { return Meta.kindOf(t) === kind; }).sort(function (a, b) { return COLL.compare(a.title, b.title); }); }
+    function newest(t) { if (t._newest !== undefined) return t._newest; var n = 0; t.entries.forEach(function (e) { var v = typeof e.mtime === 'number' ? e.mtime : Date.parse(e.mtime || '') || 0; if (v > n) n = v; }); return (t._newest = n); }
+    function row(id, name, items, render, idOf) {
+      if (!items.length) return '';
+      return '<div class="row-block" data-vis="170"><div class="rowname">' + esc(name) + '</div><div class="row"><div class="row-track" data-grow="' + id + '">' + growList(id, 'home', items, idOf, render, 24) + '</div>' +
+        (items.length > 5 ? '<span class="row-arrow l" data-dir="-1">' + Icon.x('back') + '</span><span class="row-arrow r" data-dir="1">' + Icon.x('back') + '</span>' : '') + '</div></div>';
     }
+    function posters(id, list) { return row(id, ({ recent: 'Adăugate recent', shows: T.shows, anime: T.anime, movies: T.movies })[id], list, function (t) { return posterCard(t, id); }, function (t) { return id + ':' + t.key; }); }
     function draw() {
       lib = Data.lib();
       var cw = HH.progress.continueWatching(progress, 20).filter(function (r) { return lib.byItem[r.itemId]; });
@@ -167,10 +195,9 @@
       var featured = cw.length ? lib.titles[lib.byItem[cw[0].itemId].titleKey] : null;
       if (!featured) { var sorted = all.slice().sort(function (a, b) { return a.key < b.key ? -1 : 1; }); featured = sorted.filter(function (t) { var m = Meta.get(t.key); return m && m.backdrop; })[0] || sorted.filter(function (t) { var m = Meta.get(t.key); return m && m.poster; })[0] || sorted[0]; }
       var html = '<div class="home"><div class="scroll" id="home-scroll">' + (featured ? hero(featured, cw) : '<div style="height:240px"></div><p style="margin:0 96px">' + T.emptyLibrary + '</p>');
-      html += row('cw', T.continueWatching, cw.map(continueCard));
-      if (all.length > 6) html += row('recent', 'Adăugate recent', recent.map(function (t) { return posterCard(t, 'recent'); }));
-      html += row('shows', T.shows, shows.map(function (t) { return posterCard(t, 'shows'); })) + row('anime', T.anime, anime.map(function (t) { return posterCard(t, 'anime'); })) +
-        row('movies', T.movies, movies.map(function (t) { return posterCard(t, 'movies'); }));
+      html += row('cw', T.continueWatching, cw, continueCard, function (r) { return 'cw:' + r.itemId; });
+      if (all.length > 6) html += posters('recent', recent);
+      html += posters('shows', shows) + posters('anime', anime) + posters('movies', movies);
       html += '<div class="footnote">Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia. Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.</div><div style="height:120px"></div></div>';
       html += '<div class="topbar"><span class="pill-brand">' + Icon.x('film') + 'FILMOTECA</span><div class="chips">' +
         (Meta.busy() ? '<span class="chip glass busy">Imagini…</span>' : '') +
@@ -180,19 +207,30 @@
       var sc = document.getElementById('home-scroll'), homeEl = screenEl.firstChild;
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };   // solid header once the picture is gone
       Array.prototype.forEach.call(screenEl.querySelectorAll('.row-arrow'), function (a) {   // pointer: page a row left or right
-        a.onclick = function () { var tr = a.parentNode.querySelector('.row-track'); Nav.scrollBy(tr, 'x', +a.dataset.dir * Math.round(tr.clientWidth * 0.75)); };
+        a.onclick = function () {
+          var tr = a.parentNode.querySelector('.row-track'), dir = +a.dataset.dir;
+          if (dir > 0 && tr.scrollWidth - Nav.offset(tr, 'x') < 3 * tr.clientWidth) grow(tr.getAttribute('data-grow'), 24);
+          Nav.scrollBy(tr, 'x', dir * Math.round(tr.clientWidth * 0.75));
+        };
       });
-      bind('[data-title]', function (el) { go('detail', { key: el.dataset.title }); });
-      // the focus is remembered before playing, so leaving the episode comes back to the same card
-      bind('[data-item]', function (el) { var e = lib.byItem[el.dataset.item]; Nav.remember('home'); Player.open(e, profile, { mode: 'resume', title: titleFor(e) }); });
-      bind('[data-play]', function (el) { var e = lib.byItem[el.dataset.play]; Nav.remember('home'); Player.open(e, profile, { mode: 'resume', title: titleFor(e) }); });
+      // one handler for the whole page, so cards added later work too
+      homeEl.onclick = function (ev) {
+        var el = ev.target.closest && ev.target.closest('[data-title], [data-item], [data-play]'); if (!el) return;
+        if (el.hasAttribute('data-title')) { go('detail', { key: el.dataset.title }); return; }
+        var e = lib.byItem[el.dataset.item || el.dataset.play]; if (!e) return;
+        Nav.remember('home');   // leaving the episode comes back to the same card
+        Player.open(e, profile, { mode: 'resume', title: titleFor(e) });
+      };
       document.getElementById('b-prof').onclick = function () { stack = []; go('profiles'); };
       document.getElementById('b-diag').onclick = function () { go('diag'); };
       document.getElementById('b-scan').onclick = function () {
-        var b = document.getElementById('b-scan'); b.textContent = T.scanning;
-        Data.scan(function (m) { b.textContent = m; }).then(function (c) { toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB'); redraw(); Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); }); },
-          function (e) { toast('Scanare eșuată: ' + e.message, 6000); Diag.log('bad', 'scan failed: ' + e.message); b.textContent = T.rescan; });
+        if (scanning) return toast(T.scanning);
+        var label = function (m) { var b = document.getElementById('b-scan'); if (b) b.textContent = m; };   // the screen may be drawn again meanwhile
+        scanning = true; label(T.scanning);
+        Data.scan(function (m) { label(m); }).then(function (c) { scanning = false; toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB'); redraw(); Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); }); },
+          function (e) { scanning = false; toast('Scanare eșuată: ' + e.message, 6000); Diag.log('bad', 'scan failed: ' + e.message); label(T.rescan); });
       };
+      if (scanning) document.getElementById('b-scan').textContent = T.scanning;
     }
     function hero(t, cw) {
       var m = Meta.get(t.key), img = m && (m.backdrop || m.poster), r = cw.filter(function (x) { return lib.byItem[x.itemId].titleKey === t.key; })[0];
@@ -216,7 +254,8 @@
     homeRedraw = redraw;
     draw();
     Meta.ensure(lib).then(function () { return Skips.prefetch(lib); });
-    Data.progressFor(profile.profileId).then(function (p) { progress = p; redraw(); });
+    var pid = profile.profileId;
+    Data.progressFor(pid).then(function (p) { if (!profile || profile.profileId !== pid || sameProgress(progress, p)) return; progress = p; redraw(); });   // drawn again only when something changed
   };
 
   SCREENS.detail = function (params) {
@@ -239,18 +278,20 @@
     if (t.kind !== 'movie') {
       if (seasons.length > 1) html += '<div class="seasons">' + seasons.map(function (s) { return '<span class="btn' + (s.season === sel ? ' primary' : '') + '" data-f data-id="s-' + s.season + '" data-season="' + s.season + '">' + (s.season ? T.season + ' ' + s.season : 'Extra') + '</span>'; }).join('') + '</div>';
       var cur = seasons.filter(function (s) { return s.season === sel; })[0] || seasons[0];
-      html += '<div class="episodes">' + cur.entries.map(function (e) {
+      html += '<div class="episodes" data-grow="eps">' + growList('eps', 'detail', cur.entries, function (e) { return 'e-' + e.itemId; }, function (e) {
         var r = progress[e.itemId], em = Meta.episode(e), label = HH.library.episodeLabel(e);
         var st = r ? (r.watched ? Icon.x('check') + ' ' + T.watched : Player.fmt(r.positionMs / 1000)) : '', pct = r && !r.watched && r.durationMs ? Math.round(100 * r.positionMs / r.durationMs) : 0;
         return '<div class="ep" data-f data-vis="60" data-visb="220" data-id="e-' + e.itemId + '" data-ep="' + e.itemId + '"><div class="still">' + ph(label, t.key) + (em && em.still ? Meta.img(em.still) : '') + (pct ? bar(pct) : '') + '</div>' +
           '<div class="body"><div class="t"><span class="n">' + esc(label) + '</span>' + esc(episodeName(e)) + '</div>' + (em && em.overview ? '<div class="d">' + esc(em.overview) + '</div>' : '') + '</div>' +
           '<div class="s' + (r && r.watched ? ' ok' : '') + '">' + st + (e.dlna ? '' : ' ⚠') + '</div></div>';
-      }).join('') + '</div>';
+      }, 30) + '</div>';
     } else if (t.entries.length > 1) {
       html += '<div class="rowname">Versiuni</div><div class="episodes">' + t.entries.map(function (e) { return '<div class="ep" data-f data-id="e-' + e.itemId + '" data-ep="' + e.itemId + '"><div class="body"><div class="t">' + esc(e.fileName) + '</div></div></div>'; }).join('') + '</div>';
     }
     html += '<div class="attrib">' + esc(Meta.attribution(t.key)) + '</div><div style="height:80px"></div></div></div>';
     screenEl.innerHTML = html;
+    var dsc = document.getElementById('detail-scroll');
+    dsc.onglide = function (y) { if (y + 2 * dsc.clientHeight > dsc.scrollHeight) grow('eps', 30); };   // the wheel reaches the end of the drawn episodes
     function play(e, mode) { Nav.remember('detail'); Player.open(e, profile, { mode: mode, title: titleFor(e) }); }
     var b;
     if ((b = document.getElementById('d-resume'))) b.onclick = function () { play(resumeEntry, 'resume'); };
@@ -258,12 +299,16 @@
     if ((b = document.getElementById('d-start'))) b.onclick = function () { play(main, 'start'); };
     if ((b = document.getElementById('d-restart'))) b.onclick = function () { play(resumeEntry, 'start'); };
     if ((b = document.getElementById('d-watched'))) b.onclick = function () {
+      var b = this;
       var r = progress[main.itemId], s = new HH.progress.ProgressSession({ store: Data.store }, profile.profileId, main.itemId, main.durationMs || (r && r.durationMs) || 0);
-      s.start().then(function () { return s.save(r && r.watched ? 'markUnwatched' : 'markWatched', r ? r.positionMs : 0); }).then(function () { return Data.progressFor(profile.profileId); }).then(function (p) { progress = p; render(true); });
+      if (b.busy) return; b.busy = true;
+      s.start().then(function () { return s.save(r && r.watched ? 'markUnwatched' : 'markWatched', r ? r.positionMs : 0); }).then(function () { return Data.progressFor(profile.profileId); })
+        .then(function (p) { progress = p; if (stack[stack.length - 1].name === 'detail' && !Player.isOpen()) { Nav.remember('detail'); render(true); } }, function (e) { b.busy = false; toast(T.offline + ': ' + e.message); });
     };
     document.getElementById('d-correct').onclick = function () { go('correct', { itemId: (main || resumeEntry || t.entries[0]).itemId }); };
     bind('[data-season]', function (el) { stack[stack.length - 1].params.season = +el.dataset.season; Nav.remember('detail'); render(true); });
-    bind('[data-ep]', function (el) { play(lib.byItem[el.dataset.ep], 'resume'); });
+    var eps = screenEl.querySelector('.episodes');
+    if (eps) eps.onclick = function (ev) { var el = ev.target.closest && ev.target.closest('[data-ep]'), e = el && lib.byItem[el.dataset.ep]; if (e) play(e, 'resume'); };
   };
 
   SCREENS.correct = function (params) {
@@ -293,8 +338,8 @@
       '<div class="log" id="diag-log"></div></div>';
     Diag.render(document.getElementById('diag-log'));
     Diag.info().then(function (i) {
-      var s = i.sys || {}, v = i.svc || {};
-      document.getElementById('d-info').innerHTML = 'Model: <b>' + esc(s.modelName || '?') + '</b> · firmware ' + esc(s.firmwareVersion || '?') + ' · webOS SDK ' + esc(s.sdkVersion || '?') + ' · Chromium ' + esc(s.chromium || '?') +
+      var s = i.sys || {}, v = i.svc || {}, box = document.getElementById('d-info');
+      if (box) box.innerHTML = 'Model: <b>' + esc(s.modelName || '?') + '</b> · firmware ' + esc(s.firmwareVersion || '?') + ' · webOS SDK ' + esc(s.sdkVersion || '?') + ' · Chromium ' + esc(s.chromium || '?') +
         '<br>Serviciu JS: ' + (v.error ? '<span class="bad">' + esc(v.error) + '</span>' : 'Node ' + esc(v.node) + ' · v' + esc(v.version)) + ' · ID dispozitiv ' + esc(S.deviceId) + ' · salvări în așteptare: ' + Data.pendingCount();
       Diag.log('info', 'TV ' + (s.modelName || '?') + ' fw ' + (s.firmwareVersion || '?') + ' sdk ' + (s.sdkVersion || '?') + ' chromium ' + (s.chromium || '?') + ' / service node ' + (v.node || v.error));
     });
@@ -338,11 +383,29 @@
 
   // ---------- boot ----------
   /** Draws the current screen again with fresh progress, keeping the focus where it was. */
-  function refresh() { var top = stack[stack.length - 1]; if (!top) return; Nav.remember(top.name); render(true); }
+  function refresh() {
+    var top = stack[stack.length - 1]; if (!top || Player.isOpen()) return;
+    if (top.name === 'home') { Nav.remember('home'); render(true); return; }   // home reads the progress itself
+    if (top.name !== 'detail' || !profile) return;
+    // the episode list shows what was just watched (it used to keep the old marks until the profile was opened again)
+    Data.progressFor(profile.profileId).then(function (p) {
+      if (stack[stack.length - 1] !== top || Player.isOpen() || sameProgress(progress, p)) return;
+      progress = p; Nav.remember('detail'); render(true);
+    });
+  }
+  function sameProgress(a, b) {
+    var ka = Object.keys(a || {}), kb = Object.keys(b || {});
+    return ka.length === kb.length && ka.every(function (k) { return b[k] && a[k] && b[k].hlc === a[k].hlc; });
+  }
   window.App = { go: go, back: back, toast: toast, titleFor: titleFor, refresh: refresh };
   document.addEventListener('webOSRelaunch', function () { if (Player.isOpen()) return; });
   Luna.holdService();
   Data.flushLeftovers().catch(function () {});
+  // the daily clean-up of the shared folder starts a while after the app opens, and pauses while a video starts or a scan runs
+  setTimeout(function () {
+    var ids = (profilesCache || []).map(function (p) { return p.profileId; }); if (profile && ids.indexOf(profile.profileId) < 0) ids.push(profile.profileId);
+    Data.maintain(ids, function () { return scanning || (Player.isOpen() && Date.now() - Player.startedAt() < 60000); }).catch(function () {});
+  }, 90000);
   setInterval(function () { if (Data.pendingCount()) Data.flushLeftovers().catch(function () {}); }, 20000);
   if (!S.dlna && !S.share) go('setup');
   else { Data.loadCorrections().catch(function () {}); go('profiles'); }

@@ -100,23 +100,38 @@
         var rec = decode(txt);
         if (rec && rec.hlc === v && rec.key === key) { self.hlc.observe(v); return { record: rec, skipped: skipped }; }
         skipped.push(v); return next();
-      }, function () { skipped.push(v); return next(); });
+      }, function (e) {
+        // a version removed meanwhile (compaction on another device) is passed over; a read that failed is NOT a damaged
+        // record: answering with an older version would let the next save sort before the newest one, so the call fails
+        if (gone(e)) { skipped.push(v); return next(); }
+        throw e;
+      });
     }
     return next();
   };
+  function gone(e) { return /NOT_FOUND|ENOENT|no such file|not exist|\b550\b/i.test(String(e && ((e.code || '') + ' ' + (e.message || e)))); }
   Store.prototype.get = function (collection, key) {
     var self = this;
     return this.index(collection).then(function (idx) {
       return self._newestValid(collection, key, idx[key] || []).then(function (r) { return r.record; });
     });
   };
-  /** Newest valid record for every key in a collection. */
-  Store.prototype.getAll = function (collection) {
-    var self = this;
+  /** Newest valid record for every key in a collection.
+   * opts.known: records already read ({key: record}); a key whose newest version is still that record is not read again
+   * (a version never changes once written), so a refresh costs one listing plus the records that really changed.
+   * Reads run a few at a time: hundreds at once made a slow router miss the per-call time limit. */
+  Store.prototype.getAll = function (collection, opts) {
+    var self = this, known = (opts && opts.known) || {}, limit = (opts && opts.parallel) || 6;
     return this.index(collection).then(function (idx) {
-      var keys = Object.keys(idx);
-      return Promise.all(keys.map(function (k) { return self._newestValid(collection, k, idx[k]); }))
-        .then(function (rs) { var out = {}; rs.forEach(function (r, i) { if (r.record) out[keys[i]] = r.record; }); return out; });
+      var keys = Object.keys(idx), out = {}, i = 0;
+      function worker() {
+        if (i >= keys.length) return Promise.resolve();
+        var k = keys[i++], have = known[k];
+        if (have && have.hlc === idx[k][0] && have.key === k) { out[k] = have; self.hlc.observe(have.hlc); return worker(); }
+        return self._newestValid(collection, k, idx[k]).then(function (r) { if (r.record) out[k] = r.record; return worker(); });
+      }
+      var ws = []; for (var w = 0; w < Math.min(limit, keys.length || 1); w++) ws.push(worker());
+      return Promise.all(ws).then(function () { return out; });
     });
   };
   /**
@@ -142,12 +157,14 @@
     });
   };
   /** Delete all but the newest KEEP versions of every key. Safe for any device to run. */
-  Store.prototype.compact = function (collection, keep) {
-    var self = this, dir = this.dir(collection); keep = keep || KEEP;
+  /** opts.busy(): while it answers true (a video is starting, say), the clean-up waits between deletions. */
+  Store.prototype.compact = function (collection, keep, opts) {
+    var self = this, dir = this.dir(collection); keep = keep || KEEP; opts = opts || {};
+    function wait() { return opts.busy && opts.busy() ? new Promise(function (r) { setTimeout(r, opts.waitMs || 2000); }).then(wait) : Promise.resolve(); }
     return this.index(collection).then(function (idx) {
       var dead = [];
       for (var k in idx) idx[k].slice(keep).forEach(function (v) { dead.push(dir + '/' + fileName(k, v)); });
-      return dead.reduce(function (p, path) { return p.then(function () { return self.a.remove(path).catch(function () {}); }); }, Promise.resolve())
+      return dead.reduce(function (p, path) { return p.then(wait).then(function () { return self.a.remove(path).catch(function () {}); }); }, Promise.resolve())
         .then(function () { return dead.length; });
     });
   };

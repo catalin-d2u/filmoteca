@@ -4,11 +4,15 @@
   'use strict';
   var HH = window.HH, logLines = Data.lsGet('hh.diag.log', []), samples = Data.lsGet('hh.diag.samples', []);
   var sysInfo = null, svcInfo = null;
+  var saveT = null;
+  function saveLog() { clearTimeout(saveT); saveT = null; Data.lsSet('hh.diag.log', logLines); }
+  window.addEventListener('beforeunload', saveLog);
+  document.addEventListener('visibilitychange', function () { if (document.hidden && saveT) saveLog(); });
   function now() { return new Date().toISOString().replace('T', ' ').slice(0, 19); }
   function log(level, msg) {
     msg = HH.redact.redact(String(msg));
     logLines.push({ t: now(), level: level, msg: msg }); if (logLines.length > 300) logLines = logLines.slice(-300);
-    Data.lsSet('hh.diag.log', logLines);
+    clearTimeout(saveT); saveT = setTimeout(saveLog, 1000);   // not the whole log on every line
     var el = document.getElementById('diag-log'); if (el) render(el);
   }
   function render(el) { el.innerHTML = logLines.slice(-18).map(function (l) { return '<div class="' + (l.level === 'info' ? '' : l.level) + '">' + l.t.slice(11) + '  ' + l.msg.replace(/</g, '&lt;') + '</div>'; }).join(''); }
