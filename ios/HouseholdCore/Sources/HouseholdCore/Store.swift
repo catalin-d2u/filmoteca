@@ -39,7 +39,8 @@ public final class HLC: @unchecked Sendable {
     }
     public static func parse(_ s: String) -> (wall: Int64, counter: Int, device: String)? {
         let parts = s.split(separator: "-", maxSplits: 2).map(String.init)
-        guard parts.count == 3, parts[0].count == 15, parts[1].count == 4, let w = Int64(parts[0]), let c = Int(parts[1]) else { return nil }
+        func digits(_ x: String) -> Bool { x.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }   // no sign: a "-001" counter would run backwards
+        guard parts.count == 3, parts[0].count == 15, parts[1].count == 4, digits(parts[0]), digits(parts[1]), let w = Int64(parts[0]), let c = Int(parts[1]) else { return nil }
         return (w, c, parts[2])
     }
     /// Fixed-width fields make lexical order = causal order.
@@ -138,22 +139,62 @@ public final class RecordStore: @unchecked Sendable {
         for name in try await adapter.list(dir(collection)) { if let p = RecordStore.parseFileName(name) { byKey[p.key, default: []].append(p.hlc) } }
         return byKey.mapValues { $0.sorted(by: >) }
     }
-    func newestValid(_ collection: String, _ key: String, _ versions: [String]) async -> Record? {
+    /// Newest version that reads back whole. A damaged file, or one removed meanwhile (compaction on another device), is
+    /// passed over; a read that FAILED is not: answering with an older version would let the next save sort before the
+    /// newest one, so the call fails instead (same as core/src/store.js).
+    func newestValid(_ collection: String, _ key: String, _ versions: [String]) async throws -> Record? {
         for v in versions {
-            if let data = try? await adapter.read(dir(collection) + "/" + RecordStore.fileName(key, v)),
-               let rec = RecordCodec.decode(data), rec["hlc"] as? String == v, rec["key"] as? String == key {
+            let data: Data
+            do { data = try await adapter.read(dir(collection) + "/" + RecordStore.fileName(key, v)) } catch {
+                if RecordStore.isGone(error) { continue }
+                throw error
+            }
+            if let rec = RecordCodec.decode(data), rec["hlc"] as? String == v, rec["key"] as? String == key {
                 hlc.observe(v); return rec
             }
         }
         return nil
     }
+    /// The file is not there (any more): ENOENT from SMB, notFound from a test share, "550" from an FTP-like server.
+    public static func isGone(_ e: Error) -> Bool {
+        if let c = e as? CoreError, case .notFound = c { return true }
+        let ns = e as NSError
+        if ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOENT) { return true }
+        if ns.domain == NSCocoaErrorDomain && (ns.code == CocoaError.Code.fileNoSuchFile.rawValue || ns.code == CocoaError.Code.fileReadNoSuchFile.rawValue) { return true }
+        let text = String(describing: e) + " " + e.localizedDescription
+        return text.range(of: #"NOT_FOUND|ENOENT|no such file|not exist|\b550\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
     public func get(_ collection: String, _ key: String) async throws -> Record? {
         let idx = try await index(collection)
-        return await newestValid(collection, key, idx[key] ?? [])
+        return try await newestValid(collection, key, idx[key] ?? [])
     }
-    public func getAll(_ collection: String) async throws -> [String: Record] {
-        var out = [String: Record]()
-        for (k, vs) in try await index(collection) { if let r = await newestValid(collection, k, vs) { out[k] = r } }
+    private struct Found: @unchecked Sendable { let key: String; let record: Record? }
+    /// Newest valid record of every key. `known`: records read earlier; a key whose newest version is still that record
+    /// is not read again (a version never changes once written), so a refresh costs one listing plus what really changed.
+    /// Reads run a few at a time: one after the other was slow with many titles, and hundreds at once overwhelm a router.
+    public func getAll(_ collection: String, known: [String: Record] = [:], parallel: Int = 6) async throws -> [String: Record] {
+        var out = [String: Record](), todo = [(key: String, versions: [String])]()
+        for (k, vs) in try await index(collection) {
+            if let have = known[k], let h = have["hlc"] as? String, h == vs.first, have["key"] as? String == k { out[k] = have; hlc.observe(h) }
+            else { todo.append((k, vs)) }
+        }
+        let jobs = todo, width = max(1, parallel)
+        let found = try await withThrowingTaskGroup(of: Found.self, returning: [Found].self) { group in
+            var next = 0, got = [Found]()
+            while next < jobs.count && next < width {
+                let job = jobs[next]; next += 1
+                group.addTask { Found(key: job.key, record: try await self.newestValid(collection, job.key, job.versions)) }
+            }
+            while let f = try await group.next() {
+                got.append(f)
+                if next < jobs.count {
+                    let job = jobs[next]; next += 1
+                    group.addTask { Found(key: job.key, record: try await self.newestValid(collection, job.key, job.versions)) }
+                }
+            }
+            return got
+        }
+        for f in found { if let r = f.record { out[f.key] = r } }
         return out
     }
     public enum PutResult { case written(Record), refused(reason: String, current: Record) }
@@ -170,11 +211,16 @@ public final class RecordStore: @unchecked Sendable {
         try await adapter.writeNew(dir(collection) + "/" + RecordStore.fileName(key, v), RecordCodec.encode(rec))
         return .written(rec)
     }
+    /// Deletes all but the newest `keep` versions of every key. While `busy()` answers true (a video is starting, say),
+    /// it waits between deletions.
     @discardableResult
-    public func compact(_ collection: String, keep: Int = RecordStore.keep) async throws -> Int {
+    public func compact(_ collection: String, keep: Int = RecordStore.keep, busy: (@Sendable () -> Bool)? = nil, waitMs: UInt64 = 2000) async throws -> Int {
         var n = 0
         for (k, vs) in try await index(collection) {
-            for v in vs.dropFirst(keep) { try? await adapter.remove(dir(collection) + "/" + RecordStore.fileName(k, v)); n += 1 }
+            for v in vs.dropFirst(max(1, keep)) {
+                while let b = busy, b() { try await Task.sleep(nanoseconds: waitMs * 1_000_000) }
+                try? await adapter.remove(dir(collection) + "/" + RecordStore.fileName(k, v)); n += 1
+            }
         }
         return n
     }

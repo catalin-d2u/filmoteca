@@ -18,7 +18,18 @@ public enum Naming {
     public static let videoExtensions = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "wmv", "flv", "3gp"]
     static let junk = #"\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr10\+?|hdr|dv|dovi|dolby[ .]?vision|sdr|bluray|blu-ray|bdrip|brrip|bdremux|remux|web[ .-]?dl|webrip|web|hdtv|dvdrip|dvd|hdrip|x264|x265|h[ .]?264|h[ .]?265|hevc|avc|av1|vp9|xvid|divx|10bit|8bit|aac(2[ .]0|5[ .]1)?|ac3|eac3|e-ac-3|ddp?5[ .]1|ddp|dts(-hd)?|truehd|atmos|flac|opus|mp3|proper|repack|extended|unrated|remastered|internal|multi|dual[ .-]?audio|subbed|dubbed|nf|amzn|dsnp|hmax|atvp|imax)\b.*$"#
 
-    static func re(_ p: String, _ ci: Bool = true) -> NSRegularExpression { try! NSRegularExpression(pattern: p, options: ci ? [.caseInsensitive] : []) }
+    /// Compiled once per pattern: building a dozen expressions for every file made a big library slow to load.
+    /// (NSRegularExpression is immutable and safe to share between threads.)
+    private static let cacheLock = NSLock()
+    private static var cache = [String: NSRegularExpression]()
+    static func re(_ p: String, _ ci: Bool = true) -> NSRegularExpression {
+        let k = (ci ? "i" : "c") + p
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        if let r = cache[k] { return r }
+        let r = try! NSRegularExpression(pattern: p, options: ci ? [.caseInsensitive] : [])
+        cache[k] = r
+        return r
+    }
     static func match(_ p: String, _ s: String, ci: Bool = true) -> [String?]? {
         let ns = s as NSString
         guard let m = re(p, ci).firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }

@@ -10,14 +10,14 @@ public enum ProgressRules {
     /// Watched only in the last 30 s (or last 5% of a short clip); see core/src/progress.js.
     public static func isWatched(_ pos: Int64, _ dur: Int64) -> Bool {
         guard dur > 0 else { return false }
-        return Double(dur - pos) <= min(30_000, Double(dur) * 0.05)
+        return Double(dur) - Double(pos) <= min(30_000, Double(dur) * 0.05)   // in Double: no overflow whatever the values
     }
     public static func resumePoint(_ rec: Record?) -> Int64 {
         guard let r = rec, (r["watched"] as? Bool) != true else { return 0 }
         let p = int64(r["positionMs"])
         return p < minResumeMs ? 0 : p
     }
-    public static func int64(_ v: Any?) -> Int64 { (v as? NSNumber)?.int64Value ?? (v as? Int64) ?? Int64(v as? Int ?? 0) }
+    public static func int64(_ v: Any?) -> Int64 { Num.int64(v) ?? 0 }
     public static func randId(_ n: Int) -> String { String((0..<n).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! }) }
 }
 
@@ -27,57 +27,86 @@ public struct SyncState: Sendable { public var waitingToSync: Bool; public var s
 
 public final class ProgressSession: @unchecked Sendable {
     public let store: RecordStore, profileId: String, itemId: String, sessionId: String, collection: String
-    public var durationMs: Int64
-    public private(set) var observed = ""
-    private var lastAckAt: Int64 = 0, lastTickSaveAt: Int64 = 0
-    public private(set) var pending: [(body: Record, createdAt: Int64)] = []
-    public private(set) var superseded: Record?
-    public private(set) var attempt = 0
+    public typealias Queued = (body: Record, createdAt: Int64)
+    /// Everything that changes, behind one lock: the player sets the duration and reads the state on the main thread
+    /// while a save runs elsewhere.
+    private struct Vars {
+        var durationMs: Int64
+        var observed = "", lastAckAt: Int64 = 0, lastTickSaveAt: Int64 = 0, startedAt: Int64 = 0
+        var pending: [Queued] = [], superseded: Record?, attempt = 0
+    }
+    private var v: Vars
+    private let lock = NSLock()
+    /// One start, save, flush or refresh at a time, in the order they were asked for (see SerialGate).
+    private let gate = SerialGate()
     private let now: () -> Int64
     public var onState: ((SyncState) -> Void)?
-    public var persistQueue: (([(body: Record, createdAt: Int64)], String) -> Void)?
+    public var persistQueue: (([Queued], String) -> Void)?
+
+    private func with<T>(_ f: (inout Vars) throws -> T) rethrows -> T { lock.lock(); defer { lock.unlock() }; return try f(&v) }
+    public var durationMs: Int64 { get { with { $0.durationMs } } set { with { $0.durationMs = newValue } } }
+    public var observed: String { with { $0.observed } }
+    public var pending: [Queued] { with { $0.pending } }
+    public var superseded: Record? { with { $0.superseded } }
+    public var attempt: Int { with { $0.attempt } }
 
     public init(store: RecordStore, profileId: String, itemId: String, durationMs: Int64 = 0, sessionId: String? = nil,
                 now: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) throws {
-        self.store = store; self.profileId = profileId; self.itemId = itemId; self.durationMs = durationMs
+        self.store = store; self.profileId = profileId; self.itemId = itemId
         self.sessionId = sessionId ?? ProgressRules.randId(10); self.now = now
         self.collection = try ProgressRules.collection(profileId)
+        v = Vars(durationMs: durationMs)
+        v.startedAt = now()   // local time this viewing began (see the guard in flush)
     }
 
     public func start() async throws -> (record: Record?, resumeMs: Int64) {
+        await gate.enter(); defer { gate.leave() }
         let rec = try await store.get(collection, itemId)
-        observed = rec?["hlc"] as? String ?? ""; lastAckAt = now(); superseded = nil
-        if durationMs == 0, let d = rec?["durationMs"] { durationMs = ProgressRules.int64(d) }
+        let t = now()
+        with { v in
+            v.observed = rec?["hlc"] as? String ?? ""; v.lastAckAt = t; v.superseded = nil
+            if v.durationMs == 0, let d = rec?["durationMs"] { v.durationMs = ProgressRules.int64(d) }
+        }
         return (rec, ProgressRules.resumePoint(rec))
     }
     /// Foreground / before resuming playback: adopt a newer record from another device.
     public func refresh() async throws -> (changed: Bool, record: Record?, resumeMs: Int64) {
+        await gate.enter(); defer { gate.leave() }
         let rec = try await store.get(collection, itemId)
         if let r = rec, let h = r["hlc"] as? String, HLC.compare(h, observed) > 0, r["sessionId"] as? String != sessionId {
-            observed = h; pending = []; persist(); lastAckAt = now(); emit()
+            let t = now()
+            with { v in v.observed = h; v.pending = []; v.lastAckAt = t }
+            persist(); emit()
             return (true, r, ProgressRules.resumePoint(r))
         }
         return (false, rec, 0)
     }
     func body(_ event: String, _ pos: Int64) -> Record {
+        let (dur, obs) = with { ($0.durationMs, $0.observed) }
         let watched: Bool
         switch event {
         case "markWatched", "complete": watched = true
         case "markUnwatched", "startOver": watched = false
-        default: watched = ProgressRules.isWatched(pos, durationMs)
+        default: watched = ProgressRules.isWatched(pos, dur)
         }
-        return ["profileId": profileId, "itemId": itemId, "positionMs": max(0, pos), "durationMs": durationMs, "event": event,
-                "watched": watched, "sessionId": sessionId, "basis": observed]
+        return ["profileId": profileId, "itemId": itemId, "positionMs": max(0, Num.clamp(pos)), "durationMs": max(0, Num.clamp(dur)), "event": event,
+                "watched": watched, "sessionId": sessionId, "basis": obs]
     }
     @discardableResult public func tick(_ pos: Int64) async throws -> Bool {
-        let t = now(); if t - lastTickSaveAt < ProgressRules.tickMs { return false }
-        lastTickSaveAt = t; return try await save("tick", pos)
+        let t = now()
+        let due = with { v -> Bool in
+            if t - v.lastTickSaveAt < ProgressRules.tickMs { return false }
+            v.lastTickSaveAt = t; return true
+        }
+        return due ? try await save("tick", pos) : false
     }
     @discardableResult public func save(_ event: String, _ pos: Int64) async throws -> Bool {
+        await gate.enter(); defer { gate.leave() }
         if superseded != nil { return false }
-        if event != "tick" { lastTickSaveAt = now() }
-        pending = [(body(event, pos), now())]; persist(); emit()
-        return try await flush()
+        let b = body(event, pos), t = now()
+        with { v in if event != "tick" { v.lastTickSaveAt = t }; v.pending = [(b, t)] }
+        persist(); emit()
+        return try await flushNow()
     }
     @discardableResult public func pause(_ p: Int64) async throws -> Bool { try await save("pause", p) }
     @discardableResult public func stop(_ p: Int64) async throws -> Bool { try await save("stop", p) }
@@ -87,36 +116,52 @@ public final class ProgressSession: @unchecked Sendable {
     @discardableResult public func complete() async throws -> Bool { try await save("complete", durationMs) }
 
     @discardableResult public func flush() async throws -> Bool {
-        guard let item = pending.first else { return false }
-        let created = item.createdAt
+        await gate.enter(); defer { gate.leave() }
+        return try await flushNow()
+    }
+    private func flushNow() async throws -> Bool {
+        guard let item = with({ $0.pending.first }) else { return false }
+        let created = item.createdAt, me = store.hlc.device
         do {
             let res = try await store.put(collection, itemId, item.body, guard: { [self] current in
-                guard let cur = current, cur["sessionId"] as? String != sessionId,
-                      HLC.compare(cur["hlc"] as? String, observed) > 0 else { return nil }
+                guard let cur = current, cur["sessionId"] as? String != sessionId else { return nil }
+                let (obs, startedAt, lastAck) = with { ($0.observed, $0.startedAt, $0.lastAckAt) }
+                guard HLC.compare(cur["hlc"] as? String, obs) > 0 else { return nil }   // we already saw it
+                // Written by this same device before this viewing began, e.g. when the share did not answer at the start
+                // and the record could not be read: same clock, so the order is certain, and nothing another device did
+                // is overwritten (same rule as core/src/progress.js).
+                if let p = HLC.parse(cur["hlc"] as? String ?? ""), p.device == me, p.wall < startedAt { return nil }
                 let t = now()
-                let live = t - lastAckAt <= ProgressRules.liveWindowMs && t - created <= ProgressRules.liveWindowMs
+                let live = t - lastAck <= ProgressRules.liveWindowMs && t - created <= ProgressRules.liveWindowMs
                 return live ? nil : "superseded"
             })
-            attempt = 0
-            if !pending.isEmpty { pending.removeFirst() }
+            let t = now()
             switch res {
-            case .written(let r): observed = r["hlc"] as? String ?? observed; lastAckAt = now(); persist(); emit(); return true
-            case .refused(_, let cur): superseded = cur; observed = cur["hlc"] as? String ?? observed; pending = []; persist(); emit(); return false
+            case .written(let r):
+                with { v in v.attempt = 0; if !v.pending.isEmpty { v.pending.removeFirst() }; v.observed = r["hlc"] as? String ?? v.observed; v.lastAckAt = t }
+                persist(); emit(); return true
+            case .refused(_, let cur):
+                with { v in v.attempt = 0; v.superseded = cur; v.observed = cur["hlc"] as? String ?? v.observed; v.pending = [] }
+                persist(); emit(); return false
             }
-        } catch { attempt += 1; emit(error.localizedDescription); throw error }
+        } catch { with { $0.attempt += 1 }; emit(error.localizedDescription); throw error }
     }
     public var retryDelay: TimeInterval { min(60, pow(2, Double(min(6, attempt)))) }
-    public var state: SyncState { SyncState(waitingToSync: !pending.isEmpty, superseded: superseded != nil, error: nil, attempt: attempt) }
-    /// After an abrupt exit: restored saves are not live, so they lose to a newer foreign record.
-    public func restoreQueue(_ list: [(body: Record, createdAt: Int64)], observed obs: String) {
-        pending = Array(list.suffix(1)); observed = obs.isEmpty ? (pending.first?.body["basis"] as? String ?? "") : obs; lastAckAt = 0
+    public var state: SyncState { with { SyncState(waitingToSync: !$0.pending.isEmpty, superseded: $0.superseded != nil, error: nil, attempt: $0.attempt) } }
+    /// After an abrupt exit: restored saves are not live, so they lose to a newer foreign record. The leftover counts as
+    /// made when it was queued, so a record this device wrote after it is not overwritten by it.
+    public func restoreQueue(_ list: [Queued], observed obs: String) {
+        with { v in
+            v.pending = Array(list.suffix(1)); v.observed = obs.isEmpty ? (v.pending.first?.body["basis"] as? String ?? "") : obs
+            v.lastAckAt = 0; v.startedAt = v.pending.first?.createdAt ?? 0
+        }
     }
-    private func persist() { persistQueue?(pending, observed) }
+    private func persist() { let (p, o) = with { ($0.pending, $0.observed) }; persistQueue?(p, o) }
     private func emit(_ err: String? = nil) { var s = state; s.error = err; onState?(s) }
 
     public static func continueWatching(_ byItem: [String: Record], limit: Int = 30) -> [Record] {
         byItem.values.filter { ($0["watched"] as? Bool) != true && ProgressRules.int64($0["positionMs"]) >= ProgressRules.minResumeMs }
-            .sorted { HLC.compare($0["hlc"] as? String, $1["hlc"] as? String) > 0 }.prefix(limit).map { $0 }
+            .sorted { HLC.compare($0["hlc"] as? String, $1["hlc"] as? String) > 0 }.prefix(max(0, limit)).map { $0 }
     }
 }
 

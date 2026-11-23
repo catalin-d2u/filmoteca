@@ -32,7 +32,8 @@ public struct Library: Sendable {
             }
             let kind = p.kind == "anime" ? "anime" : ((p.season != nil || p.episodes != nil || p.absolute != nil) && p.kind != "movie") ? "show" : (p.kind == "show" ? "show" : "movie")
             let key = kind + ":" + Naming.showKey(p.title) + (kind == "movie" && p.year != nil ? ":\(p.year!)" : "")
-            let sk = (p.season ?? 0) * 100000 + (p.episodes?.first ?? p.absolute ?? 0)
+            // in Double, then clamped: a folder called "Season 99999999999999" must not overflow (and stop the app)
+            let sk = Int(Num.clamp(Double(p.season ?? 0) * 100000 + Double(p.episodes?.first ?? p.absolute ?? 0)) ?? 0)
             let e = Entry(file: f, parsed: p, kind: kind, titleKey: key, sortKey: sk)
             byItem[f.itemId] = e
             titles[key, default: Title(key: key, kind: kind, title: p.title, year: p.year, entries: [])].entries.append(e)
@@ -53,7 +54,9 @@ public struct Library: Sendable {
     }
     public static func episodeLabel(_ e: Entry) -> String {
         let p = e.parsed
-        if let eps = p.episodes { return String(format: "S%02dE%02d", p.season ?? 0, eps[0]) + (eps.count > 1 ? String(format: "–E%02d", eps.last!) : "") }
+        if let eps = p.episodes, let first = eps.first, let last = eps.last {   // a correction can leave an empty list
+            return "S" + Num.pad2(p.season ?? 0) + "E" + Num.pad2(first) + (eps.count > 1 ? "–E" + Num.pad2(last) : "")
+        }
         if let a = p.absolute { return "Ep. \(a)" }
         return e.fileName
     }

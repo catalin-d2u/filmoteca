@@ -125,6 +125,7 @@ public enum Subtitles {
         if b.starts(with: [0xFF, 0xFE]) { return (String(data: Data(b.dropFirst(2)), encoding: .utf16LittleEndian) ?? "", "utf-16le") }
         if b.starts(with: [0xFE, 0xFF]) { return (String(data: Data(b.dropFirst(2)), encoding: .utf16BigEndian) ?? "", "utf-16be") }
         if let s = String(data: data, encoding: .utf8) { return (s, "utf-8") }
+        if let s = utf8CutInLastLetter(b) { return (s, "utf-8") }
         let cands: [(String, [UInt16])] = hintLang == "en" ? [("windows-1252", CodePages.windows_1252), ("windows-1250", CodePages.windows_1250)]
             : [("windows-1250", CodePages.windows_1250), ("iso-8859-16", CodePages.iso_8859_16), ("windows-1252", CodePages.windows_1252)]
         var best: (String, String, Double)? = nil
@@ -137,6 +138,14 @@ public enum Subtitles {
         }
         return (best!.0, best!.1)
     }
+    /// A UTF-8 file cut inside its last letter is still UTF-8: the half letter is dropped. Only when an earlier letter
+    /// proves UTF-8 (a legacy file ending in "ă" looks the same). Same rule as decodeUtf8Strict in core/src/subtitles.js.
+    static func utf8CutInLastLetter(_ b: [UInt8]) -> String? {
+        guard let lead = b.indices.suffix(4).last(where: { b[$0] & 0xC0 != 0x80 }) else { return nil }
+        let need = b[lead] & 0xE0 == 0xC0 ? 2 : b[lead] & 0xF0 == 0xE0 ? 3 : b[lead] & 0xF8 == 0xF0 ? 4 : 0
+        guard need > 0, b.count - lead < need, b[..<lead].contains(where: { $0 >= 0x80 }) else { return nil }
+        return String(data: Data(b[..<lead]), encoding: .utf8)
+    }
     public static func fixRomanianCedilla(_ s: String) -> String {
         s.replacingOccurrences(of: "ş", with: "ș").replacingOccurrences(of: "Ş", with: "Ș").replacingOccurrences(of: "ţ", with: "ț").replacingOccurrences(of: "Ţ", with: "Ț")
     }
@@ -147,9 +156,10 @@ public enum Subtitles {
         return (text.data(using: .utf8)!, enc)
     }
     public static func parseTime(_ t: String) -> Int? {
-        guard let m = Naming.match(#"^\s*(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?\s*$"#, t) else { return nil }
-        let ms = m[4].map { Int(($0 + "00").prefix(3))! } ?? 0
-        return ((Int(m[1] ?? "0")! * 60 + Int(m[2]!)!) * 60 + Int(m[3]!)!) * 1000 + ms
+        guard let m = Naming.match(#"^\s*(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?\s*$"#, t),
+              let h = Int(m[1] ?? "0"), h < 100_000, let mi = m[2].flatMap({ Int($0) }), let s = m[3].flatMap({ Int($0) }) else { return nil }   // hours: a broken line can hold any number of digits
+        let ms = m[4].flatMap { Int(($0 + "00").prefix(3)) } ?? 0
+        return ((h * 60 + mi) * 60 + s) * 1000 + ms
     }
     public static func parseSrt(_ text: String) -> [Cue] {
         let blocks = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n\n")
@@ -160,8 +170,12 @@ public enum Subtitles {
             let parts = lines[ti].components(separatedBy: "-->")
             guard parts.count == 2, let s = parseTime(parts[0]), let e = parseTime(parts[1].trimmingCharacters(in: .whitespaces).components(separatedBy: " ")[0]) else { continue }
             let body = Naming.replace(#"\{\\[^}]*\}"#, lines[(ti + 1)...].joined(separator: "\n"), "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !body.isEmpty { cues.append(Cue(start: s, end: max(e, s + 1), text: body)) }
+            if !body.isEmpty { cues.append(Cue(start: s, end: e > s ? e : s + 2000, text: body)) }
         }
-        return cues
+        return sortCues(cues)
+    }
+    /// Files edited by hand often have lines out of order; players look lines up by time, so they are sorted (stable).
+    public static func sortCues(_ cues: [Cue]) -> [Cue] {
+        cues.enumerated().sorted { $0.element.start != $1.element.start ? $0.element.start < $1.element.start : $0.offset < $1.offset }.map { $0.element }
     }
 }

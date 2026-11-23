@@ -34,19 +34,34 @@ final class TreeBuilder: NSObject, XMLParserDelegate {
 
 public enum DLNA {
     public static let cds = "urn:schemas-upnp-org:service:ContentDirectory:1"
-    public static func resolve(_ base: String, _ rel: String) -> String {
-        if rel.lowercased().hasPrefix("http") { return rel }
-        return URL(string: rel, relativeTo: URL(string: base))?.absoluteString ?? rel
+    static func isHttp(_ s: String) -> Bool { s.range(of: "^https?://[^/?#\\s]+[^\\s]*$", options: [.regularExpression, .caseInsensitive]) != nil && URL(string: s) != nil }
+    /// Same rules as resolveUrl in core/src/dlna.js; throws instead of giving an address nothing can open.
+    public static func resolve(_ base: String, _ rel: String) throws -> String {
+        let r = rel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !r.isEmpty else { throw CoreError.invalid("missing URL in the media server description") }
+        if r.lowercased().hasPrefix("http://") || r.lowercased().hasPrefix("https://") {
+            guard isHttp(r) else { throw CoreError.invalid("bad URL in the media server description") }
+            return r
+        }
+        guard isHttp(base), let b = URL(string: base), let u = URL(string: r, relativeTo: b)?.absoluteString, isHttp(u) else { throw CoreError.invalid("bad URL in the media server description") }
+        return u
     }
     public static func parseDescription(_ data: Data, location: String) throws -> DlnaServer {
         let doc = TreeBuilder.parse(data)
-        let base = doc.first("URLBase")?.text.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? location
-        guard let svc = doc.all("service").first(where: { ($0.kid("serviceType")?.text ?? "").hasPrefix("urn:schemas-upnp-org:service:ContentDirectory:") }),
-              let ctl = svc.kid("controlURL")?.text.trimmingCharacters(in: .whitespacesAndNewlines) else { throw CoreError.notFound("Serverul nu are ContentDirectory") }
-        return DlnaServer(location: location, friendlyName: doc.first("friendlyName")?.text, controlURL: resolve(base, ctl), serviceType: svc.kid("serviceType")!.text.trimmingCharacters(in: .whitespaces))
+        let given = doc.first("URLBase")?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let base = isHttp(given) ? given : location   // a URLBase that is not an address is ignored
+        // the first ContentDirectory that names its control address (some servers list an empty one first)
+        for svc in doc.all("service") {
+            let type = (svc.kid("serviceType")?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard type.hasPrefix("urn:schemas-upnp-org:service:ContentDirectory:"),
+                  let ctl = svc.kid("controlURL")?.text.trimmingCharacters(in: .whitespacesAndNewlines), !ctl.isEmpty else { continue }
+            return DlnaServer(location: location, friendlyName: doc.first("friendlyName")?.text, controlURL: try resolve(base, ctl), serviceType: type)
+        }
+        throw CoreError.notFound("Serverul nu are ContentDirectory")
     }
-    public static func browseRequest(_ s: DlnaServer, objectId: String, start: Int = 0, count: Int = 200) -> URLRequest {
-        var r = URLRequest(url: URL(string: s.controlURL)!, timeoutInterval: 15)
+    public static func browseRequest(_ s: DlnaServer, objectId: String, start: Int = 0, count: Int = 200) throws -> URLRequest {
+        guard isHttp(s.controlURL), let url = URL(string: s.controlURL) else { throw CoreError.invalid("bad control URL") }
+        var r = URLRequest(url: url, timeoutInterval: 15)
         r.httpMethod = "POST"
         r.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
         r.setValue("\"\(s.serviceType)#Browse\"", forHTTPHeaderField: "SOAPACTION")
@@ -68,10 +83,14 @@ public enum DLNA {
             return DlnaItem(id: it.attrs["id"] ?? "", title: it.kid("title")?.text ?? "", url: r.text.trimmingCharacters(in: .whitespacesAndNewlines),
                             size: r.attrs["size"].flatMap { Int64($0) }, durationMs: r.attrs["duration"].flatMap(parseDuration), mime: pi.count > 2 ? pi[2] : "", captions: caps)
         }
-        return (cs, its, Int(soap.first("NumberReturned")?.text ?? "") ?? 0, Int(soap.first("TotalMatches")?.text ?? "") ?? 0)
+        func count(_ s: String?) -> Int { max(0, Int((s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) }
+        return (cs, its, count(soap.first("NumberReturned")?.text), count(soap.first("TotalMatches")?.text))
     }
+    /// "H:MM:SS(.fff)" from the server; nil for anything a real video could not last (and never an overflow).
     public static func parseDuration(_ s: String) -> Int? {
-        let p = s.split(separator: ":"); guard p.count == 3, let h = Int(p[0]), let m = Int(p[1]), let sec = Double(p[2]) else { return nil }
+        let p = s.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
+        guard p.count == 3, let h = Int(p[0]), let m = Int(p[1]), let sec = Double(p[2]), sec.isFinite,
+              (0...100_000).contains(h), (0..<100).contains(m), sec >= 0, sec < 100 else { return nil }   // like the TV: two digits each
         return (h * 3600 + m * 60) * 1000 + Int((sec * 1000).rounded())
     }
 }

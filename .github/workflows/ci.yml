@@ -23,3 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cd ios/HouseholdCore && swift test
+
+  swift-core-races:
+    # The player saves from several tasks at once; the thread sanitizer checks the core for data races. It needs less
+    # address randomization than the runner's default to map its shadow memory, hence the plain Docker run.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sysctl -w vm.mmap_rnd_bits=28
+      - run: docker run --rm -v "$PWD:/w" -w /w/ios/HouseholdCore swift:6.0 swift test --sanitize=thread --filter ConcurrencyTests

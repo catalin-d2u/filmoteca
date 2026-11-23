@@ -67,7 +67,9 @@ public enum Skips {
             let iv = r["interval"] as? [String: Any] ?? [:]
             guard t == "op" || t == "ed", let s = num(iv["startTime"] ?? iv["start_time"]), let e = num(iv["endTime"] ?? iv["end_time"]), e > s else { return nil }
             let len = num(r["episodeLength"] ?? r["episode_length"]) ?? 0
-            return AniskipItem(type: t, start: Int64((s * 1000).rounded()), end: Int64((e * 1000).rounded()), length: Int64((len * 1000).rounded()))
+            // AniSkip is a public database: a value too big for the clock must not stop the app
+            guard let st = Num.ms(fromSeconds: s), let en = Num.ms(fromSeconds: e) else { return nil }
+            return AniskipItem(type: t, start: st, end: en, length: Num.ms(fromSeconds: len) ?? 0)
         }
     }
     /// The submission made for the cut closest to this file; ones made for a much longer or shorter cut are dropped.
@@ -91,13 +93,13 @@ public enum Skips {
         var n: Int? = nil
         if let a = p.absolute { n = a }
         else if let eps = p.episodes, p.season == nil || p.season == 1 { n = eps.first }
-        else if let eps = p.episodes, let s = p.season, let i = absoluteOrder.firstIndex(of: "s\(s)e\(eps[0])") { n = i + 1 }
+        else if let e0 = p.episodes?.first, let s = p.season, let i = absoluteOrder.firstIndex(of: "s\(s)e\(e0)") { n = i + 1 }
         guard let x = n, x >= 1 else { return nil }
         if let c = episodeCount, x > c { return nil }
         return x
     }
     public static func skipsKey(_ titleKey: String) -> String { "s" + String(SHA256Hasher.hex(titleKey).prefix(24)) }
-    static func int64(_ v: Any?) -> Int64? { (v as? NSNumber)?.int64Value ?? (v as? Int64) ?? (v as? Int).map(Int64.init) }
+    static func int64(_ v: Any?) -> Int64? { Num.int64(v) }
     /// Shared "skips" record → episode number → submissions (record shape: {titleKey, malId, eps: {"12": {r: [[type, s, e, len]], at}}}).
     public static func aniskipList(_ rec: Record?, malId: Int, episode: Int) -> [AniskipItem]? {
         guard let rec, int64(rec["malId"]) == Int64(malId), let eps = rec["eps"] as? [String: Any], let x = eps[String(episode)] as? [String: Any],
