@@ -21,7 +21,15 @@ final class XNode { var name: String; var attrs: [String: String]; var children 
 }
 final class TreeBuilder: NSObject, XMLParserDelegate {
     let root = XNode("#doc", [:]); var stack: [XNode] = []
-    static func parse(_ data: Data) -> XNode { let b = TreeBuilder(); b.stack = [b.root]; let p = XMLParser(data: data); p.delegate = b; p.parse(); return b.root }
+    /// Bytes that are not UTF-8 (a damaged answer) become U+FFFD first: Foundation's XMLParser on Linux stops the
+    /// process on an element name that is not valid UTF-8. UTF-16 documents (with a byte order mark) are left alone.
+    static func clean(_ data: Data) -> Data {
+        let b = [UInt8](data.prefix(2))
+        if b == [0xFF, 0xFE] || b == [0xFE, 0xFF] { return data }
+        if String(data: data, encoding: .utf8) != nil { return data }
+        return Data(String(decoding: data, as: UTF8.self).utf8)
+    }
+    static func parse(_ data: Data) -> XNode { let b = TreeBuilder(); b.stack = [b.root]; let p = XMLParser(data: clean(data)); p.delegate = b; p.parse(); return b.root }
     static func local(_ n: String) -> String { n.split(separator: ":").last.map(String.init) ?? n }
     func parser(_ parser: XMLParser, didStartElement e: String, namespaceURI: String?, qualifiedName q: String?, attributes a: [String: String] = [:]) {
         var attrs = [String: String](); a.forEach { attrs[TreeBuilder.local($0.key)] = $0.value }
