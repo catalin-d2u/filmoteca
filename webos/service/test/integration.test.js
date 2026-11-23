@@ -95,3 +95,25 @@ test('Luna wrapper responds with returnValue and redacts errors', async function
   var got = await new Promise(function (resolve) { svc.wrap('describe')({ payload: { location: 'http://admin:secret@127.0.0.1:1/x' }, respond: resolve }); });
   assert.strictEqual(got.returnValue, false); assert.ok(got.errorText.indexOf('secret') < 0, got.errorText);
 });
+
+test('IMDb ratings: the gzip file is read as it downloads and only the asked ids are kept', async function () {
+  var zlib = require('zlib'), lines = ['tconst\taverageRating\tnumVotes'];
+  for (var i = 1; i <= 120000; i++) lines.push('tt' + String(i).padStart(7, '0') + '\t' + (1 + (i % 90) / 10).toFixed(1) + '\t' + i * 3);
+  var gz = zlib.gzipSync(Buffer.from(lines.join('\n') + '\n', 'latin1')), mode = 'ok';
+  var server = http.createServer(function (req, res) {
+    if (mode === 'missing') { res.writeHead(404); return res.end('no'); }
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    var body = mode === 'cut' ? gz.slice(0, gz.length >> 1) : gz;
+    for (var o = 0; o < body.length; o += 65536) res.write(body.slice(o, o + 65536));   // in pieces, like the real download
+    res.end();
+  });
+  await new Promise(function (r) { server.listen(0, '127.0.0.1', r); });
+  process.env.HH_RATINGS_URL = 'http://127.0.0.1:' + server.address().port + '/title.ratings.tsv.gz';
+  try {
+    var r = await H.imdbRatings({ ids: ['tt0000042', 'tt0119999', 'tt9999999', 'not-an-id'] });
+    assert.deepStrictEqual(r.values, { tt0000042: [5.2, 126], tt0119999: [3.9, 359997], tt9999999: null });
+    assert.deepStrictEqual((await H.imdbRatings({ ids: [] })).values, {});
+    mode = 'cut'; await assert.rejects(H.imdbRatings({ ids: ['tt0000042'] }), /incomplete|unpacked|unexpected end/i);
+    mode = 'missing'; await assert.rejects(H.imdbRatings({ ids: ['tt0000042'] }), /HTTP 404/);
+  } finally { delete process.env.HH_RATINGS_URL; server.close(); }
+});

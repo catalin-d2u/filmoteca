@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.6_all.ipk`.
+`com.household.player_0.3.7_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.6_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.7_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.6_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.7_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.5 la 0.3.6): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.6 la 0.3.7): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -95,7 +95,7 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
    - Utilizatorul și parola contului de partajare din router
    - Numele acestui televizor, de exemplu „LG OLED sufragerie”
 3. Apasă **Testează accesul**, apoi **Salvează**.
-4. Alege profilul tău, sau creează unul cu **Profil nou**. Dacă biblioteca e goală, apasă **Rescanează biblioteca**.
+4. Alege profilul tău, sau creează unul cu **Profil nou**. Dacă biblioteca e goală, apasă **Rescanează**, sus în dreapta.
 
 Posterele apar singure în câteva secunde. Dacă iPhone-ul a găsit deja imaginile, televizorul le ia de pe stick.
 
@@ -104,6 +104,9 @@ Posterele apar singure în câteva secunde. Dacă iPhone-ul a găsit deja imagin
 - **Săgețile** mută selecția, **OK** alege, **Înapoi** revine.
 - La pornire, **Cine se uită?** arată profilurile ca pătrate mari; cel ales ultima dată e deja selectat. **Profil nou** deschide **Adaugă profil**, unde alegi numele, animalul și culoarea (de la 0.3.6).
 - **Continuă vizionarea** arată un singur episod pentru fiecare serial: cel la care te-ai uitat ultima dată. Celelalte episoade începute le vezi pe pagina serialului, fiecare cu minutul la care ai rămas (de la 0.3.6).
+- Sus e un meniu: **Acasă · Seriale · Anime · Filme**, apoi **Rescanează** și pătratul profilului în dreapta (de la 0.3.7). Ajungi la el cu **sus** de pe imaginea mare sau cu **Înapoi** de pe orice rând. **OK** pe Seriale, Anime sau Filme te duce la rândul lor; pătratul profilului te duce la **Cine se uită?**. **Diagnostic** e acum doar pe ecranul **Cine se uită?**.
+- Imaginea mare e un panou sub meniu, iar primul rând (de obicei **Continuă vizionarea**) se vede dedesubt de cum intri. Pe imagine și pe pagina titlului apar anii (la seriale, de la primul la ultimul an, sau „prezent” dacă încă rulează) și nota IMDb, de exemplu „2004–2012 • ★ 8,2 IMDb” (de la 0.3.7). Nota vine din fișierul public de note al IMDb, descărcat întreg o dată pe săptămână (cam 8 MB), așa că IMDb nu află ce titluri ai; notele se păstrează pe stick pentru toate dispozitivele.
+- **Corectează titlul** e acum un buton mic și discret, la capătul rândului de butoane de pe pagina titlului.
 - În player, ca la Netflix: orice săgeată aduce bara de progres, deja selectată. **Stânga/dreapta** derulează: primele apăsări cu câte 10 s, iar dacă ții apăsat merge din ce în ce mai repede. Deasupra barei vezi unde ajungi și cât mai rămâne; filmul sare acolo când te oprești (sau imediat cu **OK**).
 - **OK** pune pauză sau pornește redarea, iar butonul mare arată pauză (două linii) cât rulează și play cât e oprit. **⏪/⏩** derulează cu 30 s.
 - **Jos** de pe bară duce la butoane: înapoi/înainte 10 s, play/pauză, **Audio și subtitrări**, **De la început** și **Episodul următor**.

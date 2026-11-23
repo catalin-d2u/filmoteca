@@ -10,8 +10,6 @@ h2 { font-size: 34px; margin: 28px 0 14px; color: var(--fg); font-weight: 600; }
 p, .muted { color: var(--muted); }
 .brand { display: flex; align-items: center; gap: 18px; font-size: 40px; font-weight: 800; }
 .brand .dot { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 24px var(--accent); }
-.topbar { display: flex; align-items: center; justify-content: space-between; padding-right: 96px; margin-bottom: 8px; }
-.chip { display: inline-flex; align-items: center; gap: 12px; padding: 10px 22px; border-radius: 40px; background: var(--card); color: var(--fg); border: 3px solid transparent; font-size: 26px; }
 [data-f] { outline: none; transition: transform .22s cubic-bezier(.2,.8,.2,1), border-color .15s ease; }   /* only cheap properties animate on the TV */
 [data-f].focus { border-color: var(--accent) !important; box-shadow: 0 0 0 4px rgba(245,181,68,.25), 0 12px 32px rgba(0,0,0,.6); transform: scale(1.06); z-index: 2; }
 .btn { display: inline-block; padding: 16px 34px; border-radius: 14px; background: var(--card); color: var(--fg); border: 3px solid transparent; font-size: 30px; margin: 0 16px 16px 0; }
@@ -53,29 +51,50 @@ p, .muted { color: var(--muted); }
 
 /* ---------- Netflix-style look (same visual language as the iOS app) ---------- */
 .ico { width: 1em; height: 1em; display: inline-block; vertical-align: -0.12em; fill: currentColor; }
-.pill-brand { display: inline-flex; align-items: center; gap: 14px; height: 64px; padding: 0 28px; border-radius: 32px; background: rgba(8,9,13,.72);
-  border: 2px solid rgba(245,181,68,.45); box-shadow: 0 8px 28px rgba(0,0,0,.55); color: var(--accent); font-size: 30px; font-weight: 900; letter-spacing: 5px; }
-.pill-brand .ico { font-size: 30px; }
-.glass { background: rgba(8,9,13,.62); border: 2px solid rgba(255,255,255,.14) !important; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
 .home { position: absolute; inset: 0; overflow: hidden; }
-.home .topbar { position: absolute; left: 0; right: 0; top: 0; z-index: 5; padding: 44px 96px 60px; margin: 0;
-  background: linear-gradient(rgba(0,0,0,.8), rgba(0,0,0,.4) 60%, transparent); }
-.home .topbar .chips { display: flex; gap: 16px; align-items: center; }
+/* home menu: logo, Acasă · Seriale · Anime · Filme, then rescan and the profile at the right */
+.home .topbar { position: absolute; left: 0; right: 0; top: 0; z-index: 5; height: 112px; padding: 0 96px; margin: 0; display: flex; align-items: center; justify-content: space-between; }
+.tb-left, .tb-right, .tb-menu, .tb-brand { display: flex; align-items: center; }
+.tb-left { gap: 52px; } .tb-right { gap: 20px; } .tb-menu { gap: 6px; }
+.tb-brand { gap: 14px; font-size: 34px; font-weight: 800; color: var(--accent); letter-spacing: .3px; }
+.tb-brand .who-logo { width: 48px; height: 48px; }
+.tb-item, .tb-btn { display: inline-flex; align-items: center; gap: 10px; padding: 9px 22px; border-radius: 28px; border: 3px solid transparent; color: #a9adb8; font-size: 28px; font-weight: 500; }
+.tb-item.on { color: #fff; font-weight: 700; }
+.tb-btn { font-size: 24px; } .tb-btn .ico { font-size: 28px; }
+.home .topbar [data-f].focus { background: #fff; color: #0b0d12; border-color: #fff !important; box-shadow: 0 8px 24px rgba(0,0,0,.5); transform: scale(1.05); }
+.tb-prof { display: inline-flex; border: 3px solid transparent; border-radius: 12px; }
+.tb-av { width: 58px; height: 58px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 38px; line-height: 1; }
+.home .topbar .tb-prof.focus { background: transparent; box-shadow: 0 0 0 4px #fff, 0 8px 24px rgba(0,0,0,.5); }
+.tb-busy { font-size: 22px; color: var(--muted); }
 .home .scroll { padding: 0 0 80px 0; }
-.hero { position: relative; height: 820px; margin-bottom: -40px; }
+/* the big picture is a panel under the menu, so the first row shows below it */
+.hero { position: relative; height: 570px; margin: 120px 96px 0; border-radius: 22px; overflow: hidden; background: var(--bg2); box-shadow: 0 26px 60px rgba(0,0,0,.45); }
 .hero .bd { position: absolute; inset: 0; overflow: hidden; }
 .hero .bd img, .detail-bd img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; display: block; opacity: 0; transition: opacity .4s ease; }
 .hero .bd img.in, .detail-bd img.in, .card img.in, .still img.in { opacity: 1; }
-.hero .fade, .detail-fade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(9,10,14,.92) 0%, rgba(9,10,14,.55) 38%, transparent 70%), linear-gradient(transparent 50%, var(--bg) 97%); }
-.hero .info { position: absolute; left: 96px; bottom: 120px; width: 980px; }
-.hero h1, .detail-head h1 { font-size: 88px; line-height: 1.02; margin: 0 0 18px; font-weight: 900; letter-spacing: -1px; text-shadow: 0 4px 24px rgba(0,0,0,.6); }
+.detail-fade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(9,10,14,.92) 0%, rgba(9,10,14,.55) 38%, transparent 70%), linear-gradient(transparent 50%, var(--bg) 97%); }
+.hero .fade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(9,10,14,.9) 0%, rgba(9,10,14,.6) 36%, rgba(9,10,14,0) 66%), linear-gradient(rgba(9,10,14,0) 55%, rgba(9,10,14,.6)); }
+.hero-poster { position: absolute; right: 80px; top: 45px; width: 320px; height: 480px; border-radius: 14px; overflow: hidden; background: rgba(0,0,0,.25); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+.hero .info { position: absolute; left: 64px; bottom: 48px; width: 900px; }
+.hero h1 { font-size: 74px; line-height: 1.04; margin: 0 0 14px; font-weight: 900; letter-spacing: -1px; text-shadow: 0 4px 24px rgba(0,0,0,.6); max-height: 154px; overflow: hidden; }
+.hero.flat .info { width: 1100px; }
+.hero .metaline { font-size: 26px; margin-bottom: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero .blurb { font-size: 26px; line-height: 1.42; max-height: 74px; margin-bottom: 26px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.hero .hero-bar { margin-top: 20px; }
+.detail-head h1 { font-size: 88px; line-height: 1.02; margin: 0 0 18px; font-weight: 900; letter-spacing: -1px; text-shadow: 0 4px 24px rgba(0,0,0,.6); }
 .metaline { font-size: 28px; color: #d9deea; margin-bottom: 18px; }
+.metaline .imdb { color: #fff; font-weight: 700; white-space: nowrap; }
+.metaline .imdb .ico { color: var(--accent); vertical-align: -0.1em; }
+.metaline .imdb small { font-size: .78em; font-weight: 600; color: #c7ccd8; letter-spacing: .5px; }
 .metaline .dot { margin: 0 12px; opacity: .6; }
 .blurb { font-size: 28px; line-height: 1.45; color: #d3d8e4; max-height: 122px; overflow: hidden; margin-bottom: 30px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
 .actions { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
 .btn.play { background: #fff; color: #000; font-weight: 800; padding: 18px 40px; border-radius: 12px; }
 .btn.sec { background: rgba(255,255,255,.2); color: #fff; font-weight: 700; border-radius: 12px; }
 .actions .btn { margin: 0; }
+.btn.ghost { background: transparent; color: #a3aaba; font-weight: 500; font-size: 24px; padding: 14px 22px; border-radius: 12px; }
+.btn.ghost .ico { font-size: 24px; vertical-align: -0.14em; }
+.btn.ghost.focus { color: #fff; background: rgba(255,255,255,.14); }
 .hero-bar { width: 360px; height: 8px; background: rgba(255,255,255,.25); border-radius: 4px; margin-top: 24px; overflow: hidden; }
 .hero-bar i, .card .bar i, .still .bar i { display: block; height: 100%; background: var(--accent); }
 .rowname { font-size: 34px; font-weight: 700; margin: 34px 96px 4px; position: relative; z-index: 2; }
@@ -94,7 +113,6 @@ p, .muted { color: var(--muted); }
 .card.focus { transform: scale(1.07); }
 .badge { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,.7); border-radius: 8px; padding: 2px 10px; font-size: 20px; }
 .footnote { font-size: 20px; color: var(--muted); margin: 30px 96px 0; }
-.busy { font-size: 22px; padding: 10px 20px; border-radius: 26px; }
 
 .detail-bd { position: absolute; inset: 0 0 auto 0; height: 1080px; overflow: hidden; }
 .detail .scroll { padding: 0 0 120px 0; }
@@ -153,11 +171,12 @@ p, .muted { color: var(--muted); }
 .upnext .actions .btn { padding: 16px 30px; }
 .menu { position: absolute; right: 80px; bottom: 80px; width: 720px; max-height: 760px; overflow: hidden; background: rgba(24,26,32,.97); border-radius: 22px; padding: 0; z-index: 20; }
 .detail-bd, .hero .bd, .hero .fade { pointer-events: none; }
+.hero-poster img { position: absolute; inset: 0; }
 .detail-bd { z-index: 0; }
 .detail .scroll > :not(.detail-bd), .row-block, .footnote { position: relative; z-index: 1; }
 .card .art-box img.in, .ep .still img.in, .upnext .still img.in { opacity: 1; }
 .home .topbar { transition: background .25s ease; }
-.home.scrolled .topbar { background: linear-gradient(var(--bg) 72%, rgba(11,13,18,0)); }
+.home.scrolled .topbar { background: linear-gradient(var(--bg) 78%, rgba(11,13,18,0)); }
 .panel [data-f].focus { transform: none; }
 .ep.focus { transform: scale(1.02); }
 .panel .list { padding: 4px 8px; margin: 0 -8px; }

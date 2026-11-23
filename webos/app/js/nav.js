@@ -100,6 +100,7 @@
       var sameLine = (dir === 'left' || dir === 'right') ? (b.top < a.bottom && b.bottom > a.top) : (b.left < a.right && b.right > a.left);
       var score = main + cross * (sameLine ? 0.3 : 2.5) + (sameLine ? 0 : 400);
       if (dir === 'up' || dir === 'down') score = main + cross * 1.2;   // rows: go to nearest column
+      if (el.hasAttribute('data-edge') && !current.hasAttribute('data-edge')) score += 1e6;   // a menu at the edge: only when nothing else is that way
       if (score < bestScore) { bestScore = score; best = el; }
     });
     if (best) setFocus(best);

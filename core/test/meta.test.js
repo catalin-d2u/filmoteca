@@ -2,7 +2,7 @@
 var test = require('node:test'), assert = require('assert');
 var core = require('../src'), M = core.meta, S = core.subtitles;
 
-var SHOW = { id: 81, name: 'Bleach', premiered: '2004-10-05', summary: '<p><b>Bleach</b> follows Ichigo &amp; friends.</p>', genres: ['Action', 'Anime', 'Fantasy'],
+var SHOW = { id: 81, name: 'Bleach', premiered: '2004-10-05', ended: '2012-03-27', status: 'Ended', externals: { imdb: 'tt0434665', thetvdb: 74796 }, summary: '<p><b>Bleach</b> follows Ichigo &amp; friends.</p>', genres: ['Action', 'Anime', 'Fantasy'],
   image: { original: 'https://static.tvmaze.com/p/81.jpg' }, url: 'https://www.tvmaze.com/shows/81/bleach' };
 var OTHER = { id: 9, name: 'Bleach', premiered: '2022-01-01', genres: [], image: null };
 var IMAGES = [{ type: 'poster', main: true, resolutions: { original: { url: 'x' } } }, { type: 'background', main: false, resolutions: { original: { url: 'https://static.tvmaze.com/bg2.jpg' } } },
@@ -20,7 +20,43 @@ test('TVmaze: show, main background and episodes in broadcast order', function (
   assert.deepStrictEqual(m.absoluteOrder, ['s1e1', 's1e2', 's2e1']);
   assert.strictEqual(m.episodes.s1e1.still, 'https://static.tvmaze.com/e1.jpg');
   // record keys match the iOS TitleMeta fields, so both apps read each other's lookups
-  assert.deepStrictEqual(Object.keys(m).sort(), ['absoluteOrder', 'backdrop', 'episodeCount', 'episodes', 'fetchedAt', 'genres', 'isAnime', 'link', 'malId', 'name', 'overview', 'poster', 'source', 'sourceId', 'v', 'year']);
+  assert.deepStrictEqual(Object.keys(m).sort(), ['absoluteOrder', 'backdrop', 'endYear', 'episodeCount', 'episodes', 'fetchedAt', 'genres', 'imdbId', 'isAnime', 'link', 'malId', 'name', 'overview', 'poster', 'running', 'source', 'sourceId', 'v', 'year']);
+  assert.strictEqual(m.v, 3); assert.strictEqual(m.endYear, 2012); assert.strictEqual(m.running, false); assert.strictEqual(m.imdbId, 'tt0434665');
+  var running = M.fromTvmaze({ id: 1, premiered: '2021-01-01', ended: null, status: 'Running', externals: { imdb: 'not an id' } }, null, null, 1);
+  assert.strictEqual(running.running, true); assert.strictEqual(running.endYear, null); assert.strictEqual(running.imdbId, null);
+  assert.strictEqual(M.fromTvmaze({ id: 2, premiered: '2019-01-01', ended: '2020-05-01', status: 'To Be Determined' }, null, null, 1).endYear, null, 'only a finished series gets a last year');
+});
+
+test('years and rating labels', function () {
+  assert.strictEqual(M.yearsLabel({ year: 2004, endYear: 2012 }), '2004–2012');
+  assert.strictEqual(M.yearsLabel({ year: 2021, running: true }), '2021–prezent');
+  assert.strictEqual(M.yearsLabel({ year: 2010, endYear: 2010 }), '2010', 'one season, one year');
+  assert.strictEqual(M.yearsLabel({ year: 2010 }), '2010');
+  assert.strictEqual(M.yearsLabel(null, 1999), '1999', 'the year from the file name when nothing was looked up');
+  assert.strictEqual(M.yearsLabel(null, null), '');
+  assert.strictEqual(M.ratingText([8.24, 1200]), '8,2'); assert.strictEqual(M.ratingText([7, 3]), '7,0');
+  assert.strictEqual(M.ratingText(null), ''); assert.strictEqual(M.ratingText([0, 0]), '');
+});
+
+test('IMDb ratings: scanned from the file in pieces, kept in one shared record, downloaded again weekly', function () {
+  var file = 'tconst\taverageRating\tnumVotes\ntt0000001\t5.7\t2100\ntt0434665\t8.2\t98765\ntt1375666\t8.8\t2600000\ntt9999999\t6.1\t12';
+  var sc = M.ratingsScanner(['tt0434665', 'tt1375666', 'tt9999999', 'tt0000404']);
+  for (var i = 0; i < file.length; i += 7) sc.push(file.slice(i, i + 7));   // lines cut anywhere, last one without a newline
+  var v = sc.end();
+  assert.deepStrictEqual(v, { tt0434665: [8.2, 98765], tt1375666: [8.8, 2600000], tt9999999: [6.1, 12], tt0000404: null });
+  var ids = M.imdbIds([{ imdbId: 'tt0434665' }, null, { imdbId: 'tt0434665' }, { imdbId: 'bad' }, { imdbId: 'tt1375666' }]);
+  assert.deepStrictEqual(ids, ['tt0434665', 'tt1375666']);
+  var rec = M.ratingsRecord({ fetchedAt: 1, values: { tt0000001: [5, 1], tt0434665: [7, 1] } }, v, 1000);
+  assert.deepStrictEqual(rec.values.tt0434665, [8.2, 98765]); assert.deepStrictEqual(rec.values.tt0000001, [5, 1]); assert.strictEqual(rec.fetchedAt, 1000);
+  var H = 3600000, D = 24 * H;
+  assert.strictEqual(M.ratingsStale(null, ids, 5), true);
+  assert.strictEqual(M.ratingsStale(null, [], 5), false, 'nothing to rate, nothing to download');
+  assert.strictEqual(M.ratingsStale(rec, ids, 1000 + 6 * D), false);
+  assert.strictEqual(M.ratingsStale(rec, ids, 1000 + 8 * D), true, 'a week old');
+  assert.strictEqual(M.ratingsStale(rec, ids.concat(['tt7777777']), 1000 + 10 * 60000), false, 'a new title waits an hour after the last download');
+  assert.strictEqual(M.ratingsStale(rec, ids.concat(['tt7777777']), 1000 + 2 * H), true);
+  assert.strictEqual(M.ratingsStale(rec, ['tt0000404'], 1000 + 2 * H), false, 'a title IMDb has no rating for is not asked again');
+  assert.deepStrictEqual(M.ratingFor(rec, { imdbId: 'tt1375666' }), [8.8, 2600000]); assert.strictEqual(M.ratingFor(rec, { imdbId: null }), null);
 });
 
 test('episode lookup by season/number and by absolute number', function () {
@@ -36,11 +72,22 @@ test('iTunes, AniList and Wikipedia parsers', function () {
     { trackName: 'Inception 2', releaseDate: '2030-01-01', artworkUrl100: 'z' }], 'Inception', 2010, 1);
   assert.strictEqual(it.poster, 'https://is1.mzstatic.com/a/600x900bb.jpg'); assert.deepStrictEqual(it.genres, ['Thriller']);
   assert.strictEqual(M.fromItunes([], 'x', null, 1), null);
-  var al = M.fromAnilist({ id: 6702, idMal: 6702, episodes: 175, title: { romaji: 'Fairy Tail', english: null }, coverImage: { extraLarge: 'c.jpg' }, bannerImage: 'b.jpg', description: 'A<br>B', genres: ['Action'], startDate: { year: 2009 } }, 1);
+  var al = M.fromAnilist({ id: 6702, idMal: 6702, episodes: 175, title: { romaji: 'Fairy Tail', english: null }, coverImage: { extraLarge: 'c.jpg' }, bannerImage: 'b.jpg', description: 'A<br>B', genres: ['Action'], startDate: { year: 2009 }, endDate: { year: 2013 }, status: 'FINISHED' }, 1);
   assert.strictEqual(al.name, 'Fairy Tail'); assert.strictEqual(al.overview, 'A\nB'); assert.strictEqual(al.isAnime, true);
-  assert.strictEqual(al.malId, 6702); assert.strictEqual(al.episodeCount, 175);
+  assert.strictEqual(al.malId, 6702); assert.strictEqual(al.episodeCount, 175); assert.strictEqual(al.endYear, 2013); assert.strictEqual(al.running, false);
+  var airing = M.fromAnilist({ id: 7, title: { romaji: 'X' }, startDate: { year: 2024 }, endDate: { year: null }, status: 'RELEASING' }, 1);
+  assert.strictEqual(airing.running, true); assert.strictEqual(airing.endYear, null);
   assert.strictEqual(M.needsLookup({ v: 1, source: 'tvmaze', isAnime: true, malId: null, fetchedAt: 1 }, 2), true, 'anime from before MAL ids is looked up once more');
-  assert.strictEqual(M.needsLookup({ v: 2, source: 'tvmaze', isAnime: true, malId: null, fetchedAt: 1 }, 2), false);
+  assert.strictEqual(M.needsLookup({ v: 2, source: 'itunes', fetchedAt: 1 }, 2), true, 'found before the years and IMDb ids were kept: looked up once more');
+  assert.strictEqual(M.needsLookup({ v: 3, source: 'itunes', fetchedAt: 1 }, 2), false);
+  var old = { v: 2, source: 'itunes', name: 'Monster', fetchedAt: 1 };
+  assert.deepStrictEqual(M.merge(old, M.newMeta('none', 9)), { v: 3, source: 'itunes', name: 'Monster', fetchedAt: 1 }, 'a lookup that now finds nothing keeps what was found before');
+  assert.strictEqual(M.merge(old, al), al);
+  assert.strictEqual(M.filmItem({ type: 'standard', wikibase_item: 'Q25188', description: '2010 film by Christopher Nolan' }, 2010), 'Q25188');
+  assert.strictEqual(M.filmItem({ type: 'standard', wikibase_item: 'Q1', description: 'American rock band' }, null), null, 'not a film');
+  assert.strictEqual(M.filmItem({ type: 'standard', wikibase_item: 'Q2', description: '1987 film' }, 2004), null, 'another film of that name');
+  assert.strictEqual(M.imdbFromClaims({ claims: { P345: [{ mainsnak: { datavalue: { value: 'tt1375666', type: 'string' } } }] } }), 'tt1375666');
+  assert.strictEqual(M.imdbFromClaims({ claims: {} }), null);
   assert.strictEqual(M.fromWikipedia({ type: 'disambiguation' }, null, 1), null);
   assert.strictEqual(M.fromWikipedia({ type: 'standard', title: 'Monster (2004 film)', extract: 'x', originalimage: { source: 'w.jpg' } }, 2004, 1).name, 'Monster');
 });
@@ -54,16 +101,30 @@ test('lookup order per kind, "none" when nothing matched, null when a service is
       return Promise.resolve(null);
     };
   }
-  return M.fetchTitle({ kind: 'movie', title: 'The.Matrix 1999' }, fake({ 'itunes.apple.com': { results: [] }, 'The_Matrix_(1999_film)': { type: 'standard', title: 'The Matrix', originalimage: { source: 'm.jpg' } } }), 5)
+  var MATRIX = { type: 'standard', title: 'The Matrix', originalimage: { source: 'm.jpg' }, wikibase_item: 'Q83495', description: '1999 film by the Wachowskis' };
+  var CLAIMS = { claims: { P345: [{ mainsnak: { datavalue: { value: 'tt0133093' } } }] } };
+  return M.fetchTitle({ kind: 'movie', title: 'The.Matrix 1999' }, fake({ 'itunes.apple.com': { results: [] }, 'The_Matrix_(1999_film)': MATRIX, 'entity=Q83495': CLAIMS }), 5)
     .then(function (m) {
-      assert.strictEqual(m.source, 'wikipedia'); assert.strictEqual(m.year, 1999);
+      assert.strictEqual(m.source, 'wikipedia'); assert.strictEqual(m.year, 1999); assert.strictEqual(m.imdbId, 'tt0133093');
       assert.ok(/term=The%20Matrix&/.test(calls[0]), calls[0]);
+      assert.strictEqual(calls.filter(function (c) { return c.indexOf('wikipedia.org') >= 0; }).length, 1, 'the Wikipedia page is asked for once');
       calls = [];
-      return M.fetchTitle({ kind: 'anime', title: 'Fairy Tail' }, fake({ 'graphql.anilist.co': { data: { Media: { id: 1, title: { english: 'Fairy Tail' } } } }, 'search/shows': [{ show: SHOW }], '/episodes': EPISODES }), 5);
+      return M.fetchTitle({ kind: 'movie', title: 'Inception', year: 2010 }, fake({ 'itunes.apple.com': { results: [{ trackName: 'Inception', releaseDate: '2010-07-16', artworkUrl100: 'a/100x100bb.jpg' }] },
+        'Inception_(2010_film)': { type: 'standard', wikibase_item: 'Q25188', description: '2010 film by Christopher Nolan' }, 'wikidata.org': new Error('HTTP 503') }), 5);
+    })
+    .then(function (m) {
+      assert.strictEqual(m.source, 'itunes'); assert.strictEqual(m.imdbId, null, 'Wikidata down: the film is still found, without its IMDb id');
+      calls = [];
+      return M.fetchTitle({ kind: 'anime', title: 'Fairy Tail' }, fake({ 'graphql.anilist.co': { data: { Media: { id: 1, title: { english: 'Fairy Tail' }, startDate: { year: 2004 }, endDate: { year: 2005 }, status: 'FINISHED' } } }, 'search/shows': [{ show: SHOW }], '/episodes': EPISODES }), 5);
     })
     .then(function (m) {
       assert.strictEqual(m.source, 'anilist'); assert.strictEqual(m.absoluteOrder.length, 3, 'episode names come from TVmaze');
+      assert.strictEqual(m.endYear, 2012, 'the whole series, as TVmaze has it'); assert.strictEqual(m.imdbId, 'tt0434665');
       assert.ok(calls.every(function (c) { return c.indexOf('/images') < 0; }), 'no TVmaze images needed for anime');
+      return M.fetchTitle({ kind: 'anime', title: 'Fairy Tail' }, fake({ 'graphql.anilist.co': { data: { Media: { id: 1, title: { english: 'Fairy Tail' }, startDate: { year: 2018 }, endDate: { year: 2019 }, status: 'FINISHED' } } }, 'search/shows': [{ show: SHOW }], '/episodes': EPISODES }), 5);
+    })
+    .then(function (m) {
+      assert.strictEqual(m.endYear, 2019, 'TVmaze found another series (2004): its years and IMDb id are not used'); assert.strictEqual(m.imdbId, null);
       return M.fetchTitle({ kind: 'show', title: 'Nothing Here' }, fake({ 'search/shows': [], 'graphql.anilist.co': { data: { Media: null } } }), 5);
     })
     .then(function (m) {

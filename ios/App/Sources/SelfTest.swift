@@ -63,6 +63,7 @@ final class SelfTest: ObservableObject {
         await check("stick gone while watching: the spot is saved when it returns") { await self.stickGoneAndBack() }
         await check("play after pause does not wait for a slow stick") { await self.playDoesNotWait() }
         await check("skip intro tapped: the button goes away, more taps do nothing, going back brings it again") { await self.skipIntroOnce() }
+        await check("IMDb: ratings file unpacked on the phone, shared record read from the stick, 0.3.6 lookups still read") { await self.ratingsAndOldLookups() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
 
@@ -272,6 +273,38 @@ final class SelfTest: ObservableObject {
         guard p.opens == 1 else { return "\(p.opens) opens" }
         return nil
     }
+    func ratingsAndOldLookups() async -> String? {
+        // a lookup saved by 0.3.6 (no years, no IMDb id) still reads, is looked up once more, and is kept if that finds nothing
+        let old: Record = ["v": 2, "source": "tvmaze", "name": "Bleach", "year": 2004, "genres": ["Anime"], "isAnime": true, "episodes": [String: Any](),
+                           "absoluteOrder": [String](), "fetchedAt": 5, "titleKey": "show:bleach", "hlc": "x", "key": "k", "schema": 1]
+        guard let om = TitleMeta(record: old) else { return "a lookup saved by 0.3.6 does not read" }
+        if om.running != nil || om.imdbId != nil || !MetaService.needsLookup(om, now: 10) { return "a 0.3.6 lookup is not looked up again" }
+        let kept = MetaService.merge(om, TitleMeta(source: "none"))
+        if kept.source != "tvmaze" || kept.v != TitleMeta.version || MetaService.needsLookup(kept, now: 10) { return "a new lookup that found nothing replaced the old one" }
+        // IMDb's file is gzip; Apple's decompressor reads the DEFLATE inside it
+        var tsv = "tconst\taverageRating\tnumVotes\n"
+        for i in 1...60_000 { tsv += "tt\(String(format: "%07d", i))\t\(1 + i % 90 / 10).\(i % 10)\t\(i * 3)\n" }
+        guard let deflate = try? (Data(tsv.utf8) as NSData).compressed(using: .zlib) as Data else { return "could not pack the test file" }
+        let gz = Data([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3]) + deflate + Data(count: 8)
+        guard let v = try? MetaProviders.decodeRatings(gz, ids: ["tt0000042", "tt0059999", "tt0099999"]) else { return "the gzip file was not unpacked" }
+        if v["tt0000042"] != .some(ImdbRating(rating: 5.2, votes: 126)) || v["tt0059999"] != .some(ImdbRating(rating: 6.9, votes: 179_997)) || v["tt0099999"] != .some(nil) {
+            return "wrong values: \(v)"
+        }
+        // a fresh record on the stick is used as it is: nothing is downloaded
+        let share = FakeShare()
+        let m = await makeModel(share)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        _ = try? await m.store?.put(ImdbRatings.collection, ImdbRatings.key, RatingsRecord(fetchedAt: now, values: ["tt0434665": ImdbRating(rating: 8.2, votes: 98765)]).record)
+        let meta = MetaService()
+        meta.clearForTest(); meta.setRatingsForTest(nil)
+        var tm = TitleMeta(source: "tvmaze"); tm.imdbId = "tt0434665"; tm.year = 2004; tm.endYear = 2012
+        meta.setForTest("show:bleach", tm)
+        await meta.refreshRatings(model: m)
+        guard let r = meta.ratings?.rating("tt0434665") else { return "the shared ratings record was not read" }
+        if TitleInfo.ratingText(r.rating) != "8,2" { return "rating shown as \(TitleInfo.ratingText(r.rating))" }
+        return nil
+    }
+
     func skipIntroOnce() async -> String? {
         guard clip != nil else { return "no clip" }
         guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }

@@ -126,7 +126,7 @@ struct HomeView: View {
     }
 
     var footer: some View {
-        Text("Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia. Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.")
+        Text("Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: \(ImdbRatings.notice) Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.")
             .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 18)
     }
 
@@ -175,7 +175,8 @@ struct HeroView: View {
                            startPoint: .top, endPoint: .bottom)
             VStack(spacing: 12) {
                 Text(m?.name ?? title.title).font(.system(size: regular ? 44 : 34, weight: .heavy)).multilineTextAlignment(.center).lineLimit(2).shadow(radius: 8)
-                if let g = genreLine(m) { Text(g).font(.subheadline).foregroundStyle(.white.opacity(0.8)) }
+                let info = infoText(years: meta.years(title), rating: meta.rating(title), rest: Array((m?.genres ?? []).prefix(2)))
+                if let info { info.font(.subheadline).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center) }
                 HStack(spacing: 12) {
                     NavigationLink { PlayerView(entry: playEntry, fromStart: false) } label: {
                         Label(resume != nil ? "Continuă" : "Redă", systemImage: "play.fill")
@@ -193,12 +194,20 @@ struct HeroView: View {
     }
 
     var playEntry: Entry { resume?.entry ?? title.entries.first! }
-    func genreLine(_ m: TitleMeta?) -> String? {
-        var parts = [String]()
-        if let y = m?.year ?? title.year { parts.append(String(y)) }
-        parts += (m?.genres ?? []).prefix(3)
-        return parts.isEmpty ? nil : parts.joined(separator: " • ")
+}
+
+/// "2004–2012 • ★ 8,2 IMDb • Action • Anime": years, IMDb rating, then the rest; nil when there is nothing to show.
+func infoText(years: String, rating: String, rest: [String]) -> Text? {
+    var parts = [Text]()
+    if !years.isEmpty { parts.append(Text(years)) }
+    if !rating.isEmpty {
+        parts.append(Text(Image(systemName: "star.fill")).foregroundStyle(Theme.accent) + Text(" \(rating) ").bold().foregroundStyle(.white)
+                     + Text("IMDb").font(.caption2.weight(.semibold)))
     }
+    parts += rest.filter { !$0.isEmpty }.map { Text($0) }
+    guard var t = parts.first else { return nil }
+    for p in parts.dropFirst() { t = t + Text(" • ") + p }
+    return t
 }
 
 func fraction(_ r: Record) -> Double {
@@ -307,19 +316,17 @@ struct TitleDetailView: View {
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     Text(m?.name ?? title.title).font(.system(size: regular ? 38 : 30, weight: .heavy))
-                    Text(infoLine(m)).font(.subheadline).foregroundStyle(.secondary)
+                    if let info = infoText(years: meta.years(title), rating: meta.rating(title),
+                                           rest: (title.kind != "movie" ? ["\(title.entries.count) episoade"] : []) + (m?.genres ?? []).prefix(3)) {
+                        info.font(.subheadline).foregroundStyle(.secondary)
+                    }
                     let p = primary
                     NavigationLink { PlayerView(entry: p.entry, fromStart: false) } label: {
                         Label(p.label, systemImage: p.icon).frame(maxWidth: .infinity)
                     }.buttonStyle(PrimaryButtonStyle(fullWidth: true))
-                    HStack(spacing: 10) {
-                        NavigationLink { PlayerView(entry: p.entry, fromStart: true) } label: {
-                            Label("De la început", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
-                        }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
-                        Button { correcting = p.entry } label: {
-                            Label("Corectează", systemImage: "pencil").frame(maxWidth: .infinity)
-                        }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
-                    }
+                    NavigationLink { PlayerView(entry: p.entry, fromStart: true) } label: {
+                        Label("De la început", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
+                    }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
                     if let o = m?.overview {
                         Text(o).font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(expanded ? nil : 4)
                             .onTapGesture { withAnimation { expanded.toggle() } }
@@ -343,7 +350,8 @@ struct TitleDetailView: View {
                             ForEach(seasons[season] ?? []) { e in episodeRow(e) }
                         }
                     }
-                    if let a = m?.attribution, !a.isEmpty { Text(a).font(.caption2).foregroundStyle(.secondary).padding(.top, 8) }
+                    let a = meta.attribution(title)
+                    if !a.isEmpty { Text(a).font(.caption2).foregroundStyle(.secondary).padding(.top, 8) }
                 }
                 .padding(.horizontal, 18)
                 .frame(maxWidth: 900, alignment: .leading)
@@ -354,19 +362,21 @@ struct TitleDetailView: View {
         .ignoresSafeArea(edges: .top)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarRole(.editor)          // back button shows only the chevron
+        .toolbar {
+            // "Corectează titlul" is rarely needed: a small pencil at the top instead of a big button next to "De la început"
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { correcting = primary.entry } label: {
+                    Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 34, height: 34).background(.black.opacity(0.45), in: Circle())
+                }
+                .accessibilityLabel("Corectează titlul")
+            }
+        }
         .onAppear {
             if season == -1 { season = last.map { $0.0.parsed.season ?? 1 } ?? keys.first(where: { $0 > 0 }) ?? keys.first ?? 0 }
             if seasons[season] == nil { season = keys.first ?? 0 }
         }
         .sheet(item: $correcting) { e in CorrectionView(entry: e).environmentObject(model).environmentObject(meta) }
-    }
-
-    func infoLine(_ m: TitleMeta?) -> String {
-        var parts = [String]()
-        if let y = m?.year ?? title.year { parts.append(String(y)) }
-        if title.kind != "movie" { parts.append("\(title.entries.count) episoade") }
-        parts += (m?.genres ?? []).prefix(3)
-        return parts.joined(separator: " • ")
     }
 
     @ViewBuilder func episodeRow(_ e: Entry) -> some View {

@@ -7,6 +7,7 @@
   'use strict';
   var HH = window.HH, M = HH.meta;
   var byKey = Data.lsGet('hh.meta', {}), loadedShared = false, busy = false, listeners = [];
+  var ratings = Data.lsGet('hh.ratings', null), ratingsBusy = false, ratingsReadAt = 0, ratingsFailAt = 0;
 
   function saveLocal() {
     // the TV's local storage is small: keep episode names and pictures, drop episode descriptions
@@ -54,15 +55,37 @@
         if (i >= todo.length || failures >= 4) return Promise.resolve();
         var t = todo[i++];
         return Luna.svc('metaFetch', { kind: t.kind, title: t.title, year: t.year || null }, 60000).then(function (r) {
-          byKey[t.key] = r.meta; saveLocalSoon(); changedSoon(); shown = true;
-          if (Data.settings.share && Data.settings.share.host) return Data.store.put('meta', M.storeKey(t.key), M.toRecord(r.meta, t.key)).catch(function () {});
+          var m = M.merge(byKey[t.key], r.meta); byKey[t.key] = m; saveLocalSoon(); changedSoon(); shown = true;
+          if (Data.settings.share && Data.settings.share.host) return Data.store.put('meta', M.storeKey(t.key), M.toRecord(m, t.key)).catch(function () {});
         }, function (e) { failures++; if (window.Diag) Diag.log('warn', 'artwork lookup failed for "' + t.title + '": ' + e.message); }).then(worker);
       }
       return Promise.all([worker(), worker()]).then(function () {
         if (failures >= 4) { lastFailAt = Date.now(); if (window.Diag) Diag.log('warn', 'artwork lookups paused: the TV could not reach the internet services'); }
         else if (todo.length) lastFailAt = 0;
       });
-    }).then(function () { busy = false; if (shown) changedSoon(); }, function () { busy = false; if (shown) changedSoon(); });
+    }).then(function () { busy = false; if (shown) changedSoon(); refreshRatings(); }, function () { busy = false; if (shown) changedSoon(); });
+  }
+
+  /* IMDb ratings: one shared record on the stick (collection "ratings"), read at most every half hour. When it is a week
+   * old, or titles were found since, the JS service downloads IMDb's whole ratings file again and keeps only ours. */
+  function refreshRatings() {
+    var ids = M.imdbIds(Object.keys(byKey).map(function (k) { return byKey[k]; })), now = Date.now();
+    var hasShare = !!(Data.settings.share && Data.settings.share.host);
+    if (ratingsBusy || !ids.length) return Promise.resolve();
+    if (!M.ratingsStale(ratings, ids, now) && now - ratingsReadAt < 30 * 60000) return Promise.resolve();
+    ratingsBusy = true;
+    var shared = hasShare ? Data.store.get('ratings', 'imdb').catch(function () { return null; }) : Promise.resolve(null);
+    return shared.then(function (rec) {
+      ratingsReadAt = Date.now();
+      if (rec && rec.values && (!ratings || rec.fetchedAt > ratings.fetchedAt)) { ratings = { fetchedAt: rec.fetchedAt, values: rec.values }; Data.lsSet('hh.ratings', ratings); changedSoon(); }
+      if (!M.ratingsStale(ratings, ids, Date.now()) || (ratingsFailAt && Date.now() - ratingsFailAt < 30 * 60000)) return;
+      return Luna.svc('imdbRatings', { ids: ids }, 180000).then(function (r) {
+        ratings = M.ratingsRecord(ratings, r.values, Date.now()); ratingsFailAt = 0;
+        Data.lsSet('hh.ratings', ratings); changedSoon();
+        if (window.Diag) Diag.log('ok', 'IMDb ratings: ' + Object.keys(r.values).filter(function (k) { return r.values[k]; }).length + '/' + ids.length + ' titles' + (r.ms ? ', ' + Math.round(r.ms / 1000) + ' s' : ''));
+        if (hasShare) return Data.store.put('ratings', 'imdb', ratings).catch(function () {});
+      }, function (e) { ratingsFailAt = Date.now(); if (window.Diag) Diag.log('warn', 'IMDb ratings not downloaded: ' + e.message); });
+    }).then(function () { ratingsBusy = false; }, function () { ratingsBusy = false; });
   }
 
   // ---------- pictures ----------
@@ -95,8 +118,13 @@
       return (em && em.name) || p.episodeTitle || (n ? 'Episodul ' + n : e.fileName);
     },
     kindOf: function (t) { return M.displayKind(t, byKey[t.key]); },
-    attribution: function (key) { return M.attribution(M.usable(byKey[key])); },
-    ensure: ensure, busy: function () { return busy; }, onChange: function (fn) { listeners.push(fn); },
+    /** "2004–2012" / "2021–prezent" / "2010" */
+    years: function (t) { return M.yearsLabel(M.usable(byKey[t.key]), t.year); },
+    /** IMDb rating as "8,2", or '' */
+    rating: function (key) { return M.ratingText(M.ratingFor(ratings, M.usable(byKey[key]))); },
+    attribution: function (key) { var a = M.attribution(M.usable(byKey[key])), r = window.Meta.rating(key); return a + (r ? (a ? ' · ' : '') + 'Nota IMDb: ' + M.IMDB_NOTICE : ''); },
+    refreshRatings: refreshRatings,
+    ensure: ensure, busy: function () { return busy; }, ratingsBusy: function () { return ratingsBusy; }, onChange: function (fn) { listeners.push(fn); },
     img: img, fallback: fallback
   };
 })();

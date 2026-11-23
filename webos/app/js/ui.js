@@ -29,7 +29,25 @@
     g.n = m; return true;
   }
   function nearEnd(el, k) { for (var i = 0; i < k && el; i++) el = el.nextElementSibling; return !el; }
-  Nav.on('moved', function (el) { var box = el.parentNode, key = box && box.getAttribute && box.getAttribute('data-grow'); if (key && nearEnd(el, 10)) grow(key, 24); });
+  Nav.on('moved', function (el) { var box = el.parentNode, key = box && box.getAttribute && box.getAttribute('data-grow'); if (key && nearEnd(el, 10)) grow(key, 24); homeSection(el); });
+  /* Home menu (Acasă · Seriale · Anime · Filme): the item of the row in focus is lit; the hero and the other rows are "Acasă". */
+  var SECTIONS = { shows: 1, anime: 1, movies: 1 };
+  function homeSection(el) {
+    var home = el.closest && el.closest('.home'); if (!home || el.closest('.topbar')) return;
+    var tr = el.closest('[data-grow]'), g = tr && tr.getAttribute('data-grow');
+    setSection(home, SECTIONS[g] ? g : 'home');
+  }
+  function setSection(home, key) { Array.prototype.forEach.call(home.querySelectorAll('[data-menu]'), function (m) { m.classList.toggle('on', m.getAttribute('data-menu') === key); }); }
+  /* Back on the home rows goes up to the menu first (the page glides back to the top); Back on the menu leaves home. */
+  function homeBack() {
+    var top = stack[stack.length - 1], home = screenEl.querySelector('.home'), cur = Nav.current();
+    if (!top || top.name !== 'home' || !home || !cur || cur.closest('.topbar')) return false;
+    var sc = document.getElementById('home-scroll'), item = home.querySelector('[data-menu="home"]');
+    if (!item) return false;
+    if (sc) Nav.scrollBy(sc, 'y', -Nav.offset(sc, 'y'));
+    setSection(home, 'home'); Nav.focus(item);
+    return true;
+  }
   function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
 
   function go(name, params, replace) {
@@ -68,12 +86,14 @@
   function ph(text, seed) { var h = hue(seed || text); return '<div class="ph" style="background:linear-gradient(160deg,hsl(' + h + ',45%,32%),hsl(' + ((h + 40) % 360) + ',55%,12%))">' + esc(text) + '</div>'; }
   function bar(pct) { return '<div class="bar"><i style="width:' + Math.max(2, Math.min(100, pct)) + '%"></i></div>'; }
   function episodeName(e) { return Meta.episodeName(e); }
-  function metaLine(t, m) {
-    var bits = [];
-    if ((m && m.year) || t.year) bits.push((m && m.year) || t.year);
-    ((m && m.genres) || []).slice(0, 3).forEach(function (g) { bits.push(g); });
+  /** "2004–2012 • ★ 8,2 IMDb • Action • Anime • 366 episoade" */
+  function metaLine(t, m, genres) {
+    var bits = [], years = Meta.years(t), rating = Meta.rating(t.key);
+    if (years) bits.push(esc(years));
+    if (rating) bits.push('<span class="imdb">' + Icon.x('star') + ' ' + rating + ' <small>IMDb</small></span>');
+    ((m && m.genres) || []).slice(0, genres || 3).forEach(function (g) { bits.push(esc(g)); });
     if (t.kind !== 'movie') bits.push(t.entries.length + (t.entries.length === 1 ? ' episod' : ' episoade'));
-    return bits.map(esc).join('<span class="dot">•</span>');
+    return bits.join('<span class="dot">•</span>');
   }
   function posterCard(t, row) {
     var m = Meta.get(t.key), p = progressOf(t), first = t.entries[0];
@@ -145,9 +165,10 @@
 
   /* The profile screens look like a streaming service's: square avatars in a row, a white ring on the focused one,
    * grey names that turn white, plain outlined buttons. Our own colours and brand, not anyone else's. */
-  var BRAND = '<div class="who-brand"><svg viewBox="0 0 1024 1024" class="who-logo"><rect width="1024" height="1024" rx="200" fill="#F5A93A"/>' +
+  var LOGO = '<svg viewBox="0 0 1024 1024" class="who-logo"><rect width="1024" height="1024" rx="200" fill="#F5A93A"/>' +
     '<path d="M512 196 L842 470 Q862 487 836 487 L790 487 L790 776 Q790 828 738 828 L286 828 Q234 828 234 776 L234 487 L188 487 Q162 487 182 470 Z" fill="#10121A"/>' +
-    '<path d="M648 640 L465 534 L465 746 Z" fill="#F5B544"/></svg>' + T.appName + '</div>';
+    '<path d="M648 640 L465 534 L465 746 Z" fill="#F5B544"/></svg>';
+  var BRAND = '<div class="who-brand">' + LOGO + T.appName + '</div>';
   function tileBg(c) { return 'background:linear-gradient(160deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,0) 45%,rgba(0,0,0,.3) 100%),' + esc(c || '#3e63dd'); }
   SCREENS.profiles = function () {
     function draw(list) {
@@ -212,14 +233,19 @@
       var featured = cw.length ? lib.titles[lib.byItem[cw[0].itemId].titleKey] : null;
       if (!featured) { var sorted = all.slice().sort(function (a, b) { return a.key < b.key ? -1 : 1; }); featured = sorted.filter(function (t) { var m = Meta.get(t.key); return m && m.backdrop; })[0] || sorted.filter(function (t) { var m = Meta.get(t.key); return m && m.poster; })[0] || sorted[0]; }
       var html = '<div class="home"><div class="scroll" id="home-scroll">' + (featured ? hero(featured, cw) : '<div style="height:240px"></div><p style="margin:0 96px">' + T.emptyLibrary + '</p>');
+      var menu = [['home', T.home, all], ['shows', T.shows, shows], ['anime', T.anime, anime], ['movies', T.movies, movies]].filter(function (k) { return k[0] === 'home' || k[2].length; });
       html += row('cw', T.continueWatching, cw, continueCard, function (r) { return 'cw:' + r.itemId; });
       if (all.length > 6) html += posters('recent', recent);
       html += posters('shows', shows) + posters('anime', anime) + posters('movies', movies);
-      html += '<div class="footnote">Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia. Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.</div><div style="height:120px"></div></div>';
-      html += '<div class="topbar"><span class="pill-brand">' + Icon.x('film') + 'FILMOTECA</span><div class="chips">' +
-        (Meta.busy() ? '<span class="chip glass busy">Imagini…</span>' : '') +
-        '<span class="chip glass" data-f data-id="b-prof" id="b-prof"><span style="font-size:34px">' + (AV[profile.avatar] || '🙂') + '</span>' + esc(profile.name) + '</span>' +
-        '<span class="chip glass" data-f data-id="b-scan" id="b-scan">' + Icon.x('refresh') + ' ' + T.rescan + '</span><span class="chip glass" data-f data-id="b-diag" id="b-diag">' + T.diagnostics + '</span></div></div></div>';
+      html += '<div class="footnote">Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: ' + esc(HH.meta.IMDB_NOTICE) +
+        ' Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.</div><div style="height:120px"></div></div>';
+      // data-edge: the arrows reach the menu only from the top of the page (or with Back), never by skipping rows
+      html += '<div class="topbar"><div class="tb-left"><div class="tb-brand">' + LOGO + T.appName + '</div><div class="tb-menu">' +
+        menu.map(function (k) { return '<span class="tb-item' + (k[0] === 'home' ? ' on' : '') + '" data-f data-edge data-id="m-' + k[0] + '" data-menu="' + k[0] + '">' + esc(k[1]) + '</span>'; }).join('') +
+        '</div></div><div class="tb-right">' + (Meta.busy() ? '<span class="tb-busy">Imagini…</span>' : '') +
+        '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' +
+        '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof" title="' + esc(profile.name) + '"><span class="tb-av" style="' + tileBg(profile.color) + '">' + (AV[profile.avatar] || '🙂') + '</span></span>' +
+        '</div></div></div>';
       screenEl.innerHTML = html;
       var sc = document.getElementById('home-scroll'), homeEl = screenEl.firstChild;
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };   // solid header once the picture is gone
@@ -239,23 +265,30 @@
         Player.open(e, profile, { mode: 'resume', title: titleFor(e) });
       };
       document.getElementById('b-prof').onclick = function () { stack = []; go('profiles'); };
-      document.getElementById('b-diag').onclick = function () { go('diag'); };
+      bind('[data-menu]', function (el) {   // a menu item takes the focus to its row (Acasă: to the top)
+        var k = el.getAttribute('data-menu'), to = k === 'home' ? (document.getElementById('h-play') || screenEl.querySelector('.row-track [data-f]')) : screenEl.querySelector('[data-grow="' + k + '"] [data-f]');
+        if (to) Nav.focus(to);
+      });
       document.getElementById('b-scan').onclick = function () {
         if (scanning) return toast(T.scanning);
-        var label = function (m) { var b = document.getElementById('b-scan'); if (b) b.textContent = m; };   // the screen may be drawn again meanwhile
+        var label = function (m) { var b = document.querySelector('#b-scan .lbl'); if (b) b.textContent = m; };   // the screen may be drawn again meanwhile
         scanning = true; label(T.scanning);
         Data.scan(function (m) { label(m); }).then(function (c) { scanning = false; toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB'); redraw(); Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); }); },
-          function (e) { scanning = false; toast('Scanare eșuată: ' + e.message, 6000); Diag.log('bad', 'scan failed: ' + e.message); label(T.rescan); });
+          function (e) { scanning = false; toast('Scanare eșuată: ' + e.message, 6000); Diag.log('bad', 'scan failed: ' + e.message); label(T.rescanShort); });
       };
-      if (scanning) document.getElementById('b-scan').textContent = T.scanning;
+      if (scanning) document.querySelector('#b-scan .lbl').textContent = T.scanning;
     }
     function hero(t, cw) {
-      var m = Meta.get(t.key), img = m && (m.backdrop || m.poster), r = cw.filter(function (x) { return lib.byItem[x.itemId].titleKey === t.key; })[0];
+      var m = Meta.get(t.key), r = cw.filter(function (x) { return lib.byItem[x.itemId].titleKey === t.key; })[0];
       var resumeE = r ? lib.byItem[r.itemId] : null, playE = resumeE || t.entries[0];
       var label = resumeE ? T.resume + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(resumeE) : '') : 'Redă' + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(playE) : '');
-      return '<div class="hero"><div class="bd">' + (img ? Meta.img(img) : '<div class="ph" style="background:linear-gradient(120deg,hsl(' + hue(t.key) + ',40%,22%),#000)"></div>') + '</div><div class="fade"></div><div class="info">' +
-        '<h1>' + esc(t.title) + '</h1><div class="metaline">' + metaLine(t, m) + '</div>' + (m && m.overview ? '<div class="blurb">' + esc(m.overview) + '</div>' : '') +
-        '<div class="actions"><span class="btn play" data-f data-top data-id="h-play" data-play="' + esc(playE.itemId) + '">' + Icon.x('play') + ' ' + esc(label) + '</span>' +
+      var h = hue(t.key), art;
+      if (m && m.backdrop) art = '<div class="bd">' + Meta.img(m.backdrop) + '</div><div class="fade"></div>';
+      else art = '<div class="bd" style="background:linear-gradient(105deg,hsl(' + h + ',30%,9%) 0%,hsl(' + h + ',34%,17%) 55%,hsl(' + ((h + 30) % 360) + ',40%,26%) 100%)">' +
+        (m && m.poster ? '<div class="hero-poster">' + Meta.img(m.poster) + '</div>' : '') + '</div>';
+      return '<div class="hero' + (m && m.backdrop ? '' : ' flat') + '">' + art + '<div class="info">' +
+        '<h1>' + esc(t.title) + '</h1><div class="metaline">' + metaLine(t, m, 2) + '</div>' + (m && m.overview ? '<div class="blurb">' + esc(m.overview) + '</div>' : '') +
+        '<div class="actions"><span class="btn play" data-f data-top data-id="h-play" id="h-play" data-play="' + esc(playE.itemId) + '">' + Icon.x('play') + ' ' + esc(label) + '</span>' +
         '<span class="btn sec" data-f data-top data-id="h-info" data-title="' + esc(t.key) + '">' + Icon.x('info') + ' Detalii</span></div>' +
         (r && r.durationMs ? '<div class="hero-bar"><i style="width:' + Math.round(100 * r.positionMs / r.durationMs) + '%"></i></div>' : '') + '</div></div>';
     }
@@ -291,7 +324,7 @@
     if (nextEntry && !resumeEntry) html += '<span class="btn play" data-f data-top data-id="d-next" id="d-next">' + Icon.x('play') + ' ' + (last ? T.next + ' · ' : 'Redă · ') + HH.library.episodeLabel(nextEntry) + '</span>';
     if (main) html += '<span class="btn ' + (resumeEntry ? 'sec' : 'play') + '" data-f data-top data-id="d-start" id="d-start">' + (resumeEntry ? Icon.x('restart') + ' ' : Icon.x('play') + ' ') + T.fromStart + '</span><span class="btn sec" data-f data-top data-id="d-watched" id="d-watched">' + Icon.x('check') + ' ' + (progress[main.itemId] && progress[main.itemId].watched ? T.markUnwatched : T.markWatched) + '</span>';
     if (resumeEntry && !main) html += '<span class="btn sec" data-f data-top data-id="d-restart" id="d-restart">' + Icon.x('restart') + ' ' + T.fromStart + '</span>';
-    html += '<span class="btn sec" data-f data-top data-id="d-correct" id="d-correct">' + T.correct + '</span></div></div>';
+    html += '<span class="btn ghost" data-f data-top data-id="d-correct" id="d-correct">' + Icon.x('edit') + ' ' + T.correct + '</span></div></div>';
     if (t.kind !== 'movie') {
       if (seasons.length > 1) html += '<div class="seasons">' + seasons.map(function (s) { return '<span class="btn' + (s.season === sel ? ' primary' : '') + '" data-f data-id="s-' + s.season + '" data-season="' + s.season + '">' + (s.season ? T.season + ' ' + s.season : 'Extra') + '</span>'; }).join('') + '</div>';
       var cur = seasons.filter(function (s) { return s.season === sel; })[0] || seasons[0];
@@ -396,7 +429,7 @@
 
   // ---------- keys ----------
   Nav.on('key', function (e) { return Player.onKey(e); });
-  Nav.on('back', function () { if (!Player.isOpen()) back(); });
+  Nav.on('back', function () { if (!Player.isOpen() && !homeBack()) back(); });
 
   // ---------- boot ----------
   /** Draws the current screen again with fresh progress, keeping the focus where it was. */

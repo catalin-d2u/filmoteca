@@ -11,7 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: cd webos/service && (npm ci --omit=dev || npm install --omit=dev)
-      - name: Live check of the free artwork sources (TVmaze, AniList, iTunes, Wikipedia)
+      - name: Live check of the free artwork sources (TVmaze, AniList, iTunes, Wikipedia, Wikidata) and IMDb's ratings file
         run: node tools/dev/meta-live.js
       - run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Screenshots (home, rows, series page, player, audio/subtitle panel)

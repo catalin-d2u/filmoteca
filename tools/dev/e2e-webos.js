@@ -101,6 +101,26 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       /translate3d\(0px, -\d+px/.test(down2.page) && down2.scrolled && /translate3d\(-\d+px, 0px/.test(right7.row || '') && arrows &&
       wheeled.page !== right7.page && !keyAgain,
       'after 2 × down: ' + down2.page + ' (focus ' + down2.focus + '); after 7 × right: row ' + right7.row + '; arrows ' + arrows + '; wheel: ' + wheeled.page + '; a key ends pointer mode: ' + !keyAgain);
+    // ---- home menu: Up from the big picture reaches it, OK on a kind goes to its row, Up from a row never skips to the
+    //      menu, Back from a row goes up to "Acasă" with the page at the top, a second Back leaves home ----
+    var cur = function () { return page.evaluate(function () { var c = Nav.current(), g = c && c.closest('[data-grow]'), on = document.querySelector('.tb-item.on'), sc = document.getElementById('home-scroll');
+      return { menu: c && c.dataset.menu || null, id: c && c.dataset.id, row: g ? g.dataset.grow : null, on: on && on.dataset.menu, top: sc ? Nav.offset(sc, 'y') : null, home: !!sc }; }); };
+    await page.evaluate(function () { Nav.focus(document.getElementById('h-play')); });
+    await page.keyboard.press('ArrowUp'); var mUp = await cur();
+    var kinds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-menu]'), function (e) { return e.dataset.menu; }); });
+    var last = kinds[kinds.length - 1];
+    for (var mi = 0; mi < 6 && (await cur()).menu !== last; mi++) await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter'); await sleep(500); var mRow = await cur();
+    await page.keyboard.press('ArrowUp'); await sleep(300); var mAbove = await cur();
+    await page.keyboard.press('Escape'); await sleep(500); var mBack = await cur();
+    await page.keyboard.press('Escape'); await sleep(500); var mLeft = await cur();
+    var whoBack = await page.evaluate(function () { return !!document.querySelector('.who .profiles'); });
+    await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
+    step('home menu: up from the picture, OK jumps to the row, up stays in the rows, Back goes to "Acasă" at the top, Back again leaves',
+      mUp.menu !== null && kinds[0] === 'home' && kinds.length >= 3 && mRow.row === last && mRow.on === last && mRow.top > 0 && mAbove.menu === null && mAbove.row !== last &&
+      mBack.menu === 'home' && mBack.on === 'home' && mBack.top === 0 && !mLeft.home && whoBack,
+      'menu ' + kinds.join('/') + '; up from the picture → ' + mUp.menu + '; OK on ' + last + ' → row ' + mRow.row + ' (lit ' + mRow.on + ', page ' + mRow.top + ' px); up → ' + (mAbove.row || mAbove.id) +
+      '; Back → ' + mBack.menu + ' (page ' + mBack.top + ' px); Back again → ' + (whoBack ? 'profiles' : 'still home'));
     await page.evaluate(function () { Nav.focus(document.getElementById('h-play') || document.querySelector('[data-top]')); });
     await sleep(500);
     // ---- open the show with the remote: navigate rows with arrows ----

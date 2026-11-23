@@ -5,9 +5,10 @@
 var core;
 try { core = require('./core'); } catch (e) { core = require('../../core/src'); }
 var httpx = require('./lib/http');
+var zlib = require('zlib');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.6';
+var VERSION = '0.3.7';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -116,6 +117,29 @@ var handlers = {
     var t = { title: String(p.title || ''), year: num(p.year, 0) || null, kind: String(p.kind || 'movie') };
     if (!t.title) throw new Error('title required');
     return core.meta.fetchTitle(t, getJson).then(function (m) { if (!m) throw new Error('metadata services unreachable'); return { meta: m }; });
+  },
+
+  /** IMDb ratings of the household's titles: IMDb's whole ratings file (about 8 MB, free for personal use) is read as it
+   *  downloads and only the ids asked for are kept, so IMDb never learns which titles are on the stick.
+   *  Answers {values: {tt…: [rating, votes] | null}}. */
+  imdbRatings: function (p) {
+    var ids = list(p.ids).map(String).filter(function (id) { return /^tt\d{7,10}$/.test(id); }).slice(0, 5000);
+    if (!ids.length) return { values: {} };
+    var scan = core.meta.ratingsScanner(ids), gunzip = zlib.createGunzip(), t0 = Date.now(), bytes = 0, broken = null;
+    var done = new Promise(function (resolve, reject) {
+      gunzip.on('data', function (d) { bytes += d.length; scan.push(d.toString('latin1')); });
+      gunzip.on('end', resolve); gunzip.on('error', function (e) { broken = new Error('the IMDb ratings file could not be unpacked: ' + e.message); reject(broken); });
+    });
+    done.catch(function () {});   // reported below, once the download has stopped
+    var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', 'Accept-Encoding': 'identity' };
+    return httpx.request('GET', process.env.HH_RATINGS_URL || core.meta.RATINGS_URL, headers, null, { maxBytes: 64 * 1024 * 1024, timeout: 30000, sink: function (c) { if (broken) throw broken; gunzip.write(c); } }).then(function (r) {
+      if (r.status !== 200) { gunzip.destroy(); throw new Error('HTTP ' + r.status + ' from datasets.imdbws.com'); }
+      gunzip.end();
+      return done;
+    }, function (e) { gunzip.destroy(); throw e; }).then(function () {
+      if (bytes < 1024 * 1024) throw new Error('the IMDb ratings file looks incomplete (' + bytes + ' bytes)');
+      return { values: scan.end(), ms: Date.now() - t0, bytes: bytes };
+    });
   },
 
   /** Intro and ending times from AniSkip (free, no key) for several episodes of one anime. Called in the background for

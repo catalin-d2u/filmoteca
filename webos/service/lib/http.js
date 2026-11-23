@@ -12,10 +12,15 @@ function request(method, url, headers, body, opts) {
     req = mod.request({ method: method, hostname: u.hostname, port: u.port, path: u.path, headers: headers || {}, timeout: opts.timeout || 15000 }, function (res) {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (opts.redirects || 0) < 3) {
         res.resume(); settled = true;
-        return resolve(request(method, URL.resolve(url, res.headers.location), headers, body, { timeout: opts.timeout, redirects: (opts.redirects || 0) + 1, maxBytes: opts.maxBytes }));
+        return resolve(request(method, URL.resolve(url, res.headers.location), headers, body, { timeout: opts.timeout, redirects: (opts.redirects || 0) + 1, maxBytes: opts.maxBytes, sink: opts.sink }));
       }
-      var chunks = [], total = 0, max = opts.maxBytes || 8 * 1024 * 1024, ended = false;
-      res.on('data', function (c) { total += c.length; if (total > max) return fail(new Error('response too large')); chunks.push(c); });
+      // opts.sink(chunk): a big answer is handed over piece by piece instead of being kept (only for a 200 answer)
+      var chunks = [], total = 0, max = opts.maxBytes || 8 * 1024 * 1024, ended = false, sink = res.statusCode === 200 ? opts.sink : null;
+      res.on('data', function (c) {
+        total += c.length; if (total > max) return fail(new Error('response too large'));
+        if (!sink) return chunks.push(c);
+        try { sink(c); } catch (e) { fail(e); }
+      });
       res.on('end', function () { ended = true; ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }); });
       res.on('error', fail);
       // Node 12 (webOS 23) reports a server that drops the connection in the middle of an answer only with "aborted":

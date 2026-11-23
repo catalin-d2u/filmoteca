@@ -30,6 +30,7 @@ var FILES = [
   var page = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage();
   page.on('pageerror', function (e) { console.log('PAGE ERROR', e.message); process.exitCode = 1; });
   var fixture = process.env.HH_DEMO_META ? JSON.parse(fs.readFileSync(process.env.HH_DEMO_META, 'utf8')) : null;
+  var ratings = process.env.HH_DEMO_RATINGS ? JSON.parse(fs.readFileSync(process.env.HH_DEMO_RATINGS, 'utf8')) : null;   // {fetchedAt, values}
   await page.goto(url);
   await page.evaluate(function (a) {
     var hlc = new HH.store.Hlc('demo');
@@ -39,16 +40,17 @@ var FILES = [
     var p = {}; p.f1_demo0 = { itemId: 'f1_demo0', positionMs: 540000, durationMs: 1440000, watched: false, hlc: hlc.tick(), device: 'iPhone' };
     localStorage.setItem('hh.progress.demo', JSON.stringify(p));
     if (a.fixture) localStorage.setItem('hh.meta', JSON.stringify(a.fixture));
-  }, { files: FILES, fixture: fixture });
+    if (a.ratings) localStorage.setItem('hh.ratings', JSON.stringify(a.ratings));
+  }, { files: FILES, fixture: fixture, ratings: ratings });
   await page.reload();
   await page.waitForSelector('[data-pid="demo"]');
   await page.click('[data-pid="demo"]');
   await page.waitForSelector('.hero');
   // live lookups (CI): wait until the service has looked the titles up
   await sleep(1500);
-  for (var i = 0; i < 90 && await page.evaluate(function () { return Meta.busy(); }); i++) await sleep(1000);
+  for (var i = 0; i < 150 && await page.evaluate(function () { return Meta.busy() || Meta.ratingsBusy(); }); i++) await sleep(1000);
   await sleep(2500);   // pictures fade in
-  var found = await page.evaluate(function () { var l = Data.lib(); return Object.keys(l.titles).map(function (k) { var m = Meta.get(k); return k + ' → ' + (m ? m.source + ' poster=' + !!m.poster + ' backdrop=' + !!m.backdrop : 'none'); }); });
+  var found = await page.evaluate(function () { var l = Data.lib(); return Object.keys(l.titles).map(function (k) { var m = Meta.get(k); return k + ' → ' + (m ? m.source + ' poster=' + !!m.poster + ' backdrop=' + !!m.backdrop + ' years=' + Meta.years(l.titles[k]) + ' imdb=' + (m.imdbId || '-') + ' rating=' + (Meta.rating(k) || '-') : 'none'); }); });
   console.log(found.join('\n'));
   var shots = [];
   async function shot(name) { var f = path.join(out, name + '.jpg'); await page.screenshot({ path: f, type: 'jpeg', quality: 62 }); shots.push([name, f]); }

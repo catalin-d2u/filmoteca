@@ -2,7 +2,8 @@ import Foundation
 import HouseholdCore
 
 /// Posters, backdrops, descriptions and episode stills from free sources that need no account or key:
-/// TVmaze (series), AniList (anime), Apple iTunes Search and Wikipedia (films).
+/// TVmaze (series), AniList (anime), Apple iTunes Search and Wikipedia (films); IMDb ids from TVmaze and Wikidata,
+/// IMDb ratings from IMDb's own ratings file (downloaded whole, so IMDb never learns the titles).
 /// Only titles are sent to these services; media and viewing history never leave the home network.
 /// Results are shared through the stick (collection "meta"), so each title is looked up once per household.
 struct EpisodeMeta: Codable, Hashable, Sendable {
@@ -13,11 +14,15 @@ struct EpisodeMeta: Codable, Hashable, Sendable {
 }
 
 struct TitleMeta: Codable, Hashable, Sendable {
-    var v = 2
+    static let version = 3          // 3: first and last year, still running, IMDb id
+    var v = TitleMeta.version
     var source: String              // tvmaze | anilist | itunes | wikipedia | none
     var sourceId: String?
     var name: String?
     var year: Int?
+    var endYear: Int?               // last year of a finished series
+    var running: Bool?              // series still airing
+    var imdbId: String?             // "tt0434665"; optional fields, so lookups saved before 0.3.7 still read
     var overview: String?
     var genres: [String] = []
     var poster: String?
@@ -72,12 +77,34 @@ final class MetaService: ObservableObject {
     private(set) var version = 0, kindsVersion = 0
     private var animeHash = 0
     @Published private(set) var busy = false
+    /// IMDb ratings of the household's titles (shared record on the stick, refreshed weekly).
+    @Published private(set) var ratings: RatingsRecord?
     private var loadedShared = false
+    private var ratingsBusy = false, ratingsReadAt: Date?, ratingsFailAt: Date?
     private let localURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("meta-v1.json")
+    private let ratingsURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ratings-v1.json")
 
     init() {
         if let d = try? Data(contentsOf: localURL), let m = try? JSONDecoder().decode([String: TitleMeta].self, from: d) { byKey = m }
+        if let d = try? Data(contentsOf: ratingsURL), let r = (try? JSONSerialization.jsonObject(with: d)) as? Record { ratings = RatingsRecord(record: r) }
     }
+
+    /// "2004–2012", "2021–prezent" or "2010".
+    func years(_ t: Title) -> String {
+        let m = meta(t)
+        return TitleInfo.yearsLabel(year: m?.year, endYear: m?.endYear, running: m?.running, fallbackYear: t.year)
+    }
+    /// IMDb rating as "8,2", or "".
+    func rating(_ t: Title) -> String { TitleInfo.ratingText(ratings?.rating(meta(t)?.imdbId)?.rating) }
+    func attribution(_ t: Title) -> String {
+        let a = meta(t)?.attribution ?? ""
+        return rating(t).isEmpty ? a : a + (a.isEmpty ? "" : " · ") + "Nota IMDb: " + ImdbRatings.notice
+    }
+    #if DEBUG
+    /// Demo screens and self-test only.
+    func setRatingsForTest(_ r: RatingsRecord?) { ratings = r; ratingsReadAt = nil; ratingsFailAt = nil }
+    func clearForTest() { byKey = [:] }
+    #endif
 
     func meta(_ t: Title) -> TitleMeta? { meta(key: t.key) }
     #if DEBUG
@@ -117,12 +144,54 @@ final class MetaService: ObservableObject {
             loadedShared = true
         }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let todo = model.library.titles.values.filter { t in
-            guard let m = byKey[t.key] else { return true }
-            return (m.source == "none" && now - m.fetchedAt > 3 * 86_400_000) || (m.isAnime && m.malId == nil && m.v < 2)
-        }.sorted { $0.title < $1.title }
+        let todo = model.library.titles.values.filter { t in MetaService.needsLookup(byKey[t.key], now: now) }.sorted { $0.title < $1.title }
         await lookUp(todo, model: model)
+        Task { await self.refreshRatings(model: model) }   // in the background, not part of "busy" (the demo screens too: a live check in CI)
         if !AppModel.isDemo { await SkipService.shared.prefetch(model: model, meta: self) }
+    }
+
+    /// Never looked up, "nothing found" more than three days ago, or found before the years and the IMDb id were kept
+    /// (same rule as needsLookup in core/src/meta.js).
+    nonisolated static func needsLookup(_ m: TitleMeta?, now: Int64) -> Bool {
+        guard let m else { return true }
+        return m.source == "none" ? now - m.fetchedAt > 3 * 86_400_000 : m.v < TitleMeta.version
+    }
+
+    /// What to keep after a new lookup: the new answer, unless it found nothing where an older lookup had found the title.
+    nonisolated static func merge(_ old: TitleMeta?, _ fresh: TitleMeta) -> TitleMeta {
+        guard fresh.source == "none", var keep = old, keep.source != "none" else { return fresh }
+        keep.v = TitleMeta.version
+        return keep
+    }
+
+    /// IMDb ratings: the shared record on the stick, read at most every half hour; when it is a week old, or titles were
+    /// found since, IMDb's ratings file is downloaded again and only the household's titles are kept.
+    func refreshRatings(model: AppModel) async {
+        let ids = ImdbRatings.ids(byKey.values.map { $0.imdbId })
+        guard !ratingsBusy, !ids.isEmpty else { return }
+        func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+        if !ImdbRatings.stale(ratings, ids: ids, now: now()), let r = ratingsReadAt, Date().timeIntervalSince(r) < 1800 { return }
+        ratingsBusy = true
+        defer { ratingsBusy = false }
+        if let s = model.store, let r = try? await s.get(ImdbRatings.collection, ImdbRatings.key), let rec = RatingsRecord(record: r),
+           rec.fetchedAt > (ratings?.fetchedAt ?? -1) {
+            ratings = rec; saveRatings()
+        }
+        ratingsReadAt = Date()
+        guard ImdbRatings.stale(ratings, ids: ids, now: now()) else { return }
+        if let f = ratingsFailAt, Date().timeIntervalSince(f) < 1800 { return }
+        do {
+            let values = try await MetaProviders.imdbRatings(ids)
+            let rec = (ratings ?? RatingsRecord(fetchedAt: 0, values: [:])).merged(values, at: now())
+            ratings = rec; ratingsFailAt = nil; saveRatings()
+            if let s = model.store { _ = try? await s.put(ImdbRatings.collection, ImdbRatings.key, rec.record) }
+        } catch {
+            ratingsFailAt = Date()
+        }
+    }
+
+    private func saveRatings() {
+        if let r = ratings, let d = JSON.data(r.record) { try? d.write(to: ratingsURL, options: .atomic) }
     }
 
     private func lookUp(_ todo: [Title], model: AppModel) async {
@@ -136,8 +205,9 @@ final class MetaService: ObservableObject {
                 for await r in g { out.append(r) }
                 return out
             }
-            for (k, m) in results {
-                guard let m else { continue }   // network problem: try again next time
+            for (k, fresh) in results {
+                guard let fresh else { continue }   // network problem: try again next time
+                let m = MetaService.merge(byKey[k], fresh)
                 byKey[k] = m
                 if let s = model.store { _ = try? await s.put("meta", MetaService.storeKey(k), m.record(titleKey: k)) }
             }
@@ -185,14 +255,15 @@ enum MetaProviders {
     /// nil = could not reach the service (retry later); a "none" record = nothing found.
     static func fetch(_ t: Title) async -> TitleMeta? {
         let (q, y) = clean(t)
+        let wiki = WikiPages()
         do {
             switch t.kind {
             case "movie":
-                if let m = try await itunesMovie(q, y) { return m }
-                if let m = try await wikipedia(q, y) { return m }
+                if let m = try await itunesMovie(q, y) { return await withImdb(m, q, y, wiki) }
+                if let m = try await wikipedia(q, y, wiki) { return await withImdb(m, q, y, wiki) }
             case "anime":
                 if var m = try await anilist(q, y) {
-                    if let tv = try? await tvmaze(q, nil, withImages: false) { m.episodes = tv.episodes; m.absoluteOrder = tv.absoluteOrder }
+                    if let tv = try? await tvmaze(q, nil, withImages: false) { withTvmaze(&m, tv) }
                     return m
                 }
                 if var m = try await tvmaze(q, y) { m.isAnime = true; return m }
@@ -208,6 +279,74 @@ enum MetaProviders {
         } catch {
             return nil
         }
+    }
+
+    /// AniList describes one season at a time; TVmaze describes the whole series, as the files on the stick usually are:
+    /// its episode list, first-to-last years and IMDb id are used when both name the same series (same first year ± 1).
+    static func withTvmaze(_ m: inout TitleMeta, _ tv: TitleMeta) {
+        m.episodes = tv.episodes; m.absoluteOrder = tv.absoluteOrder
+        if let a = m.year, let b = tv.year, abs(a - b) > 1 { return }
+        m.imdbId = tv.imdbId
+        if tv.running == true || tv.endYear != nil { m.running = tv.running; m.endYear = tv.endYear }
+    }
+
+    /// Wikipedia summaries already fetched for one title, so the IMDb step does not ask twice.
+    final class WikiPages {
+        var pages: [String: [String: Any]?] = [:]
+        func summary(_ name: String) async throws -> [String: Any]? {
+            if let p = pages[name] { return p }
+            let path = name.replacingOccurrences(of: " ", with: "_").addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "_()-'"))) ?? name
+            let o = try await MetaProviders.json(URL(string: "https://en.wikipedia.org/api/rest_v1/page/summary/\(path)")!) as? [String: Any]
+            pages.updateValue(o, forKey: name)
+            return o
+        }
+    }
+    static func filmNames(_ q: String, _ y: Int?) -> [String] { (y.map { ["\(q) (\($0) film)"] } ?? []) + ["\(q) (film)", q] }
+
+    /// Wikidata item of a Wikipedia summary when it is about a film (from that year, give or take one).
+    static func filmItem(_ o: [String: Any]?, _ y: Int?) -> String? {
+        guard let o, o["type"] as? String == "standard", let item = o["wikibase_item"] as? String,
+              item.range(of: #"^Q\d+$"#, options: .regularExpression) != nil else { return nil }
+        let desc = o["description"] as? String ?? ""
+        guard desc.range(of: "film", options: .caseInsensitive) != nil else { return nil }
+        if let y, let r = desc.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression), let dy = Int(desc[r]), abs(dy - y) > 1 { return nil }
+        return item
+    }
+
+    /// Films: IMDb id through Wikipedia's page about the film and its Wikidata item (property P345).
+    static func withImdb(_ m: TitleMeta, _ q: String, _ y: Int?, _ wiki: WikiPages) async -> TitleMeta {
+        var m = m
+        let yy = m.year ?? y
+        for name in filmNames(q, yy) {
+            let o: [String: Any]?
+            do { o = try await wiki.summary(name) } catch { return m }   // Wikipedia down: the film without its IMDb id
+            guard let item = filmItem(o, yy) else { continue }
+            let claims = try? await json(URL(string: "https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&property=P345&entity=\(item)")!) as? [String: Any]
+            let snak = (((claims?["claims"] as? [String: Any])?["P345"] as? [[String: Any]])?.first?["mainsnak"] as? [String: Any])
+            let id = (snak?["datavalue"] as? [String: Any])?["value"] as? String
+            if ImdbRatings.isId(id) { m.imdbId = id }
+            return m
+        }
+        return m
+    }
+
+    /// IMDb's ratings file, read for the ids asked for. Throws when it could not be downloaded or unpacked.
+    static func imdbRatings(_ ids: [String]) async throws -> [String: ImdbRating?] {
+        var req = URLRequest(url: ImdbRatings.url)
+        req.timeoutInterval = 60
+        let (data, resp) = try await session.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw Transient() }
+        return try await Task.detached(priority: .utility) { try decodeRatings(data, ids: ids, minBytes: 1_000_000) }.value
+    }
+    /// Unpacks the gzip file (unless URLSession already did) and keeps the ids asked for; minBytes guards against a cut file.
+    nonisolated static func decodeRatings(_ data: Data, ids: [String], minBytes: Int = 0) throws -> [String: ImdbRating?] {
+        var tsv = data
+        if let payload = ImdbRatings.gzipPayload(data) {
+            guard let d = try? (Data(payload) as NSData).decompressed(using: .zlib) as Data else { throw Transient() }
+            tsv = d
+        }
+        guard tsv.count >= minBytes else { throw Transient() }
+        return ImdbRatings.scan(tsv, ids: ids)
     }
 
     static func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
@@ -227,6 +366,11 @@ enum MetaProviders {
         m.isAnime = m.genres.contains("Anime")
         m.poster = (show["image"] as? [String: Any])?["original"] as? String
         m.link = show["url"] as? String
+        let status = show["status"] as? String
+        m.running = status == "Running"
+        m.endYear = status == "Ended" ? (show["ended"] as? String).flatMap { Int($0.prefix(4)) } : nil
+        let imdb = (show["externals"] as? [String: Any])?["imdb"] as? String
+        m.imdbId = ImdbRatings.isId(imdb) ? imdb : nil
         if withImages, let imgs = try? await json(URL(string: "https://api.tvmaze.com/shows/\(id)/images")!) as? [[String: Any]] {
             let bgs = imgs.filter { $0["type"] as? String == "background" }
             let pick = bgs.first { $0["main"] as? Bool == true } ?? bgs.first
@@ -247,7 +391,7 @@ enum MetaProviders {
     }
 
     static func anilist(_ q: String, _ y: Int?) async throws -> TitleMeta? {
-        let query = "query($s:String,$y:Int){Media(search:$s,type:ANIME,seasonYear:$y){id idMal episodes siteUrl title{romaji english} coverImage{extraLarge} bannerImage description(asHtml:false) genres startDate{year}}}"
+        let query = "query($s:String,$y:Int){Media(search:$s,type:ANIME,seasonYear:$y){id idMal episodes siteUrl title{romaji english} coverImage{extraLarge} bannerImage description(asHtml:false) genres startDate{year} endDate{year} status}}"
         func run(_ yy: Int?) async throws -> [String: Any]? {
             var vars: [String: Any] = ["s": q]
             if let yy { vars["y"] = yy }
@@ -270,6 +414,9 @@ enum MetaProviders {
         m.link = mm["siteUrl"] as? String
         m.malId = mm["idMal"] as? Int
         m.episodeCount = mm["episodes"] as? Int
+        let status = mm["status"] as? String
+        m.running = status == "RELEASING"
+        m.endYear = status == "FINISHED" ? (mm["endDate"] as? [String: Any])?["year"] as? Int : nil
         return m
     }
 
@@ -291,13 +438,9 @@ enum MetaProviders {
         return m.poster == nil ? nil : m
     }
 
-    static func wikipedia(_ q: String, _ y: Int?) async throws -> TitleMeta? {
-        var cands = [String]()
-        if let y { cands.append("\(q) (\(y) film)") }
-        cands += ["\(q) (film)", q]
-        for c in cands {
-            let path = c.replacingOccurrences(of: " ", with: "_").addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "_()-'"))) ?? c
-            guard let o = try await json(URL(string: "https://en.wikipedia.org/api/rest_v1/page/summary/\(path)")!) as? [String: Any],
+    static func wikipedia(_ q: String, _ y: Int?, _ wiki: WikiPages) async throws -> TitleMeta? {
+        for c in filmNames(q, y) {
+            guard let o = try await wiki.summary(c),
                   o["type"] as? String == "standard",
                   let img = (o["originalimage"] as? [String: Any])?["source"] as? String else { continue }
             var m = TitleMeta(source: "wikipedia")
