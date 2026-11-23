@@ -300,6 +300,8 @@ final class SelfTest: ObservableObject {
         var tm = TitleMeta(source: "tvmaze"); tm.imdbId = "tt0434665"; tm.year = 2004; tm.endYear = 2012
         meta.setForTest("show:bleach", tm)
         await meta.refreshRatings(model: m)
+        // the test's MetaService saved its ratings in the app's cache: removed, so the demo screens that follow use real ones
+        try? FileManager.default.removeItem(at: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ratings-v1.json"))
         guard let r = meta.ratings?.rating("tt0434665") else { return "the shared ratings record was not read" }
         if TitleInfo.ratingText(r.rating) != "8,2" { return "rating shown as \(TitleInfo.ratingText(r.rating))" }
         return nil
