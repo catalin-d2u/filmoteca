@@ -83,7 +83,11 @@ test('profiles: create, list, rename, delete', function () {
   var p1;
   return ps.create('Cătălin', 'owl').then(function (p) { p1 = p; assert.strictEqual(p.avatar, 'glasses'); assert.strictEqual(p.color, core.profiles.COLORS[0]); return ps.create('Ana', 'cat', '#3e63dd'); })
     .then(function (p) { assert.strictEqual(p.avatar, 'cat'); assert.strictEqual(p.color, '#3e63dd'); })
-    .then(function () { return ps.update(p1, { name: 'Tata' }); }).then(function () { return ps.list(); })
+    .then(function () { return ps.update(p1, { name: 'Tata' }); })
+    .then(function (p) { assert.strictEqual(p.avatar, 'glasses'); return ps.update(p1, { avatar: 'fox', color: '#46a758' }); })   // p1 is the old copy: the new name stays
+    .then(function (p) { assert.strictEqual(p.name, 'Tata'); assert.strictEqual(p.avatar, 'smile'); assert.strictEqual(p.color, '#46a758');
+      return ps.update(p1, { name: '   ' }).then(function () { assert.fail('empty name saved'); }, function (e) { assert.match(e.message, /name/); }); })
+    .then(function () { return ps.list(); })
     .then(function (l) { assert.deepStrictEqual(l.map(function (p) { return p.name; }).sort(), ['Ana', 'Tata']); return ps.remove(l[0]); })
     .then(function () { return ps.list(); }).then(function (l) { assert.strictEqual(l.length, 1); });
 });

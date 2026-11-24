@@ -288,3 +288,26 @@ body.pointer [data-f] { cursor: pointer; }
 .addp-av.sel, .addp-col.sel { border-color: #bdbdbd; }
 .who .addp-av.focus, .who .addp-col.focus { border-color: #fff !important; box-shadow: none; }
 .screen-in .who-title { animation: hh-fade .4s ease both; }
+/* "Gestionează profilurile": a pencil over each face */
+.who .edit-ov { position: absolute; inset: 0; border-radius: 12px; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; color: #fff; }
+.who .edit-ov .ico { width: 84px; height: 84px; fill: #fff; padding: 18px; border: 4px solid #fff; border-radius: 50%; }
+.obtn.danger { border-color: #8c8c8c; color: #8c8c8c; }
+.who .obtn.danger.focus { background: #e5484d; border-color: #e5484d !important; color: #fff; }
+.who-actions.left .obtn.danger { margin-left: auto; }
+.delp .avatar.big { margin-bottom: 44px; }
+.delp-sub { max-width: 1100px; text-align: center; margin: 22px 0 56px; font-size: 34px; line-height: 1.45; }
+/* the monthly Developer Mode reminder, at the bottom of "Cine se uită?" */
+.who-note { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); width: 1560px; display: flex; align-items: center; gap: 28px; padding: 26px 32px; border-radius: 16px; background: #232323; border: 2px solid #3a3a3a; }
+.who-note-i { flex: none; width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: #141414; font-size: 36px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.who-note-t { flex: 1; font-size: 25px; line-height: 1.4; color: #b8b8b8; } .who-note-t b { display: block; color: #fff; font-size: 28px; margin-bottom: 4px; }
+.obtn.sm { padding: 12px 26px; font-size: 22px; letter-spacing: 3px; white-space: nowrap; }
+/* episode rows: a round "seen" button at the right of each one */
+.ep-line { display: flex; align-items: center; gap: 22px; } .ep-line .ep { flex: 1; min-width: 0; }
+.ep-mark { position: relative; flex: none; width: 76px; height: 76px; border-radius: 50%; border: 3px solid rgba(255,255,255,.35); color: rgba(255,255,255,.35); display: flex; align-items: center; justify-content: center; }
+.ep-mark .ico { width: 40px; height: 40px; fill: currentColor; }
+.ep-mark.on { background: var(--ok); border-color: var(--ok); color: #0b0d12; }
+.ep-mark.focus { border-color: #fff !important; color: #fff; transform: scale(1.1); }
+.ep-mark.on.focus { color: #0b0d12; }
+.ep-mark.focus::after { content: attr(data-tip); position: absolute; right: 100%; margin-right: 18px; top: 50%; transform: translateY(-50%); white-space: nowrap; font-size: 24px; font-weight: 600; color: #0b0d12; background: #fff; padding: 10px 18px; border-radius: 10px; }
+.tb-busy { display: inline-flex; align-items: center; gap: 10px; } .tb-busy .ico { width: 26px; height: 26px; fill: currentColor; }
+.who.has-note .who-main { padding-bottom: 230px; } .who.has-note .who-main .profiles { margin: 56px 0 64px; }

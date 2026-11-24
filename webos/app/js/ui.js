@@ -169,31 +169,56 @@
     '<path d="M648 640 L465 534 L465 746 Z" fill="#F5B544"/></svg>';
   var BRAND = '<div class="who-brand">' + LOGO + T.appName + '</div>';
   function tileBg(c) { return 'background:linear-gradient(160deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,0) 45%,rgba(0,0,0,.3) 100%),' + esc(c || '#3e63dd'); }
-  SCREENS.profiles = function () {
+  /* Developer Mode keeps a self-installed app about 41 days (1000 hours) unless EXTEND is pressed in its app; this TV
+   * cannot read that clock, so the profile screen reminds every 30 days. "Mai târziu" asks again in two days. */
+  var EXTEND_EVERY = 30 * 864e5, EXTEND_LATER = 2 * 864e5;
+  function extendDue() {
+    var t = +S.extendAt || 0;
+    if (!t || t > Date.now() + 864e5) { S.extendAt = Date.now(); Data.saveSettings(); return false; }   // first start: the session was just made
+    return Date.now() - t >= EXTEND_EVERY;
+  }
+  function profileById(pid) { return profilesCache.filter(function (p) { return p.profileId === pid; })[0]; }
+  function keepProfiles(list) { profilesCache = list; Data.lsSet('hh.profiles', list); }
+  SCREENS.profiles = function (params) {
+    var manage = !!params.manage;
     function draw(list) {
-      screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="who-main"><h1 class="who-title">' + T.whoIsWatching + '</h1><div class="profiles">' +
-        list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === S.lastProfileId ? ' data-first' : '') + '><div class="avatar" style="' + tileBg(p.color) + '">' + HH.avatars.svg(p.avatar) + '</div><div class="pname">' + esc(p.name) + '</div></div>'; }).join('') +
-        '<div class="profile add" data-f data-id="p-new" id="p-new"><div class="avatar"><span class="plus"></span></div><div class="pname">' + T.addProfile + '</div></div></div>' +
-        '<div class="who-actions"><span class="obtn" data-f id="b-setup">' + T.settings + '</span><span class="obtn" data-f id="b-diag">' + T.diagnostics + '</span></div>' +
-        (Data.pendingCount() ? '<div class="muted who-wait">' + T.waiting + '</div>' : '') + '</div></div>';
-      bind('[data-pid]', function (el) { profile = list.filter(function (p) { return p.profileId === el.dataset.pid; })[0]; progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings(); go('home'); });
-      document.getElementById('p-new').onclick = function () { go('newProfile'); };
-      document.getElementById('b-setup').onclick = function () { go('setup'); };
-      document.getElementById('b-diag').onclick = function () { go('diag'); };
+      var note = !manage && extendDue() ? '<div class="who-note"><span class="who-note-i">!</span><div class="who-note-t"><b>' + T.extendTitle + '</b>' + T.extendText + '</div>' +
+        '<span class="obtn sm" data-f id="b-ext-ok">' + T.extendDone + '</span><span class="obtn sm" data-f id="b-ext-later">' + T.later + '</span></div>' : '';
+      screenEl.innerHTML = '<div class="page who' + (manage ? ' manage' : '') + (note ? ' has-note' : '') + '">' + BRAND + '<div class="who-main"><h1 class="who-title">' + (manage ? T.manageProfiles : T.whoIsWatching) + '</h1><div class="profiles">' +
+        list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === (manage ? params.last : S.lastProfileId) ? ' data-first' : '') + '><div class="avatar" style="' + tileBg(p.color) + '">' + HH.avatars.svg(p.avatar) + (manage ? '<span class="edit-ov">' + Icon.x('edit') + '</span>' : '') + '</div><div class="pname">' + esc(p.name) + '</div></div>'; }).join('') +
+        (manage ? '' : '<div class="profile add" data-f data-id="p-new" id="p-new"><div class="avatar"><span class="plus"></span></div><div class="pname">' + T.addProfile + '</div></div>') + '</div>' +
+        (manage ? '<div class="who-actions"><span class="obtn solid" data-f id="b-done">' + T.done + '</span></div>'
+          : '<div class="who-actions"><span class="obtn" data-f id="b-manage">' + T.manageProfiles + '</span><span class="obtn" data-f id="b-setup">' + T.settings + '</span><span class="obtn" data-f id="b-diag">' + T.diagnostics + '</span></div>') +
+        (Data.pendingCount() ? '<div class="muted who-wait">' + T.waiting + '</div>' : '') + '</div>' + note + '</div>';
+      bind('[data-pid]', function (el) {
+        if (manage) { params.last = el.dataset.pid; go('editProfile', { pid: el.dataset.pid }); return; }
+        profile = profileById(el.dataset.pid); progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings(); go('home');
+      });
+      var b;
+      if ((b = document.getElementById('p-new'))) b.onclick = function () { go('newProfile'); };
+      if ((b = document.getElementById('b-manage'))) b.onclick = function () { go('profiles', { manage: true, last: S.lastProfileId }); };
+      if ((b = document.getElementById('b-done'))) b.onclick = function () { back(); };
+      if ((b = document.getElementById('b-setup'))) b.onclick = function () { go('setup'); };
+      if ((b = document.getElementById('b-diag'))) b.onclick = function () { go('diag'); };
+      if ((b = document.getElementById('b-ext-ok'))) b.onclick = function () { S.extendAt = Date.now(); Data.saveSettings(); Nav.remember('profiles'); draw(profilesCache); Nav.first(); };
+      if ((b = document.getElementById('b-ext-later'))) b.onclick = function () { S.extendAt = Date.now() - EXTEND_EVERY + EXTEND_LATER; Data.saveSettings(); draw(profilesCache); Nav.first(); };
     }
     draw(profilesCache);
-    if (S.share) Data.profiles.list().then(function (l) { profilesCache = l; Data.lsSet('hh.profiles', l); var top = stack[stack.length - 1]; if (top.name === 'profiles' && !Player.isOpen()) { Nav.remember('profiles'); draw(l); Nav.restore('profiles'); } }, function (e) { Diag.log('warn', 'profiles offline: ' + e.message); toast(T.offline); });
+    if (S.share) Data.profiles.list().then(function (l) { keepProfiles(l); var top = stack[stack.length - 1]; if (top.name === 'profiles' && !Player.isOpen()) { Nav.remember('profiles'); draw(l); Nav.restore('profiles'); } }, function (e) { Diag.log('warn', 'profiles offline: ' + e.message); toast(T.offline); });
   };
-  SCREENS.newProfile = function () {
-    var pick = HH.profiles.suggest(profilesCache), avatar = pick.avatar, color = pick.color;   // a face and colour nobody has yet
-    screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="addp"><h1 class="who-title">' + T.addProfileTitle + '</h1><p class="addp-sub">' + T.addProfileSub + '</p>' +
+  /* "Adaugă profil" and "Editează profilul": name, one of the faces and one of the colours. A new profile is offered a
+   * face and a colour nobody has yet. */
+  function profileForm(edit) {
+    var pick = edit ? { avatar: HH.avatars.resolve(edit.avatar), color: edit.color } : HH.profiles.suggest(profilesCache), avatar = pick.avatar, color = pick.color;
+    screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="addp"><h1 class="who-title">' + (edit ? T.editProfileTitle : T.addProfileTitle) + '</h1><p class="addp-sub">' + (edit ? T.editProfileSub : T.addProfileSub) + '</p>' +
       '<div class="addp-row"><div class="avatar big" id="np-preview"></div><div class="addp-fields">' +
-      '<input class="input addp-name" data-f id="np-name" maxlength="40" placeholder="' + T.name + '">' +
+      '<input class="input addp-name" data-f id="np-name" maxlength="40" placeholder="' + T.name + '" value="' + (edit ? esc(edit.name) : '') + '">' +
       '<div class="addp-label">' + T.avatar + '</div><div class="addp-avs">' +
       HH.avatars.IDS.map(function (a) { return '<span class="addp-av" data-f data-av="' + a + '">' + HH.avatars.svg(a) + '</span>'; }).join('') + '</div>' +
       '<div class="addp-label">' + T.color + '</div><div class="addp-cols">' +
       HH.profiles.COLORS.map(function (c) { return '<span class="addp-col" data-f data-col="' + c + '" style="background:' + c + '"></span>'; }).join('') + '</div></div></div>' +
-      '<div class="who-actions left"><span class="obtn solid" data-f id="np-ok">' + T.create + '</span><span class="obtn" data-f id="np-cancel">' + T.cancel + '</span></div></div></div>';
+      '<div class="who-actions left"><span class="obtn solid" data-f id="np-ok">' + (edit ? T.save : T.create) + '</span><span class="obtn" data-f id="np-cancel">' + T.cancel + '</span>' +
+      (edit ? '<span class="obtn danger" data-f id="np-del">' + T.deleteProfile + '</span>' : '') + '</div></div></div>';
     function paint() {
       var pv = document.getElementById('np-preview'); pv.setAttribute('style', tileBg(color)); pv.innerHTML = HH.avatars.svg(avatar);
       Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('sel', x.dataset.av === avatar); x.setAttribute('style', tileBg(color)); });
@@ -203,15 +228,63 @@
     bind('[data-av]', function (el) { avatar = el.dataset.av; paint(); });
     bind('[data-col]', function (el) { color = el.dataset.col; paint(); });
     document.getElementById('np-cancel').onclick = function () { back(); };
-    var creating = false;
+    var del = document.getElementById('np-del'); if (del) del.onclick = function () { go('deleteProfile', { pid: edit.profileId }); };
+    var saving = false, here = stack[stack.length - 1];
     document.getElementById('np-ok').onclick = function () {
       var name = val('np-name'); if (!name) return toast(T.name + '?');
-      if (creating) return; creating = true;
-      Data.profiles.create(name, avatar, color).then(function (p) { profilesCache.push(p); Data.lsSet('hh.profiles', profilesCache); if (stack[stack.length - 1].name === 'newProfile') back(); },
-        function (e) { creating = false; toast(T.offline + ': ' + e.message); });
+      if (saving) return; saving = true;
+      var done = function (p) {
+        keepProfiles(edit ? profilesCache.map(function (x) { return x.profileId === p.profileId ? p : x; }) : profilesCache.concat([p]));
+        if (profile && profile.profileId === p.profileId) profile = p;
+        if (stack[stack.length - 1] === here) back();
+      };
+      (edit ? Data.profiles.update(edit, { name: name, avatar: avatar, color: color }) : Data.profiles.create(name, avatar, color)).then(done, function (e) { saving = false; toast(T.offline + ': ' + e.message); });
+    };
+  }
+  SCREENS.newProfile = function () { profileForm(null); };
+  SCREENS.editProfile = function (params) { var p = profileById(params.pid); if (!p) return back(); profileForm(p); };
+  /* Deleting asks first; "Păstrează" has the focus. The profile disappears from every device; what it watched stays on
+   * the stick (records are never removed). */
+  SCREENS.deleteProfile = function (params) {
+    var p = profileById(params.pid); if (!p) return back();
+    screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="who-main delp"><div class="avatar big" style="' + tileBg(p.color) + '">' + HH.avatars.svg(p.avatar) + '</div>' +
+      '<h1 class="who-title">' + T.deleteProfileQ + '</h1><p class="addp-sub delp-sub">' + T.deleteProfileText.replace('{name}', esc(p.name)) + '</p>' +
+      '<div class="who-actions"><span class="obtn solid" data-f data-first id="dp-keep">' + T.keepProfile + '</span><span class="obtn danger" data-f id="dp-del">' + T.deleteProfile + '</span></div></div></div>';
+    document.getElementById('dp-keep').onclick = function () { back(); };
+    var busy = false;
+    document.getElementById('dp-del').onclick = function () {
+      if (busy) return; busy = true;
+      Data.profiles.remove(p).then(function () {
+        keepProfiles(profilesCache.filter(function (x) { return x.profileId !== p.profileId; }));
+        if (S.lastProfileId === p.profileId) { S.lastProfileId = null; Data.saveSettings(); }
+        if (profile && profile.profileId === p.profileId) profile = null;
+        while (stack.length > 1 && /^(deleteProfile|editProfile)$/.test(stack[stack.length - 1].name)) stack.pop();   // back to "Gestionează profilurile"
+        if (stack[stack.length - 1].name === 'profiles') stack[stack.length - 1].params.last = null;
+        render(true); toast(T.profileDeleted.replace('{name}', p.name));
+      }, function (e) { busy = false; toast(T.offline + ': ' + e.message); });
     };
   };
 
+  /* Scanning the stick: by the button, or by itself when the home opens and the last scan is older than 6 hours, so
+   * new episodes show up without pressing anything. The quiet one shows "Caut episoade noi…" at the top and only tells
+   * when it found something. */
+  var AUTO_SCAN_MS = 6 * 3600e3, AUTO_RETRY_MS = 30 * 60e3, autoScan = false, autoFailedAt = 0;   // a failed one (router off) is tried again after 30 min, not at every redraw
+  function autoScanDue() { return !scanning && !!(S.share || S.dlna) && Date.now() - autoFailedAt > AUTO_RETRY_MS && Date.now() - (Date.parse(Data.cache().scannedAt || '') || 0) > AUTO_SCAN_MS; }
+  function runScan(quiet, redraw) {
+    var label = function (m) { var b = document.querySelector('#b-scan .lbl'); if (b) b.textContent = m; };   // the screen may be drawn again meanwhile
+    var before = Object.keys(Data.lib().byItem).length;
+    scanning = true; autoScan = quiet; if (quiet) redraw(); else label(T.scanning);
+    Data.scan(function (m) { if (!quiet) label(m); }).then(function (c) {
+      scanning = false; autoScan = false;
+      var added = Object.keys(Data.lib().byItem).length - before;
+      if (!quiet) toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB');
+      else if (added > 0) toast(added === 1 ? T.foundOne : T.foundMany.replace('{n}', added));
+      redraw(); Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); });
+    }, function (e) {
+      scanning = false; autoScan = false; if (quiet) autoFailedAt = Date.now(); Diag.log(quiet ? 'warn' : 'bad', 'scan failed: ' + e.message);
+      if (!quiet) { toast('Scanare eșuată: ' + e.message, 6000); label(T.rescanShort); } else redraw();
+    });
+  }
   SCREENS.home = function () {
     var lib = Data.lib();
     // one collator for every comparison: localeCompare(…, 'ro') builds a new one each time, which made sorting a big library slow on the TV
@@ -241,7 +314,7 @@
       // data-edge: the arrows reach the menu only from the top of the page (or with Back), never by skipping rows
       html += '<div class="topbar"><div class="tb-left"><div class="tb-brand">' + LOGO + T.appName + '</div><div class="tb-menu">' +
         menu.map(function (k) { return '<span class="tb-item' + (k[0] === 'home' ? ' on' : '') + '" data-f data-edge data-id="m-' + k[0] + '" data-menu="' + k[0] + '">' + esc(k[1]) + '</span>'; }).join('') +
-        '</div></div><div class="tb-right">' + (Meta.busy() ? '<span class="tb-busy">Imagini…</span>' : '') +
+        '</div></div><div class="tb-right">' + (scanning && autoScan ? '<span class="tb-busy">' + Icon.x('refresh') + ' ' + T.autoScanning + '</span>' : Meta.busy() ? '<span class="tb-busy">Imagini…</span>' : '') +
         '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' +
         '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof"><span class="tb-av" style="' + tileBg(profile.color) + '">' + HH.avatars.svg(profile.avatar) + '</span><span class="tb-name">' + esc(profile.name) + '</span></span>' +
         '</div></div></div>';
@@ -268,14 +341,9 @@
         var k = el.getAttribute('data-menu'), to = k === 'home' ? (document.getElementById('h-play') || screenEl.querySelector('.row-track [data-f]')) : screenEl.querySelector('[data-grow="' + k + '"] [data-f]');
         if (to) Nav.focus(to);
       });
-      document.getElementById('b-scan').onclick = function () {
-        if (scanning) return toast(T.scanning);
-        var label = function (m) { var b = document.querySelector('#b-scan .lbl'); if (b) b.textContent = m; };   // the screen may be drawn again meanwhile
-        scanning = true; label(T.scanning);
-        Data.scan(function (m) { label(m); }).then(function (c) { scanning = false; toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB'); redraw(); Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); }); },
-          function (e) { scanning = false; toast('Scanare eșuată: ' + e.message, 6000); Diag.log('bad', 'scan failed: ' + e.message); label(T.rescanShort); });
-      };
-      if (scanning) document.querySelector('#b-scan .lbl').textContent = T.scanning;
+      document.getElementById('b-scan').onclick = function () { if (scanning) return toast(T.scanning); runScan(false, redraw); };
+      if (scanning && !autoScan) document.querySelector('#b-scan .lbl').textContent = T.scanning;
+      if (autoScanDue()) setTimeout(function () { if (autoScanDue() && !Player.isOpen() && stack[stack.length - 1].name === 'home') runScan(true, redraw); }, 1500);
     }
     function hero(t, cw) {
       var m = Meta.get(t.key), r = cw.filter(function (x) { return lib.byItem[x.itemId].titleKey === t.key; })[0];
@@ -323,16 +391,19 @@
     if (nextEntry && !resumeEntry) html += '<span class="btn play" data-f data-top data-id="d-next" id="d-next">' + Icon.x('play') + ' ' + (last ? T.next + ' · ' : 'Redă · ') + HH.library.episodeLabel(nextEntry) + '</span>';
     if (main) html += '<span class="btn ' + (resumeEntry ? 'sec' : 'play') + '" data-f data-top data-id="d-start" id="d-start">' + (resumeEntry ? Icon.x('restart') + ' ' : Icon.x('play') + ' ') + T.fromStart + '</span><span class="btn sec" data-f data-top data-id="d-watched" id="d-watched">' + Icon.x('check') + ' ' + (progress[main.itemId] && progress[main.itemId].watched ? T.markUnwatched : T.markWatched) + '</span>';
     if (resumeEntry && !main) html += '<span class="btn sec" data-f data-top data-id="d-restart" id="d-restart">' + Icon.x('restart') + ' ' + T.fromStart + '</span>';
+    var inRow = HH.progress.continueWatching(progress, 50, function (id) { var x = lib.byItem[id]; return x ? x.titleKey : null; }).filter(function (r) { var x = lib.byItem[r.itemId]; return x && x.titleKey === t.key; })[0];
+    if (inRow) html += '<span class="btn ghost" data-f data-top data-id="d-hide" id="d-hide">' + Icon.x('hide') + ' ' + T.hideFromRow + '</span>';
     html += '<span class="btn ghost" data-f data-top data-id="d-correct" id="d-correct">' + Icon.x('edit') + ' ' + T.correct + '</span></div></div>';
     if (t.kind !== 'movie') {
       if (seasons.length > 1) html += '<div class="seasons">' + seasons.map(function (s) { return '<span class="btn' + (s.season === sel ? ' primary' : '') + '" data-f data-id="s-' + s.season + '" data-season="' + s.season + '">' + (s.season ? T.season + ' ' + s.season : 'Extra') + '</span>'; }).join('') + '</div>';
       var cur = seasons.filter(function (s) { return s.season === sel; })[0] || seasons[0];
       html += '<div class="episodes" data-grow="eps">' + growList('eps', 'detail', cur.entries, function (e) { return 'e-' + e.itemId; }, function (e) {
         var r = progress[e.itemId], em = Meta.episode(e), label = HH.library.episodeLabel(e);
-        var st = r ? (r.watched ? Icon.x('check') + ' ' + T.watched : Player.fmt(r.positionMs / 1000)) : '', pct = r && !r.watched && r.durationMs ? Math.round(100 * r.positionMs / r.durationMs) : 0;
-        return '<div class="ep" data-f data-vis="60" data-visb="220" data-id="e-' + e.itemId + '" data-ep="' + e.itemId + '"><div class="still">' + ph(label, t.key) + (em && em.still ? Meta.img(em.still) : '') + (pct ? bar(pct) : '') + '</div>' +
+        var st = r && !r.watched ? Player.fmt(r.positionMs / 1000) : '', pct = r && !r.watched && r.durationMs ? Math.round(100 * r.positionMs / r.durationMs) : 0;
+        return '<div class="ep-line"><div class="ep" data-f data-vis="60" data-visb="220" data-id="e-' + e.itemId + '" data-ep="' + e.itemId + '"><div class="still">' + ph(label, t.key) + (em && em.still ? Meta.img(em.still) : '') + (pct ? bar(pct) : '') + '</div>' +
           '<div class="body"><div class="t"><span class="n">' + esc(label) + '</span>' + esc(episodeName(e)) + '</div>' + (em && em.overview ? '<div class="d">' + esc(em.overview) + '</div>' : '') + '</div>' +
-          '<div class="s' + (r && r.watched ? ' ok' : '') + '">' + st + (e.dlna ? '' : ' ⚠') + '</div></div>';
+          '<div class="s' + (r && r.watched ? ' ok' : '') + '">' + st + (e.dlna ? '' : ' ⚠') + '</div></div>' +
+          '<span class="ep-mark' + (r && r.watched ? ' on' : '') + '" data-f data-vis="60" data-visb="220" data-id="k-' + e.itemId + '" data-mark="' + e.itemId + '" data-tip="' + (r && r.watched ? T.markUnwatched : T.markWatched) + '">' + Icon.x('check') + '</span></div>';
       }, 30) + '</div>';
     } else if (t.entries.length > 1) {
       html += '<div class="rowname">Versiuni</div><div class="episodes">' + t.entries.map(function (e) { return '<div class="ep" data-f data-id="e-' + e.itemId + '" data-ep="' + e.itemId + '"><div class="body"><div class="t">' + esc(e.fileName) + '</div></div></div>'; }).join('') + '</div>';
@@ -347,17 +418,22 @@
     if ((b = document.getElementById('d-next'))) b.onclick = function () { play(nextEntry, 'resume'); };
     if ((b = document.getElementById('d-start'))) b.onclick = function () { play(main, 'start'); };
     if ((b = document.getElementById('d-restart'))) b.onclick = function () { play(resumeEntry, 'start'); };
-    if ((b = document.getElementById('d-watched'))) b.onclick = function () {
-      var b = this;
-      var r = progress[main.itemId], s = new HH.progress.ProgressSession({ store: Data.store }, profile.profileId, main.itemId, main.durationMs || (r && r.durationMs) || 0);
-      if (b.busy) return; b.busy = true;
-      s.start().then(function () { return s.save(r && r.watched ? 'markUnwatched' : 'markWatched', r ? r.positionMs : 0); }).then(function () { return Data.progressFor(profile.profileId); })
-        .then(function (p) { progress = p; if (stack[stack.length - 1].name === 'detail' && !Player.isOpen()) { Nav.remember('detail'); render(true); } }, function (e) { b.busy = false; toast(T.offline + ': ' + e.message); });
-    };
+    function mark(e, event, btn) {
+      var r = progress[e.itemId], s = new HH.progress.ProgressSession({ store: Data.store }, profile.profileId, e.itemId, e.durationMs || (r && r.durationMs) || 0);
+      if (btn.busy) return; btn.busy = true;
+      s.start().then(function () { return s.save(event, r ? r.positionMs : 0); }).then(function () { return Data.progressFor(profile.profileId); })
+        .then(function (p) { progress = p; if (stack[stack.length - 1].name === 'detail' && !Player.isOpen()) { Nav.remember('detail'); render(true); } }, function (err) { btn.busy = false; toast(T.offline + ': ' + err.message); });
+    }
+    if ((b = document.getElementById('d-watched'))) b.onclick = function () { var r = progress[main.itemId]; mark(main, r && r.watched ? 'markUnwatched' : 'markWatched', this); };
     document.getElementById('d-correct').onclick = function () { go('correct', { itemId: (main || resumeEntry || t.entries[0]).itemId }); };
     bind('[data-season]', function (el) { stack[stack.length - 1].params.season = +el.dataset.season; Nav.remember('detail'); render(true); });
     var eps = screenEl.querySelector('.episodes');
-    if (eps) eps.onclick = function (ev) { var el = ev.target.closest && ev.target.closest('[data-ep]'), e = el && lib.byItem[el.dataset.ep]; if (e) play(e, 'resume'); };
+    if (eps) eps.onclick = function (ev) {
+      var mk = ev.target.closest && ev.target.closest('[data-mark]');
+      if (mk) { var me = lib.byItem[mk.dataset.mark], mr = progress[mk.dataset.mark]; if (me) mark(me, mr && mr.watched ? 'markUnwatched' : 'markWatched', mk); return; }
+      var el = ev.target.closest && ev.target.closest('[data-ep]'), e = el && lib.byItem[el.dataset.ep]; if (e) play(e, 'resume');
+    };
+    if ((b = document.getElementById('d-hide'))) b.onclick = function () { mark(lib.byItem[inRow.itemId], 'hide', this); };
   };
 
   SCREENS.correct = function (params) {

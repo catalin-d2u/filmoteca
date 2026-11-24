@@ -324,6 +324,83 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.evaluate(function () { window.__hhEmbedChunk = 0; });
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await page.waitForSelector('#player.hidden', { state: 'attached' });
+    // ---- 0.3.9: edit and delete a profile, mark episodes, hide from Continue watching, search by itself, EXTEND reminder ----
+    var checker = new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('checker039'));
+    await page.evaluate(function () { App.go('profiles'); }); await page.waitForSelector('#p-new');
+    await newProfile('Musafir');
+    var guest = (await page.evaluate(function () { return Data.lsGet('hh.profiles', []); })).filter(function (p) { return p.name === 'Musafir'; })[0];
+    await page.click('#b-manage'); await page.waitForSelector('.who.manage');
+    var pencils = await page.$$eval('.who.manage .profile .edit-ov', function (l) { return l.length; }), newInManage = await page.$$eval('.who.manage #p-new', function (l) { return l.length; });
+    await page.click('[data-pid="' + B.profileId + '"]'); await page.waitForSelector('#np-del');
+    var prefilled = await page.inputValue('#np-name');
+    await page.fill('#np-name', 'Bogdan B'); await page.click('[data-av="robot"]'); await page.click('[data-col="#8e4ec6"]'); await page.click('#np-ok');
+    await page.waitForSelector('.who.manage .profile:has-text("Bogdan B")');
+    var recB = await checker.get('profiles', B.profileId);
+    step('profiles: "Gestionează profilurile" puts a pencil on each face; a profile is renamed and gets another face and colour, on the stick',
+      pencils >= 3 && newInManage === 0 && prefilled === 'Bogdan' && recB && recB.name === 'Bogdan B' && recB.avatar === 'robot' && recB.color === '#8e4ec6' && recB.profileId === B.profileId,
+      pencils + ' pencils; stick: ' + (recB && [recB.name, recB.avatar, recB.color].join(' ')));
+    await page.click('[data-pid="' + guest.profileId + '"]'); await page.waitForSelector('#np-del');
+    await page.evaluate(function () { Nav.focus(document.getElementById('np-del')); }); await page.keyboard.press('Enter'); await page.waitForSelector('#dp-del');   // the remote, so the focus is the screen's own
+    var safeFocus = await page.evaluate(function () { return Nav.current() && Nav.current().id; });
+    await page.click('#dp-del');
+    await page.waitForFunction(function (pid) { return document.querySelector('.who.manage') && !document.querySelector('[data-pid="' + pid + '"]'); }, guest.profileId, { timeout: 15000 });
+    var recG = await checker.get('profiles', guest.profileId), listed = (await new core.profiles.ProfileStore(checker).list()).map(function (p) { return p.name; });
+    step('profiles: deleting asks first with "Păstrează" focused; the profile leaves every device and its record stays on the stick',
+      safeFocus === 'dp-keep' && recG && recG.deleted === true && listed.indexOf('Musafir') < 0 && listed.indexOf('Bogdan B') >= 0, 'focus ' + safeFocus + '; listed: ' + listed.join(', '));
+    await page.click('#b-done'); await page.waitForSelector('#b-manage');
+    // marks on an episode (profile Ana)
+    await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
+    var series = await page.evaluate(function () { var l = Data.lib(); return Object.keys(l.titles).filter(function (k) { var t = l.titles[k]; return t.kind !== 'movie' && t.entries.length >= 3; })[0]; });
+    await page.evaluate(function (k) { App.go('detail', { key: k }); }, series); await page.waitForSelector('[data-mark]');
+    var target = await page.evaluate(function () { var m = Array.prototype.filter.call(document.querySelectorAll('[data-mark]'), function (x) { return !x.classList.contains('on'); })[0]; return m && m.dataset.mark; });
+    await page.click('[data-mark="' + target + '"]');
+    await page.waitForSelector('[data-mark="' + target + '"].on', { timeout: 15000 });
+    var seen1 = await checker.get(core.progress.collectionFor(A.profileId), target);
+    await page.click('[data-mark="' + target + '"]');
+    await page.waitForFunction(function (id) { var m = document.querySelector('[data-mark="' + id + '"]'); return m && !m.classList.contains('on'); }, target, { timeout: 15000 });
+    var seen2 = await checker.get(core.progress.collectionFor(A.profileId), target);
+    step('episodes: the round button marks an episode as seen and again as not seen, saved on the stick', seen1 && seen1.watched === true && seen2 && seen2.watched === false,
+      target + ': ' + (seen1 && seen1.event) + ' → ' + (seen2 && seen2.event));
+    // "Scoate din Continuă": a half-watched episode of that series, then the button on its page
+    var half = await page.evaluate(function (k) { return Data.lib().titles[k].entries[1].itemId; }, series);
+    var hs = new core.progress.ProgressSession({ store: tvStore }, A.profileId, half, 1400000); await hs.start(); await hs.pause(400000);
+    await page.evaluate(function () { App.back(); }); await page.waitForSelector('#b-scan');
+    await page.evaluate(function () { document.getElementById('b-prof').click(); }); await page.waitForSelector('#p-new');
+    await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
+    var inRowBefore = await page.$$eval('[data-grow="cw"] [data-item="' + half + '"], [data-grow="cw"] [data-id="cw:' + half + '"]', function (l) { return l.length; });
+    await page.evaluate(function (k) { App.go('detail', { key: k }); }, series); await page.waitForSelector('#d-hide', { timeout: 15000 });
+    await page.click('#d-hide');
+    await page.waitForFunction(function () { return !document.getElementById('d-hide'); }, null, { timeout: 15000 });
+    var hid = await checker.get(core.progress.collectionFor(A.profileId), half);
+    await page.evaluate(function () { App.back(); }); await page.waitForSelector('#b-scan');
+    var inRowAfter = await page.$$eval('[data-id="cw:' + half + '"]', function (l) { return l.length; });
+    var stillResumes = await page.evaluate(function (k) { App.go('detail', { key: k }); return !!document.getElementById('d-resume'); }, series);
+    step('Continue watching: "Scoate din Continuă" takes the series out of the row and keeps its spot',
+      inRowBefore === 1 && hid && hid.hidden === true && hid.positionMs === 400000 && inRowAfter === 0 && stillResumes, 'in row ' + inRowBefore + ' → ' + inRowAfter + ', record hidden=' + (hid && hid.hidden) + ' at ' + (hid && hid.positionMs));
+    await page.evaluate(function () { App.back(); }); await page.waitForSelector('#b-scan');
+    // searching by itself when the last scan is older than 6 hours
+    var oldAt = new Date(Date.now() - 7 * 3600e3).toISOString();
+    await page.evaluate(function () {   // the label can come and go between two looks, so the page notes it as it appears
+      window.__busy = 0; window.__busyObs = new MutationObserver(function () { var b = document.querySelector('.tb-busy'); if (b && /Caut episoade noi/.test(b.textContent)) window.__busy++; });
+      window.__busyObs.observe(document.body, { childList: true, subtree: true });
+    });
+    await page.evaluate(function (t) { var c = Data.cache(); c.scannedAt = t; Data.lsSet('hh.library', c); App.go('detail', { key: Object.keys(Data.lib().titles)[0] }); App.back(); }, oldAt);
+    await page.waitForFunction(function (t) { return Data.cache().scannedAt !== t; }, oldAt, { timeout: 120000 });
+    var busySeen = await page.evaluate(function () { return window.__busy > 0; });
+    var after = await page.evaluate(function () { return { n: Data.cache().files.length, label: document.querySelector('#b-scan .lbl').textContent }; });
+    await page.evaluate(function () { App.go('detail', { key: Object.keys(Data.lib().titles)[0] }); App.back(); });
+    await page.evaluate(function () { window.__busy = 0; }); await page.waitForTimeout(3000);
+    var again = await page.evaluate(function () { window.__busyObs.disconnect(); return window.__busy > 0; });
+    step('library: the home looks for new episodes by itself when the last scan is over 6 hours old, quietly, and not again right after',
+      busySeen && after.n === counts.files && after.label === 'Rescanează' && !again, 'shown ' + busySeen + ', ' + after.n + ' files, button "' + after.label + '", again ' + again);
+    // the monthly Developer Mode reminder
+    await page.evaluate(function () { Data.settings.extendAt = Date.now() - 31 * 864e5; Data.saveSettings(); document.getElementById('b-prof').click(); });
+    await page.waitForSelector('.who-note');
+    await page.click('#b-ext-ok'); await page.waitForFunction(function () { return !document.querySelector('.who-note'); });
+    var ext = await page.evaluate(function () { return Date.now() - Data.settings.extendAt; });
+    await page.evaluate(function () { App.go('diag'); App.back(); });
+    var noteAgain = await page.$$eval('.who-note', function (l) { return l.length; });
+    step('Developer Mode: after 30 days the profile screen reminds to press EXTEND; "Am apăsat EXTEND" puts it away for another 30 days', ext >= 0 && ext < 60000 && noteAgain === 0, 'reset ' + ext + ' ms ago');
     // ---- old-session late update from the browser is refused ----
     await page.evaluate(function () { /* nothing */ });
     // ---- diagnostics: write probe across two "devices" ----

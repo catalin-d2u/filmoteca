@@ -18,10 +18,17 @@
     return this.s.put('profiles', id, { profileId: id, name: name, avatar: A.resolve(avatar), color: COLORS.indexOf(color) >= 0 ? color : COLORS[0], createdAt: new Date().toISOString() })
       .then(function (r) { return r.record; });
   };
+  /* Changes over the profile as it is on the stick now (another device may have changed it since this one read it). */
   ProfileStore.prototype.update = function (profile, changes) {
-    var b = {}; for (var k in profile) if (['profileId', 'name', 'avatar', 'color', 'createdAt', 'prefs'].indexOf(k) >= 0) b[k] = profile[k];
-    for (var c in changes) b[c] = changes[c];
-    return this.s.put('profiles', profile.profileId, b).then(function (r) { return r.record; });
+    var self = this;
+    return this.s.get('profiles', profile.profileId).then(function (cur) {
+      var src = cur || profile, b = {};
+      for (var k in src) if (['profileId', 'name', 'avatar', 'color', 'createdAt', 'prefs', 'deleted'].indexOf(k) >= 0) b[k] = src[k];
+      for (var c in changes) b[c] = changes[c];
+      if (b.name !== undefined) { b.name = String(b.name || '').trim().slice(0, 40); if (!b.name) throw new Error('name required'); }
+      if (changes.avatar !== undefined) b.avatar = A.resolve(changes.avatar);
+      return self.s.put('profiles', profile.profileId, b).then(function (r) { return r.record; });
+    });
   };
   ProfileStore.prototype.remove = function (profile) { return this.update(profile, { deleted: true }); };
   /* A face and a colour no profile has yet, so a new profile does not look like an existing one; when all are taken,
