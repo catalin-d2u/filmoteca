@@ -4,7 +4,6 @@
   var HH = window.HH, S = Data.settings, screenEl = document.getElementById('screen');
   var stack = [], profile = null, progress = {}, profilesCache = Data.lsGet('hh.profiles', []).filter(function (p) { return p && typeof p.profileId === 'string'; }), homeRedraw = null, scanning = false;
   var COLL = window.Intl && Intl.Collator ? new Intl.Collator('ro') : { compare: function (a, b) { return a < b ? -1 : a > b ? 1 : 0; } };
-  var AV = { fox: '🦊', owl: '🦉', cat: '🐱', panda: '🐼', robot: '🤖', rocket: '🚀', star: '⭐', wave: '🌊', leaf: '🍃', moon: '🌙' };
 
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
   function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
@@ -173,7 +172,7 @@
   SCREENS.profiles = function () {
     function draw(list) {
       screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="who-main"><h1 class="who-title">' + T.whoIsWatching + '</h1><div class="profiles">' +
-        list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === S.lastProfileId ? ' data-first' : '') + '><div class="avatar" style="' + tileBg(p.color) + '"><span>' + (AV[p.avatar] || '🙂') + '</span></div><div class="pname">' + esc(p.name) + '</div></div>'; }).join('') +
+        list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === S.lastProfileId ? ' data-first' : '') + '><div class="avatar" style="' + tileBg(p.color) + '">' + HH.avatars.svg(p.avatar) + '</div><div class="pname">' + esc(p.name) + '</div></div>'; }).join('') +
         '<div class="profile add" data-f data-id="p-new" id="p-new"><div class="avatar"><span class="plus"></span></div><div class="pname">' + T.addProfile + '</div></div></div>' +
         '<div class="who-actions"><span class="obtn" data-f id="b-setup">' + T.settings + '</span><span class="obtn" data-f id="b-diag">' + T.diagnostics + '</span></div>' +
         (Data.pendingCount() ? '<div class="muted who-wait">' + T.waiting + '</div>' : '') + '</div></div>';
@@ -186,18 +185,18 @@
     if (S.share) Data.profiles.list().then(function (l) { profilesCache = l; Data.lsSet('hh.profiles', l); var top = stack[stack.length - 1]; if (top.name === 'profiles' && !Player.isOpen()) { Nav.remember('profiles'); draw(l); Nav.restore('profiles'); } }, function (e) { Diag.log('warn', 'profiles offline: ' + e.message); toast(T.offline); });
   };
   SCREENS.newProfile = function () {
-    var avatar = 'fox', color = HH.profiles.COLORS[profilesCache.length % HH.profiles.COLORS.length];
+    var pick = HH.profiles.suggest(profilesCache), avatar = pick.avatar, color = pick.color;   // a face and colour nobody has yet
     screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="addp"><h1 class="who-title">' + T.addProfileTitle + '</h1><p class="addp-sub">' + T.addProfileSub + '</p>' +
-      '<div class="addp-row"><div class="avatar big" id="np-preview"><span></span></div><div class="addp-fields">' +
+      '<div class="addp-row"><div class="avatar big" id="np-preview"></div><div class="addp-fields">' +
       '<input class="input addp-name" data-f id="np-name" maxlength="40" placeholder="' + T.name + '">' +
       '<div class="addp-label">' + T.avatar + '</div><div class="addp-avs">' +
-      HH.profiles.AVATARS.map(function (a) { return '<span class="addp-av" data-f data-av="' + a + '">' + AV[a] + '</span>'; }).join('') + '</div>' +
+      HH.avatars.IDS.map(function (a) { return '<span class="addp-av" data-f data-av="' + a + '">' + HH.avatars.svg(a) + '</span>'; }).join('') + '</div>' +
       '<div class="addp-label">' + T.color + '</div><div class="addp-cols">' +
       HH.profiles.COLORS.map(function (c) { return '<span class="addp-col" data-f data-col="' + c + '" style="background:' + c + '"></span>'; }).join('') + '</div></div></div>' +
       '<div class="who-actions left"><span class="obtn solid" data-f id="np-ok">' + T.create + '</span><span class="obtn" data-f id="np-cancel">' + T.cancel + '</span></div></div></div>';
     function paint() {
-      var pv = document.getElementById('np-preview'); pv.setAttribute('style', tileBg(color)); pv.firstChild.textContent = AV[avatar];
-      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('sel', x.dataset.av === avatar); });
+      var pv = document.getElementById('np-preview'); pv.setAttribute('style', tileBg(color)); pv.innerHTML = HH.avatars.svg(avatar);
+      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('sel', x.dataset.av === avatar); x.setAttribute('style', tileBg(color)); });
       Array.prototype.forEach.call(screenEl.querySelectorAll('[data-col]'), function (x) { x.classList.toggle('sel', x.dataset.col === color); });
     }
     paint();
@@ -244,7 +243,7 @@
         menu.map(function (k) { return '<span class="tb-item' + (k[0] === 'home' ? ' on' : '') + '" data-f data-edge data-id="m-' + k[0] + '" data-menu="' + k[0] + '">' + esc(k[1]) + '</span>'; }).join('') +
         '</div></div><div class="tb-right">' + (Meta.busy() ? '<span class="tb-busy">Imagini…</span>' : '') +
         '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' +
-        '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof" title="' + esc(profile.name) + '"><span class="tb-av" style="' + tileBg(profile.color) + '">' + (AV[profile.avatar] || '🙂') + '</span></span>' +
+        '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof"><span class="tb-av" style="' + tileBg(profile.color) + '">' + HH.avatars.svg(profile.avatar) + '</span><span class="tb-name">' + esc(profile.name) + '</span></span>' +
         '</div></div></div>';
       screenEl.innerHTML = html;
       var sc = document.getElementById('home-scroll'), homeEl = screenEl.firstChild;

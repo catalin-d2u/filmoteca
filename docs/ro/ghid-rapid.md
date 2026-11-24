@@ -106,12 +106,12 @@ Calea LG este trimiterea aplicației prin **LG Seller Lounge** (seller.lgappstv.
 
 ## 6. Instalarea aplicației pe televizoare
 
-`.ipk`-ul este deja construit: `com.household.player_0.3.7_all.ipk` **[verificat: împachetare]**. Îl poți instala direct:
+`.ipk`-ul este deja construit: `com.household.player_0.3.8_all.ipk` **[verificat: împachetare]**. Îl poți instala direct:
 
 ```powershell
-ares-install --device tv-oled .\com.household.player_0.3.7_all.ipk
+ares-install --device tv-oled .\com.household.player_0.3.8_all.ipk
 ares-launch  --device tv-oled com.household.player
-ares-install --device tv-qned .\com.household.player_0.3.7_all.ipk
+ares-install --device tv-qned .\com.household.player_0.3.8_all.ipk
 ```
 
 Sau îl reconstruiești din sursă și îl instalezi într-un singur pas:
@@ -127,7 +127,7 @@ Aplicația apare ca **Filmoteca**. Odată instalată, merge **fără laptop** ș
 1. Ecranul **Configurare** se deschide singur. **Caută automat** găsește serverul DLNA al routerului. Dacă nu îl găsește, scrie URL-ul descrierii din raportul probei.
 2. **Folder partajat**: protocol SMB, *Adresa routerului*, *Nume partajare / volum* (ex. `sda1`), utilizatorul și parola contului cu scriere. Completează și *Numele acestui televizor* (ex. „LG OLED sufragerie”).
 3. **Testează accesul**, apoi **Salvează**. Televizorul scrie adresa DLNA în `HouseholdPlayer\config\dlna`, ca iPhone-ul și iPad-ul să o preia singure.
-4. **Profil nou** → nume și avatar. Apoi **Rescanează** (sus în dreapta).
+4. **Profil nou** → nume, față și culoare. Apoi **Rescanează** (sus în dreapta).
 
 Telecomanda: săgețile mută selecția, **OK** alege, **Înapoi** revine. În player, ca la Netflix: orice săgeată aduce bara de progres; **stânga/dreapta** derulează (ținut apăsat, tot mai repede), **OK** pune pauză sau pornește, **jos** duce la butoane (subtitrări, audio, de la început, episodul următor), iar **⏪/⏩** sar 30 s.
 

@@ -50,7 +50,8 @@ Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
 
 ## Ecranul principal
 
-- **Cine se uită?** arată profilurile ca pătrate mari; atingi unul ca să intri. **Profil nou** deschide **Adaugă profil**, unde alegi numele, animalul și culoarea (de la 0.3.6).
+- **Cine se uită?** arată profilurile ca pătrate mari; atingi unul ca să intri. **Profil nou** deschide **Adaugă profil**, unde alegi numele, fața și culoarea; ți se propune o față și o culoare pe care nu le are alt profil.
+- Avatarele sunt aceleași fețe desenate ca pe televizor (de la 0.3.8); profilurile vechi primesc singure fața potrivită animalului lor. Sus în dreapta pe ecranul principal vezi fața și numele profilului ales; atingi acolo pentru **Schimbă profilul** și celelalte opțiuni.
 - **Continuă vizionarea** arată un singur episod pentru fiecare serial: cel la care te-ai uitat ultima dată. Celelalte episoade începute le vezi pe pagina serialului, cu „oprit la” minutul la care ai rămas (de la 0.3.6).
 - Pe imaginea mare și pe pagina titlului apar anii (la seriale, de la primul la ultimul an, sau „prezent” dacă încă rulează) și nota IMDb, de exemplu „2004–2012 • ★ 8,2 IMDb” (de la 0.3.7). Nota vine din fișierul public de note al IMDb, descărcat întreg o dată pe săptămână (cam 8 MB), așa că IMDb nu află ce titluri ai; notele se păstrează pe stick pentru toate dispozitivele.
 - Pe pagina titlului, **De la început** ocupă tot rândul, iar **Corectează titlul** e creionul mic din dreapta sus (de la 0.3.7).

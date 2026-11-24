@@ -64,6 +64,7 @@ final class SelfTest: ObservableObject {
         await check("play after pause does not wait for a slow stick") { await self.playDoesNotWait() }
         await check("skip intro tapped: the button goes away, more taps do nothing, going back brings it again") { await self.skipIntroOnce() }
         await check("IMDb: ratings file unpacked on the phone, shared record read from the stick, 0.3.6 lookups still read") { await self.ratingsAndOldLookups() }
+        await check("profile faces: every face is in the app, old animal ids draw their face, a new profile gets an unused one") { self.avatarFaces() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
 
@@ -121,6 +122,16 @@ final class SelfTest: ObservableObject {
     func pendingKeys() -> [String] { Array((UserDefaults.standard.dictionary(forKey: "hh.pending") ?? [:]).keys) }
 
     // MARK: settings and input
+    func avatarFaces() -> String? {
+        for id in Avatars.ids {
+            guard let img = UIImage(named: "Avatar-" + id) else { return "no drawing for \(id)" }
+            if img.size.width * img.scale < 300 { return "drawing for \(id) is only \(img.size.width * img.scale) px" }
+        }
+        for old in Avatars.legacy.keys where UIImage(named: "Avatar-" + Avatars.resolve(old)) == nil { return "old id \(old) draws nothing" }
+        let pick = Avatars.suggest([["avatar": "fox", "color": Avatars.colors[0]], ["avatar": "cat", "color": Avatars.colors[1]]])
+        if pick.avatar != "grin" || pick.color != Avatars.colors[2] { return "suggested \(pick)" }
+        return nil
+    }
     func damagedSettings() async -> String? {
         let d = UserDefaults.standard
         d.set("junk", forKey: "hh.share"); d.set(Data([0xFF, 0x00, 0x7B]), forKey: "hh.library"); d.set(42, forKey: "hh.dlna")

@@ -88,12 +88,20 @@ struct HomeView: View {
                 Button { showSettings = true } label: { Label("Setări", systemImage: "gearshape") }
                 Button { showDiagnostics = true } label: { Label("Diagnostic", systemImage: "stethoscope") }
             } label: {
-                Text(avatarEmoji[model.profile?["avatar"] as? String ?? ""] ?? "🙂")
-                    .font(.system(size: 20))
-                    .frame(width: 38, height: 38)
-                    .background(color(model.profile?["color"] as? String), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.28), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+                // the face and the name, so it is clear whose list this is
+                HStack(spacing: 8) {
+                    AvatarSquare(face: model.profile?["avatar"] as? String, tint: color(model.profile?["color"] as? String), size: 30)
+                    Text(model.profile?["name"] as? String ?? "").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        .lineLimit(1).frame(maxWidth: 130, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.leading, 4).padding(.trailing, 12).frame(height: 38)
+                .background {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.ultraThinMaterial)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.45))).environment(\.colorScheme, .dark)
+                }
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+                .accessibilityLabel("Profil: \(model.profile?["name"] as? String ?? "")")
             }
         }
         .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 14)

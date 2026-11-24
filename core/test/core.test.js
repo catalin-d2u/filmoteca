@@ -81,10 +81,31 @@ test('profile isolation: progress collections are per profile', function () {
 test('profiles: create, list, rename, delete', function () {
   var share = new MemShare(), st = new core.store.Store(share.view('x'), '/HP', new core.store.Hlc('tv')), ps = new core.profiles.ProfileStore(st);
   var p1;
-  return ps.create('Cătălin', 'owl').then(function (p) { p1 = p; return ps.create('Ana', 'cat'); })
+  return ps.create('Cătălin', 'owl').then(function (p) { p1 = p; assert.strictEqual(p.avatar, 'glasses'); assert.strictEqual(p.color, core.profiles.COLORS[0]); return ps.create('Ana', 'cat', '#3e63dd'); })
+    .then(function (p) { assert.strictEqual(p.avatar, 'cat'); assert.strictEqual(p.color, '#3e63dd'); })
     .then(function () { return ps.update(p1, { name: 'Tata' }); }).then(function () { return ps.list(); })
     .then(function (l) { assert.deepStrictEqual(l.map(function (p) { return p.name; }).sort(), ['Ana', 'Tata']); return ps.remove(l[0]); })
     .then(function () { return ps.list(); }).then(function (l) { assert.strictEqual(l.length, 1); });
+});
+test('avatars: faces, old animal ids, a new profile gets an unused face and colour', function () {
+  var A = core.avatars, P = core.profiles;
+  assert.strictEqual(A.IDS.length, 12); assert.deepStrictEqual(P.AVATARS, A.IDS);
+  A.IDS.forEach(function (id) {
+    assert.strictEqual(A.resolve(id), id); assert.ok(A.NAMES[id], id);
+    var svg = A.svg(id, 'x'), stack = [], tags = svg.match(/<[^>]*>/g);   // well-formed: every tag closed, one <svg> around the drawing
+    tags.forEach(function (t) { if (/^<\//.test(t)) assert.strictEqual(stack.pop(), t.slice(2, -1), id); else if (!/\/>$/.test(t)) stack.push(t.match(/^<(\w+)/)[1]); });
+    assert.deepStrictEqual(stack, []); assert.ok(/^<svg viewBox="0 0 100 100" class="x"/.test(svg) && /<\/svg>$/.test(svg) && tags.length > 4, id);
+    assert.ok(!/NaN|undefined/.test(svg), id);
+  });
+  assert.deepStrictEqual(['fox', 'owl', 'cat', 'panda', 'robot', 'rocket', 'star', 'wave', 'leaf', 'moon'].map(A.resolve),
+    ['smile', 'glasses', 'cat', 'bear', 'robot', 'cool', 'stars', 'grin', 'wink', 'sleepy']);
+  ['', null, undefined, 'toString', '__proto__', '<b>', 'hasOwnProperty'].forEach(function (x) { assert.strictEqual(A.resolve(x), 'smile', String(x)); });
+  assert.strictEqual(A.svg('<script>'), A.svg('smile'));
+  assert.deepStrictEqual(P.suggest([]), { avatar: 'smile', color: P.COLORS[0] });
+  assert.deepStrictEqual(P.suggest([{ avatar: 'fox', color: P.COLORS[0] }, { avatar: 'grin', color: P.COLORS[2] }, { avatar: 'wink', color: P.COLORS[1], deleted: true }, null]),
+    { avatar: 'wink', color: P.COLORS[1] }, 'the old fox is the smile; a deleted profile frees its face');
+  var all = A.IDS.map(function (id, i) { return { avatar: id, color: P.COLORS[i % P.COLORS.length] }; }).concat([{ avatar: 'smile', color: P.COLORS[4] }]);
+  assert.deepStrictEqual(P.suggest(all), { avatar: 'grin', color: P.COLORS[5] }, 'all taken: the one used least');
 });
 
 // ---------- naming ----------

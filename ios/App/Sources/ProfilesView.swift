@@ -35,7 +35,7 @@ struct ProfilePickerView: View {
                             ForEach(model.profiles.map { ProfileItem(record: $0) }) { item in
                                 let p = item.record
                                 Button { Task { await model.select(p) } } label: {
-                                    ProfileTile(emoji: avatarEmoji[p["avatar"] as? String ?? ""] ?? "🙂", tint: color(p["color"] as? String), name: p["name"] as? String ?? "", size: l.tile)
+                                    ProfileTile(face: p["avatar"] as? String, tint: color(p["color"] as? String), name: p["name"] as? String ?? "", size: l.tile)
                                 }
                                 .buttonStyle(ProfileButtonStyle())
                             }
@@ -85,31 +85,31 @@ struct ProfilePickerView: View {
 enum ProfileScreen {
     static let bg = Color(white: 0.08)
     static let grey = Color(white: 0.55)
-    /// Same order as the TV (core/src/profiles.js), so a new profile gets the same colour on every device.
-    static let avatars = ["fox", "owl", "cat", "panda", "robot", "rocket", "star", "wave", "leaf", "moon"]
-    static let colors = ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#3e63dd", "#8e4ec6", "#d6409f"]
 }
 
-/// A square avatar: the profile's colour with a soft light from the top left, the animal in the middle.
+/// A square avatar: the profile's colour with a soft light from the top left, the drawn face on top (the same drawing
+/// as on the TV, from tools/make-avatars.js). Old animal ids get their matching face.
 struct AvatarSquare: View {
-    let emoji: String, tint: Color, size: CGFloat
+    let face: String?, tint: Color, size: CGFloat
     var body: some View {
+        let r = max(5, size * 0.07)
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.07, style: .continuous).fill(tint)
-            RoundedRectangle(cornerRadius: size * 0.07, style: .continuous)
+            RoundedRectangle(cornerRadius: r, style: .continuous).fill(tint)
+            RoundedRectangle(cornerRadius: r, style: .continuous)
                 .fill(LinearGradient(stops: [.init(color: .white.opacity(0.22), location: 0), .init(color: .clear, location: 0.45), .init(color: .black.opacity(0.3), location: 1)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-            Text(emoji).font(.system(size: size * 0.62))
+            Image("Avatar-" + Avatars.resolve(face)).resizable().interpolation(.high).scaledToFit()
         }
         .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
 struct ProfileTile: View {
-    let emoji: String, tint: Color, name: String, size: CGFloat
+    let face: String?, tint: Color, name: String, size: CGFloat
     var body: some View {
         VStack(spacing: 10) {
-            AvatarSquare(emoji: emoji, tint: tint, size: size)
+            AvatarSquare(face: face, tint: tint, size: size)
             Text(name).font(.system(size: size > 130 ? 19 : 16)).lineLimit(1).frame(maxWidth: size)
         }
     }
@@ -206,12 +206,14 @@ struct NewProfileView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) var dismiss
     @State var name = ""
-    @State var avatar = "fox"
+    @State var face: String? = nil
     @State var colorHex: String? = nil
     @State var saving = false
     @State var error: String? = nil
     @FocusState var nameFocused: Bool
-    var chosenColor: String { colorHex ?? ProfileScreen.colors[model.profiles.count % ProfileScreen.colors.count] }
+    /// Until one is picked: a face and a colour no profile has yet (Avatars.suggest, as on the TV).
+    var chosenFace: String { face ?? Avatars.suggest(model.profiles).avatar }
+    var chosenColor: String { colorHex ?? Avatars.suggest(model.profiles).color }
     var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -221,8 +223,8 @@ struct NewProfileView: View {
                 Text("Adaugă un profil pentru altcineva care se uită.").font(.subheadline).foregroundStyle(ProfileScreen.grey).padding(.top, 6)
                 Rectangle().fill(Color(white: 0.2)).frame(height: 1).padding(.vertical, 22)
                 HStack(alignment: .top, spacing: 18) {
-                    AvatarSquare(emoji: avatarEmoji[avatar] ?? "🙂", tint: color(chosenColor), size: 96)
-                        .animation(.easeOut(duration: 0.2), value: avatar)
+                    AvatarSquare(face: chosenFace, tint: color(chosenColor), size: 96)
+                        .animation(.easeOut(duration: 0.2), value: chosenFace)
                     TextField("", text: $name, prompt: Text("Nume").foregroundColor(Color(white: 0.8)))
                         .font(.title3).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 12)
                         .background(Color(white: 0.4))
@@ -230,20 +232,20 @@ struct NewProfileView: View {
                         .focused($nameFocused).submitLabel(.done).textInputAutocapitalization(.words)
                 }
                 label("Avatar")
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(52), spacing: 10), count: 5), alignment: .leading, spacing: 10) {   // two even rows of five
-                    ForEach(ProfileScreen.avatars, id: \.self) { a in
-                        Button { avatar = a } label: {
-                            Text(avatarEmoji[a] ?? "🙂").font(.system(size: 30)).frame(width: 52, height: 52)
-                                .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(a == avatar ? Color.white : Color.clear, lineWidth: 2.5))
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(46), spacing: 9), count: 6), alignment: .leading, spacing: 9) {   // two even rows of six
+                    ForEach(Avatars.ids, id: \.self) { a in
+                        Button { face = a } label: {
+                            AvatarSquare(face: a, tint: color(chosenColor), size: 46)
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(a == chosenFace ? Color.white : Color.clear, lineWidth: 2.5).padding(-3))
                         }
                         .buttonStyle(CardButtonStyle())
-                        .accessibilityLabel(a)
+                        .accessibilityLabel(Avatars.names[a] ?? a)
+                        .accessibilityAddTraits(a == chosenFace ? .isSelected : [])
                     }
                 }
                 label("Culoare")
                 HStack(spacing: 12) {
-                    ForEach(ProfileScreen.colors, id: \.self) { c in
+                    ForEach(Avatars.colors, id: \.self) { c in
                         Button { colorHex = c } label: {
                             Circle().fill(color(c)).frame(width: 34, height: 34)
                                 .overlay(Circle().stroke(c == chosenColor ? Color.white : Color.clear, lineWidth: 2.5).padding(-4))
@@ -264,7 +266,7 @@ struct NewProfileView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(ProfileScreen.bg.ignoresSafeArea())
         .presentationBackground(ProfileScreen.bg)
-        .onAppear { if AppModel.isDemo { name = "Maria"; avatar = "moon"; colorHex = "#8e4ec6" } }
+        .onAppear { if AppModel.isDemo { name = "Maria"; face = "sleepy"; colorHex = "#8e4ec6" } }
     }
     func label(_ t: String) -> some View {
         Text(t).font(.caption).tracking(2.5).textCase(.uppercase).foregroundStyle(ProfileScreen.grey).padding(.top, 22).padding(.bottom, 10)
@@ -272,7 +274,7 @@ struct NewProfileView: View {
     func create() async {
         guard !trimmed.isEmpty, !saving else { return }
         saving = true; error = nil
-        do { try await model.createProfile(name: trimmed, avatar: avatar, color: chosenColor); dismiss() }
+        do { try await model.createProfile(name: trimmed, avatar: chosenFace, color: chosenColor); dismiss() }
         catch { self.error = "Nu s-a putut salva pe stick: \(Redact.redact(error.localizedDescription))"; saving = false }
     }
 }

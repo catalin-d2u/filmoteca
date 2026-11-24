@@ -57,11 +57,13 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.evaluate(function (port) { Data.settings.share.port = port; Data.saveSettings(); }, cfg.port);
     await page.screenshot({ path: path.join(shots, '01-profiles-empty.png') });
     // ---- profiles ----
-    async function newProfile(name) { await page.click('#p-new'); await page.fill('#np-name', name); await page.click('[data-av="owl"]'); await page.click('#np-ok'); await page.waitForSelector('.profile:has-text("' + name + '")'); }
-    await newProfile('Ana'); await newProfile('Bogdan');
+    async function newProfile(name, face) { await page.click('#p-new'); await page.fill('#np-name', name); if (face) await page.click('[data-av="' + face + '"]'); await page.click('#np-ok'); await page.waitForSelector('.profile:has-text("' + name + '")'); }
+    await newProfile('Ana', 'glasses'); await newProfile('Bogdan');   // Bogdan keeps the face and colour the screen offers
     var pa = await page.evaluate(function () { return Data.lsGet('hh.profiles', []); });
-    step('profiles: two profiles created and stored on the share', pa.length >= 2, pa.map(function (p) { return p.name; }).join(', '));
     var A = pa.filter(function (p) { return p.name === 'Ana'; })[0], B = pa.filter(function (p) { return p.name === 'Bogdan'; })[0];
+    var faces = await page.$$eval('.who .profile[data-pid] .avatar svg', function (l) { return l.length; });
+    step('profiles: two profiles created and stored on the share, each with its own drawn face and colour', pa.length >= 2 && A && B && A.avatar === 'glasses' && B.avatar !== A.avatar && B.color !== A.color && faces === pa.length,
+      pa.map(function (p) { return p.name + ' ' + p.avatar + ' ' + p.color; }).join(', ') + '; ' + faces + ' faces drawn');
     await page.screenshot({ path: path.join(shots, '02-profiles.png') });
     // remote control: arrow to "Ana" and press OK
     await page.keyboard.press('Home');
@@ -71,7 +73,8 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     focused = await page.evaluate(function () { return Nav.current().textContent; });
     await page.keyboard.press('Enter');
     await page.waitForSelector('#b-scan');
-    step('remote: OK on focused profile opens home', /Ana/.test(focused), 'focused "' + focused.trim() + '"');
+    var topName = await page.textContent('#b-prof .tb-name'), topFace = await page.$$eval('#b-prof .tb-av svg', function (l) { return l.length; });
+    step('remote: OK on focused profile opens home, with its face and name at the top right', /Ana/.test(focused) && topName === 'Ana' && topFace === 1, 'focused "' + focused.trim() + '", top: "' + topName + '"');
     // ---- scan ----
     await page.click('#b-scan');
     await page.waitForFunction(function () { return Data.cache().scannedAt; }, null, { timeout: 120000 });

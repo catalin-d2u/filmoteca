@@ -95,7 +95,6 @@ struct SetupView: View {
     }
 }
 
-let avatarEmoji = ["fox": "🦊", "owl": "🦉", "cat": "🐱", "panda": "🐼", "robot": "🤖", "rocket": "🚀", "star": "⭐", "wave": "🌊", "leaf": "🍃", "moon": "🌙"]
 func color(_ hex: String?) -> Color {
     guard let h = hex, h.count == 7, let v = Int(h.dropFirst(), radix: 16) else { return .gray }
     return Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
