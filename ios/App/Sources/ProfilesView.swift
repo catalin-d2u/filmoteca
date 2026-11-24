@@ -7,6 +7,9 @@ struct ProfilePickerView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.horizontalSizeClass) var sizeClass
     @State var creating = false
+    /// "Gestionează profilurile": a pencil on each face, a tap opens that profile's form.
+    @State var managing = false
+    @State var editing: ProfileItem? = nil
     var wide: Bool { sizeClass == .regular }
 
     /// Tile size and columns for the width at hand: two columns on the phone; on the iPad one row while the tiles stay
@@ -27,27 +30,42 @@ struct ProfilePickerView: View {
         VStack(spacing: 0) {
             BrandMark().frame(maxWidth: .infinity, alignment: wide ? .leading : .center).padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 6)
             GeometryReader { g in
-                let l = Self.layout(width: g.size.width, count: model.profiles.count + 1, wide: wide)
+                let l = Self.layout(width: g.size.width, count: model.profiles.count + (managing ? 0 : 1), wide: wide)
                 ScrollView {
                     VStack(spacing: 0) {
-                        Text("Cine se uită?").font(.system(size: wide ? 46 : 30, weight: .medium)).foregroundStyle(.white)
+                        Text(managing ? "Gestionează profilurile" : "Cine se uită?").font(.system(size: wide ? 46 : 30, weight: .medium)).foregroundStyle(.white)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(l.tile), spacing: l.gap, alignment: .top), count: l.cols), spacing: wide ? 36 : 26) {
                             ForEach(model.profiles.map { ProfileItem(record: $0) }) { item in
                                 let p = item.record
-                                Button { Task { await model.select(p) } } label: {
-                                    ProfileTile(face: p["avatar"] as? String, tint: color(p["color"] as? String), name: p["name"] as? String ?? "", size: l.tile)
+                                Button { if managing { editing = item } else { Task { await model.select(p) } } } label: {
+                                    ProfileTile(face: p["avatar"] as? String, tint: color(p["color"] as? String), name: p["name"] as? String ?? "", size: l.tile, editing: managing)
                                 }
                                 .buttonStyle(ProfileButtonStyle())
+                                .accessibilityHint(Text(managing ? "Editează profilul" : ""))
                             }
-                            Button { creating = true } label: { AddProfileTile(size: l.tile) }
-                                .buttonStyle(ProfileButtonStyle())
-                                .disabled(!model.isConnected).opacity(model.isConnected ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
+                            if !managing {
+                                Button { creating = true } label: { AddProfileTile(size: l.tile) }
+                                    .buttonStyle(ProfileButtonStyle())
+                                    .disabled(!model.isConnected).opacity(model.isConnected ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
+                            }
                         }
                         .padding(.top, wide ? 44 : 30)
+                        .animation(.easeOut(duration: 0.2), value: managing)
+                        if !managing, let n = model.expiryNotice { reminder(n).padding(.top, 26) }
                         connection.padding(.top, 24)
-                        NavigationLink { DiagnosticsView() } label: { Text("Diagnostic") }
-                            .buttonStyle(OutlineButtonStyle())
-                            .padding(.top, wide ? 40 : 28)
+                        let actions = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 12))   // one under the other on the phone
+                        actions {
+                            if managing {
+                                Button("Gata") { managing = false }.buttonStyle(OutlineButtonStyle(solid: true))
+                            } else {
+                                if model.isConnected && !model.profiles.isEmpty {
+                                    Button("Gestionează profilurile") { managing = true }.buttonStyle(OutlineButtonStyle())
+                                }
+                                NavigationLink { DiagnosticsView() } label: { Text("Diagnostic") }
+                                    .buttonStyle(OutlineButtonStyle())
+                            }
+                        }
+                        .padding(.top, wide ? 40 : 28)
                     }
                     .padding(.vertical, 20)
                     .frame(width: g.size.width)
@@ -58,11 +76,29 @@ struct ProfilePickerView: View {
         }
         .background(ProfileScreen.bg.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $creating) { NewProfileView() }
+        .sheet(isPresented: $creating) { ProfileFormView() }
+        .sheet(item: $editing) { item in ProfileFormView(editing: item.record) }
         .task {
-            if AppModel.isDemo { if AppModel.demoScreen == "addprofile" { creating = true }; return }
+            if AppModel.isDemo {
+                if AppModel.demoScreen == "addprofile" { creating = true }
+                if AppModel.demoScreen == "manage" || AppModel.demoScreen == "editprofile" { managing = true }
+                if AppModel.demoScreen == "editprofile", let p = model.profiles.dropFirst().first { try? await Task.sleep(for: .seconds(1)); editing = ProfileItem(record: p) }
+                return
+            }
             await model.loadProfiles()
         }
+    }
+
+    /// The signature's expiry, on the profile screen too (it is the first thing seen after a start).
+    func reminder(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "clock.badge.exclamationmark").foregroundStyle(Theme.accent)
+            Text(text).font(.footnote).foregroundStyle(.white.opacity(0.9)).multilineTextAlignment(.leading)
+        }
+        .padding(14).frame(maxWidth: 460, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.14)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.accent.opacity(0.5), lineWidth: 1))
+        .padding(.horizontal, 24)
     }
 
     @ViewBuilder var connection: some View {
@@ -107,9 +143,19 @@ struct AvatarSquare: View {
 
 struct ProfileTile: View {
     let face: String?, tint: Color, name: String, size: CGFloat
+    var editing = false
     var body: some View {
         VStack(spacing: 10) {
             AvatarSquare(face: face, tint: tint, size: size)
+                .overlay {
+                    if editing {   // darkened, with a pencil in a ring, as on the TV
+                        ZStack {
+                            RoundedRectangle(cornerRadius: max(5, size * 0.07), style: .continuous).fill(.black.opacity(0.5))
+                            Image(systemName: "pencil").font(.system(size: size * 0.2, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: size * 0.38, height: size * 0.38).overlay(Circle().stroke(.white, lineWidth: 2))
+                        }
+                    }
+                }
             Text(name).font(.system(size: size > 130 ? 19 : 16)).lineLimit(1).frame(maxWidth: size)
         }
     }
@@ -147,14 +193,18 @@ struct ProfileButtonStyle: ButtonStyle {
 /// Square-cornered outlined button with spaced capitals; `solid` is the white main action.
 struct OutlineButtonStyle: ButtonStyle {
     var solid = false
+    /// Red outline and text: "Șterge profilul".
+    var danger = false
+    static let red = Color(red: 0.9, green: 0.28, blue: 0.3)
     func makeBody(configuration: Configuration) -> some View {
         let lit = solid || configuration.isPressed
+        let line = danger ? Self.red.opacity(lit ? 1 : 0.8) : (lit ? Color.white : ProfileScreen.grey)
         return configuration.label
             .font(.system(size: 15, weight: solid ? .bold : .regular)).tracking(3).textCase(.uppercase)
-            .foregroundStyle(solid ? ProfileScreen.bg : (lit ? Color.white : ProfileScreen.grey))
+            .foregroundStyle(solid ? ProfileScreen.bg : line)
             .padding(.horizontal, 26).padding(.vertical, 12)
             .background(solid ? (configuration.isPressed ? Theme.accent : Color.white) : Color.clear)
-            .overlay(Rectangle().stroke(solid ? Color.clear : (lit ? Color.white : ProfileScreen.grey), lineWidth: 1.5))
+            .overlay(Rectangle().stroke(solid ? Color.clear : line, lineWidth: 1.5))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
@@ -202,7 +252,9 @@ struct DoorShape: Shape {
     }
 }
 
-struct NewProfileView: View {
+/// "Adaugă profil", and with `editing` "Editează profilul": the same form, prefilled, with "Șterge profilul" under it.
+struct ProfileFormView: View {
+    var editing: Record? = nil
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) var dismiss
     @State var name = ""
@@ -210,17 +262,22 @@ struct NewProfileView: View {
     @State var colorHex: String? = nil
     @State var saving = false
     @State var error: String? = nil
+    @State var confirmDelete = false
     @FocusState var nameFocused: Bool
-    /// Until one is picked: a face and a colour no profile has yet (Avatars.suggest, as on the TV).
-    var chosenFace: String { face ?? Avatars.suggest(model.profiles).avatar }
-    var chosenColor: String { colorHex ?? Avatars.suggest(model.profiles).color }
+    /// Until one is picked: the profile's own face and colour, or for a new one a face and a colour no profile has yet
+    /// (Avatars.suggest, as on the TV).
+    var others: [Record] { model.profiles.filter { $0["profileId"] as? String != editing?["profileId"] as? String } }
+    var chosenFace: String { face ?? Avatars.suggest(others).avatar }
+    var chosenColor: String { colorHex ?? Avatars.suggest(others).color }
     var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var profileName: String { editing?["name"] as? String ?? "" }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Adaugă profil").font(.system(size: 32, weight: .medium)).foregroundStyle(.white)
-                Text("Adaugă un profil pentru altcineva care se uită.").font(.subheadline).foregroundStyle(ProfileScreen.grey).padding(.top, 6)
+                Text(editing == nil ? "Adaugă profil" : "Editează profilul").font(.system(size: 32, weight: .medium)).foregroundStyle(.white)
+                Text(editing == nil ? "Adaugă un profil pentru altcineva care se uită." : "Schimbă numele, fața sau culoarea. Istoricul rămâne la fel.")
+                    .font(.subheadline).foregroundStyle(ProfileScreen.grey).padding(.top, 6)
                 Rectangle().fill(Color(white: 0.2)).frame(height: 1).padding(.vertical, 22)
                 HStack(alignment: .top, spacing: 18) {
                     AvatarSquare(face: chosenFace, tint: color(chosenColor), size: 96)
@@ -256,9 +313,13 @@ struct NewProfileView: View {
                 Rectangle().fill(Color(white: 0.2)).frame(height: 1).padding(.vertical, 22)
                 if let e = error { Text(e).font(.footnote).foregroundStyle(.orange).padding(.bottom, 12) }
                 HStack(spacing: 14) {
-                    Button(saving ? "Se salvează…" : "Creează") { Task { await create() } }
+                    Button(saving ? "Se salvează…" : (editing == nil ? "Creează" : "Salvează")) { Task { await save() } }
                         .buttonStyle(OutlineButtonStyle(solid: true)).disabled(trimmed.isEmpty || saving).opacity(trimmed.isEmpty ? 0.5 : 1)
                     Button("Renunță") { dismiss() }.buttonStyle(OutlineButtonStyle())
+                }
+                if editing != nil {
+                    Button { confirmDelete = true } label: { Label("Șterge profilul", systemImage: "trash") }
+                        .buttonStyle(OutlineButtonStyle(danger: true)).disabled(saving).padding(.top, 26)
                 }
             }
             .padding(24)
@@ -266,15 +327,40 @@ struct NewProfileView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(ProfileScreen.bg.ignoresSafeArea())
         .presentationBackground(ProfileScreen.bg)
-        .onAppear { if AppModel.isDemo { name = "Maria"; face = "sleepy"; colorHex = "#8e4ec6" } }
+        .confirmationDialog("Ștergi profilul?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Șterge profilul", role: .destructive) { Task { await remove() } }
+            Button("Păstrează", role: .cancel) {}
+        } message: {
+            Text("„\(profileName)” nu mai apare pe niciun dispozitiv. Ce a văzut rămâne salvat pe stick.")
+        }
+        .onAppear {
+            if let p = editing {
+                name = p["name"] as? String ?? ""; face = Avatars.resolve(p["avatar"] as? String); colorHex = p["color"] as? String
+                if let c = colorHex, !Avatars.colors.contains(c) { colorHex = nil }
+            } else if AppModel.isDemo { name = "Maria"; face = "sleepy"; colorHex = "#8e4ec6" }
+        }
     }
     func label(_ t: String) -> some View {
         Text(t).font(.caption).tracking(2.5).textCase(.uppercase).foregroundStyle(ProfileScreen.grey).padding(.top, 22).padding(.bottom, 10)
     }
-    func create() async {
+    func save() async {
         guard !trimmed.isEmpty, !saving else { return }
         saving = true; error = nil
-        do { try await model.createProfile(name: trimmed, avatar: chosenFace, color: chosenColor); dismiss() }
+        do {
+            if let id = editing?["profileId"] as? String {
+                if AppModel.isDemo { dismiss(); return }
+                try await model.updateProfile(id, ["name": trimmed, "avatar": chosenFace, "color": chosenColor])
+            } else {
+                try await model.createProfile(name: trimmed, avatar: chosenFace, color: chosenColor)
+            }
+            dismiss()
+        }
         catch { self.error = "Nu s-a putut salva pe stick: \(Redact.redact(error.localizedDescription))"; saving = false }
+    }
+    func remove() async {
+        guard let id = editing?["profileId"] as? String, !saving else { return }
+        saving = true; error = nil
+        do { try await model.deleteProfile(id); dismiss() }
+        catch { self.error = "Nu s-a putut șterge: \(Redact.redact(error.localizedDescription))"; saving = false }
     }
 }

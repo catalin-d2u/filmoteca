@@ -4,6 +4,8 @@ import UIKit
 /// Visual language: near-black background, warm amber accent, white primary actions (Netflix/Infuse-like).
 enum Theme {
     static let accent = Color(red: 0.96, green: 0.71, blue: 0.27)
+    /// An episode marked as seen (the TV's --ok, #4cc38a).
+    static let seen = Color(red: 0.298, green: 0.765, blue: 0.541)
     static let bg = Color(red: 0.035, green: 0.04, blue: 0.055)
     static let card = Color.white.opacity(0.07)
     static let stroke = Color.white.opacity(0.08)

@@ -7,7 +7,7 @@ window.T = {
   offline: 'Folderul partajat nu răspunde – progresul e păstrat local', subtitles: 'Subtitrări', audio: 'Audio', off: 'Dezactivate',
   setupTitle: 'Configurare', mediaServer: 'Server media (DLNA)', share: 'Folder partajat (SMB/FTP)', save: 'Salvează', cancel: 'Renunță',
   discover: 'Caută automat', testShare: 'Testează accesul', name: 'Nume', avatar: 'Avatar', color: 'Culoare', create: 'Creează', back: 'Înapoi',
-  markWatched: 'Marchează ca văzut', markUnwatched: 'Marchează ca nevăzut', hideFromRow: 'Scoate din Continuă',
+  hideFromRow: 'Scoate din Continuă',
   autoScanning: 'Caut episoade noi…', foundOne: 'Am găsit un episod nou.', foundMany: 'Am găsit {n} episoade noi.',
   manageProfiles: 'Gestionează profilurile', done: 'Gata', later: 'Mai târziu',
   editProfileTitle: 'Editează profilul', editProfileSub: 'Schimbă numele, fața sau culoarea. Istoricul rămâne la fel.',

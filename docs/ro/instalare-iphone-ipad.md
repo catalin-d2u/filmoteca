@@ -47,12 +47,17 @@ Repetă pașii 3–4 pentru iPhone 17 Pro Max, iPhone 16 Plus și iPad.
 
 - **Automat:** în Sideloadly, activează reîmprospătarea automată (*auto-refresh*) și lasă *Sideloadly Daemon* pornit. Dacă vrei să meargă prin Wi-Fi, conectează o dată fiecare dispozitiv prin USB pentru împerechere. Telefonul trebuie să fie în aceeași rețea, cu ecranul aprins.
 - **Manual:** repetă pasul 4, punctele 1–2, cu același `.ipa` și același Apple ID, înainte să treacă cele 7 zile. Dacă a expirat deja, procedezi la fel. Datele de pe stick rămân neatinse.
+- **Aplicația te anunță** (de la 0.3.9): în ultima zi, pe **Cine se uită?** și sus pe ecranul principal apare „Aplicația expiră mâine la 14:20” (sau „azi”), cu ora exactă pentru dispozitivul respectiv. Data completă o vezi oricând în **Diagnostic**, la **Aplicație → Semnătura expiră**. Anunțul de pe ecranul principal se închide cu **X** și revine la următoarea pornire.
 
 ## Ecranul principal
 
 - **Cine se uită?** arată profilurile ca pătrate mari; atingi unul ca să intri. **Profil nou** deschide **Adaugă profil**, unde alegi numele, fața și culoarea; ți se propune o față și o culoare pe care nu le are alt profil.
+- **Gestionează profilurile**, sub fețe, pune un creion pe fiecare profil (de la 0.3.9). Atingi unul ca să-i schimbi numele, fața sau culoarea, apoi **Salvează**. Tot acolo e **Șterge profilul**, care te întreabă întâi. Un profil șters dispare de pe toate dispozitivele, dar ce a văzut rămâne pe stick. **Gata** te întoarce înapoi.
 - Avatarele sunt aceleași fețe desenate ca pe televizor (de la 0.3.8); profilurile vechi primesc singure fața potrivită animalului lor. Sus în dreapta pe ecranul principal vezi fața și numele profilului ales; atingi acolo pentru **Schimbă profilul** și celelalte opțiuni.
 - **Continuă vizionarea** arată un singur episod pentru fiecare serial: cel la care te-ai uitat ultima dată. Celelalte episoade începute le vezi pe pagina serialului, cu „oprit la” minutul la care ai rămas (de la 0.3.6).
+- **Ține apăsat** pe un card din **Continuă vizionarea** pentru **Scoate din Continuă**, **Marchează ca văzut** și **Detalii** (de la 0.3.9). „Scoate din Continuă” doar îl ascunde din rând: locul la care ai rămas se păstrează, iar după ce te mai uiți puțin revine singur. Același buton e și pe pagina titlului.
+- Pe pagina serialului, fiecare episod are în dreapta o **bifă rotundă**: o atingi și episodul e marcat ca văzut (se face verde), încă o atingere îl face nevăzut. La filme, butonul **Marchează ca văzut** e sub **De la început**.
+- Când ultima scanare de pe dispozitiv e mai veche de 6 ore, ecranul principal **caută singur episoade noi**; sus scrie „Caut episoade noi…” și, dacă găsește ceva, câte a găsit. **Rescanează biblioteca** din meniul profilului merge oricând.
 - Pe imaginea mare și pe pagina titlului apar anii (la seriale, de la primul la ultimul an, sau „prezent” dacă încă rulează) și nota IMDb, de exemplu „2004–2012 • ★ 8,2 IMDb” (de la 0.3.7). Nota vine din fișierul public de note al IMDb, descărcat întreg o dată pe săptămână (cam 8 MB), așa că IMDb nu află ce titluri ai; notele se păstrează pe stick pentru toate dispozitivele.
 - Pe pagina titlului, **De la început** ocupă tot rândul, iar **Corectează titlul** e creionul mic din dreapta sus (de la 0.3.7).
 

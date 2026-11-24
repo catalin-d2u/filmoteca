@@ -9,11 +9,15 @@ struct HomeView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var meta: MetaService
     @Environment(\.horizontalSizeClass) var hsc
+    @Environment(\.scenePhase) var phase
     @State private var scanning = false
     @State private var scanText = ""
+    /// A short line in the pill after a quiet scan found something, or after a mark could not be saved.
+    @State private var notice: String? = nil
+    @State private var expiryClosed = false
     @State private var showSettings = false
     @State private var showDiagnostics = false
-    @State private var demoDetail: Title? = nil
+    @State private var openDetail: Title? = nil
     @State private var demoPlayer: Entry? = nil
 
     var regular: Bool { hsc == .regular }
@@ -37,6 +41,13 @@ struct HomeView: View {
                             ForEach(continueItems) { item in
                                 NavigationLink { PlayerView(entry: item.entry, fromStart: false) } label: { ContinueCard(item: item, width: regular ? 320 : 250) }
                                     .buttonStyle(CardButtonStyle())
+                                    .contextMenu {   // a long press: the same choices as on the TV's title page
+                                        Button { mark(item.entry, "hide") } label: { Label("Scoate din Continuă", systemImage: "eye.slash") }
+                                        Button { mark(item.entry, "markWatched") } label: { Label("Marchează ca văzut", systemImage: "checkmark.circle") }
+                                        if let t = model.library.titles[item.entry.titleKey] {
+                                            Button { openDetail = t } label: { Label("Detalii", systemImage: "info.circle") }
+                                        }
+                                    }
                             }
                         }
                     }
@@ -54,22 +65,33 @@ struct HomeView: View {
             }
             .ignoresSafeArea(edges: .top)
             .refreshable { await model.refreshProgress() }
-            header
+            VStack(spacing: 0) {
+                header
+                if let n = model.expiryNotice, !expiryClosed { expiryBanner(n) }
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: $showSettings) {
             SetupView(onDone: { Task { try? await model.connect(); await model.loadProfiles(); showSettings = false } })
         }
         .navigationDestination(isPresented: $showDiagnostics) { DiagnosticsView() }
-        .task { if !AppModel.isDemo { await model.refreshProgress() } }
+        .task {
+            if !AppModel.isDemo { await model.refreshProgress() }
+            try? await Task.sleep(for: .seconds(1.5))   // the screen is drawn first, as on the TV
+            startAutoScan()
+        }
+        .onChange(of: phase) { _, p in
+            if p == .active { Task { try? await Task.sleep(for: .seconds(3)); startAutoScan() } }   // back after a while: the stick session is renewed first
+        }
         .task(id: model.library.titles.count) { await meta.ensure(model: model) }
         .task {
             guard AppModel.isDemo, let screen = AppModel.demoScreen else { return }
             try? await Task.sleep(for: .seconds(6))
-            if screen == "detail" { demoDetail = model.library.titles.values.first { $0.title == "Bleach" } }
+            if screen == "detail" { openDetail = model.library.titles.values.first { $0.title == "Bleach" } }
+            if screen == "autoscan" { scanning = true; scanText = "Caut episoade noi…" }
             if ["player", "tracks", "upnext"].contains(screen) || screen.hasPrefix("subsize") { demoPlayer = model.library.byItem["f1_demo0"] }
         }
-        .navigationDestination(item: $demoDetail) { t in TitleDetailView(title: t) }
+        .navigationDestination(item: $openDetail) { t in TitleDetailView(title: t) }
         .navigationDestination(item: $demoPlayer) { e in PlayerView(entry: e, fromStart: false) }
     }
 
@@ -77,7 +99,10 @@ struct HomeView: View {
         HStack(spacing: 14) {
             brand
             Spacer()
-            if scanning || meta.busy {
+            if let n = notice, !scanning {
+                Text(n).font(.caption).lineLimit(1).padding(.horizontal, 12).frame(height: 32).background { GlassCapsule() }
+                    .transition(.opacity)
+            } else if scanning || meta.busy {
                 HStack(spacing: 6) { ProgressView().tint(.white); Text(scanning ? scanText : "Imagini…").font(.caption).lineLimit(1) }
                     .padding(.horizontal, 12).frame(height: 32).background { GlassCapsule() }
             }
@@ -136,6 +161,43 @@ struct HomeView: View {
     var footer: some View {
         Text("Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: \(ImdbRatings.notice) Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.")
             .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 18)
+    }
+
+    /// The signature's last day: when the app stops starting, and how to renew it.
+    func expiryBanner(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "clock.badge.exclamationmark").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+            Text(text).font(.footnote).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
+            Button { withAnimation { expiryClosed = true } } label: { Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.7)).frame(width: 28, height: 28) }
+                .accessibilityLabel("Închide")
+        }
+        .padding(12)
+        .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.55))).environment(\.colorScheme, .dark) }
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1))
+        .frame(maxWidth: 620)
+        .padding(.horizontal, 18)
+    }
+
+    /// Looks for new episodes by itself when the last scan here is over 6 hours old (AppModel.autoScanDue). It runs on
+    /// its own, so opening a title meanwhile does not stop it.
+    func startAutoScan() {
+        guard !scanning, model.autoScanDue() else { return }
+        scanning = true; scanText = "Caut episoade noi…"
+        Task {
+            let added = await model.autoScan()
+            scanning = false
+            if let n = added, n > 0 {
+                show(n == 1 ? "Am găsit un episod nou." : "Am găsit \(n) episoade noi.")
+                await meta.ensure(model: model)
+            }
+        }
+    }
+    func show(_ text: String) {
+        withAnimation { notice = text }
+        Task { try? await Task.sleep(for: .seconds(5)); if notice == text { withAnimation { notice = nil } } }
+    }
+    func mark(_ e: Entry, _ event: String) {
+        Task { do { try await model.mark(e, event) } catch { show("Nu s-a salvat: stick-ul nu răspunde") } }
     }
 
     func startScan() {
@@ -292,11 +354,31 @@ struct TitleDetailView: View {
     @State private var season = -1
     @State private var correcting: Entry? = nil
     @State private var expanded = false
+    /// Episodes whose mark is being saved (a second tap meanwhile does nothing).
+    @State private var marking = Set<String>()
+    @State private var markError: String? = nil
 
     var seasons: [Int: [Entry]] { Dictionary(grouping: title.entries) { $0.parsed.season ?? ($0.parsed.absolute != nil || $0.parsed.episodes != nil ? 1 : 0) } }
     var last: (Entry, Record)? {
         title.entries.compactMap { e in model.progress[e.id].map { (e, $0) } }.max { HLC.compare($0.1["hlc"] as? String, $1.1["hlc"] as? String) < 0 }
     }
+    /// The episode this title has in "Continuă vizionarea", if it is there (the same rule as the row, on this title only).
+    var inRow: Entry? {
+        var mine = [String: Record]()
+        for e in title.entries { if let r = model.progress[e.id] { mine[e.id] = r } }
+        let key = title.key
+        return ProgressSession.continueWatching(mine, limit: 1, groupOf: { _ in key }).first.flatMap { model.library.byItem[$0["itemId"] as? String ?? ""] }
+    }
+    func isWatched(_ e: Entry) -> Bool { (model.progress[e.id]?["watched"] as? Bool) == true }
+    func mark(_ e: Entry, _ event: String) {
+        guard !marking.contains(e.id) else { return }
+        marking.insert(e.id); markError = nil
+        Task {
+            do { try await model.mark(e, event) } catch { markError = "Nu s-a salvat pe stick: \(Redact.redact(error.localizedDescription))" }
+            marking.remove(e.id)
+        }
+    }
+    func toggle(_ e: Entry) { mark(e, isWatched(e) ? "markUnwatched" : "markWatched") }
 
     /// Main action: resume, next episode, or play from the first entry.
     var primary: (entry: Entry, label: String, icon: String) {
@@ -334,6 +416,22 @@ struct TitleDetailView: View {
                     NavigationLink { PlayerView(entry: p.entry, fromStart: true) } label: {
                         Label("De la început", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
                     }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
+                    let hideable = inRow
+                    if title.kind == "movie" || hideable != nil {
+                        HStack(spacing: 22) {
+                            if title.kind == "movie", let e = title.entries.first {
+                                let w = isWatched(e)
+                                Button { toggle(e) } label: { Label(w ? "Marchează ca nevăzut" : "Marchează ca văzut", systemImage: w ? "checkmark.circle.fill" : "checkmark.circle") }
+                                    .disabled(marking.contains(e.id))
+                            }
+                            if let h = hideable {
+                                Button { mark(h, "hide") } label: { Label("Scoate din Continuă", systemImage: "eye.slash") }
+                                    .disabled(marking.contains(h.id))
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.85)).buttonStyle(.plain).padding(.top, 2)
+                    }
+                    if let e = markError { Text(e).font(.footnote).foregroundStyle(.orange) }
                     if let o = m?.overview {
                         Text(o).font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(expanded ? nil : 4)
                             .onTapGesture { withAnimation { expanded.toggle() } }
@@ -400,33 +498,49 @@ struct TitleDetailView: View {
         let r = model.progress[e.id]
         let watched = (r?["watched"] as? Bool) == true
         VStack(alignment: .leading, spacing: 8) {
-            NavigationLink { PlayerView(entry: e, fromStart: false) } label: {
-                HStack(spacing: 12) {
-                    ZStack(alignment: .bottom) {
-                        ArtImage(url: ep?.still ?? m?.backdrop ?? m?.poster) { ArtPlaceholder(title: "", seed: e.titleKey, showTitle: false) }
-                            .frame(width: 150, height: 84).clipped()
-                        Image(systemName: "play.fill").font(.callout).foregroundStyle(.white)
-                            .frame(width: 32, height: 32).background(.black.opacity(0.45), in: Circle()).overlay(Circle().stroke(.white.opacity(0.7)))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { ProgressBar(fraction: fraction(r)).padding(.horizontal, 6).padding(.bottom, 5) }
+            HStack(spacing: 6) {
+                NavigationLink { PlayerView(entry: e, fromStart: false) } label: {
+                    HStack(spacing: 12) {
+                        ZStack(alignment: .bottom) {
+                            ArtImage(url: ep?.still ?? m?.backdrop ?? m?.poster) { ArtPlaceholder(title: "", seed: e.titleKey, showTitle: false) }
+                                .frame(width: 150, height: 84).clipped()
+                            Image(systemName: "play.fill").font(.callout).foregroundStyle(.white)
+                                .frame(width: 32, height: 32).background(.black.opacity(0.45), in: Circle()).overlay(Circle().stroke(.white.opacity(0.7)))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { ProgressBar(fraction: fraction(r)).padding(.horizontal, 6).padding(.bottom, 5) }
+                        }
+                        .frame(width: 150, height: 84)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes?.first.map { "Episodul \($0)" } ?? e.parsed.absolute.map { "Episodul \($0)" } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                            HStack(spacing: 6) {
+                                Text(Library.episodeLabel(e))
+                                if let rt = ep?.runtime { Text("· \(rt) min") }
+                                if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { Text("· oprit la \(formatClock(ProgressRules.int64(r["positionMs"])))") }
+                            }.font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    .frame(width: 150, height: 84)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes?.first.map { "Episodul \($0)" } ?? e.parsed.absolute.map { "Episodul \($0)" } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
-                        HStack(spacing: 6) {
-                            Text(Library.episodeLabel(e))
-                            if let rt = ep?.runtime { Text("· \(rt) min") }
-                            if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { Text("· oprit la \(formatClock(ProgressRules.int64(r["positionMs"])))") }
-                            if watched { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
-                        }.font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(CardButtonStyle())
+                .contextMenu {
+                    Button { toggle(e) } label: { Label(watched ? "Marchează ca nevăzut" : "Marchează ca văzut", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle") }
+                    Button { correcting = e } label: { Label("Corectează", systemImage: "pencil") }
+                }
+                // the round mark, as on the TV: green once seen, a tap marks it seen or not seen
+                Button { toggle(e) } label: {
+                    ZStack {
+                        if marking.contains(e.id) { ProgressView().tint(.white) } else {
+                            Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle").font(.system(size: 26))
+                                .foregroundStyle(watched ? Theme.seen : Color.white.opacity(0.5))
+                        }
+                    }
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(watched ? "Marchează ca nevăzut" : "Marchează ca văzut")
             }
-            .buttonStyle(CardButtonStyle())
-            .contextMenu { Button { correcting = e } label: { Label("Corectează", systemImage: "pencil") } }
             if let o = ep?.overview { Text(o).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
         }
     }

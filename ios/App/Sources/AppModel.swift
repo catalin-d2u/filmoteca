@@ -31,6 +31,7 @@ final class AppModel: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
+        signingExpiry = AppModel.isDemo ? AppModel.demoExpiry : AppModel.readExpiry()   // first: every stored property is set before `self` is used
         share = (try? JSONDecoder().decode(ShareSettings.self, from: d.data(forKey: "hh.share") ?? Data())) ?? ShareSettings()
         dlnaLocation = d.string(forKey: "hh.dlna") ?? ""
         deviceLabel = d.string(forKey: "hh.label") ?? UIDevice.current.name
@@ -53,8 +54,9 @@ final class AppModel: ObservableObject {
         let files = paths.enumerated().map { i, p in MediaFile(itemId: "f1_demo\(i)", path: p, size: 1_000_000 + Int64(i), mtime: 1_700_000_000_000 + Int64(i) * 1000, smbPath: p) }
         library = Library(files: files)
         profile = ["profileId": "demo0001", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"]
-        progress = ["f1_demo0": ["itemId": "f1_demo0", "positionMs": 535_000, "durationMs": 1_400_000, "hlc": "001795300000000-0000-demo", "watched": false]]
-        if AppModel.demoScreen == "profiles" || AppModel.demoScreen == "addprofile" {   // the profile screens, with a few profiles
+        progress = ["f1_demo0": ["itemId": "f1_demo0", "positionMs": 535_000, "durationMs": 1_400_000, "hlc": "001795300000000-0000-demo", "watched": false],
+                    "f1_demo1": ["itemId": "f1_demo1", "positionMs": 1_400_000, "durationMs": 1_400_000, "hlc": "001795200000000-0000-demo", "watched": true]]   // a green mark on the detail page
+        if ["profiles", "addprofile", "manage", "editprofile"].contains(AppModel.demoScreen ?? "") {   // the profile screens, with a few profiles
             profile = nil; isConnected = true
             profiles = [["profileId": "d1", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"], ["profileId": "d2", "name": "Ana", "avatar": "cat", "color": "#d6409f"],
                         ["profileId": "d3", "name": "Copii", "avatar": "bear", "color": "#ffc53d"], ["profileId": "d4", "name": "Bunica", "avatar": "owl", "color": "#46a758"]]   // Bunica: an old animal id, drawn as its face
@@ -129,7 +131,68 @@ final class AppModel: ObservableObject {
         _ = try await s.put("profiles", id, ["profileId": id, "name": name, "avatar": avatar, "color": color, "createdAt": ISO8601DateFormatter().string(from: Date())])
         await loadProfiles()
     }
+    /// Name, face or colour changed (or `deleted: true`): merged over the record on the stick as it is now, so a change
+    /// made meanwhile on another device (its subtitle choice, say) is kept. Same rules as ProfileStore.update on the TV.
+    func updateProfile(_ id: String, _ changes: Record) async throws {
+        guard await ensureConnected(), let s = store else { throw CoreError.invalid("Nu sunt conectat la stick") }
+        let cur = try await s.get("profiles", id) ?? profiles.first(where: { $0["profileId"] as? String == id }) ?? [:]
+        var b = cur.filter { ["profileId", "name", "avatar", "color", "createdAt", "prefs", "deleted"].contains($0.key) }
+        for (k, v) in changes { b[k] = v }
+        b["profileId"] = id
+        if let n = changes["name"] as? String {
+            let t = String(n.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+            guard !t.isEmpty else { throw CoreError.invalid("Numele lipsește") }
+            b["name"] = t
+        }
+        if let a = changes["avatar"] as? String { b["avatar"] = Avatars.resolve(a) }
+        guard case .written(let saved) = try await s.put("profiles", id, b) else { throw CoreError.invalid("Nu s-a putut salva") }
+        if profile?["profileId"] as? String == id { profile = (saved["deleted"] as? Bool) == true ? nil : saved }
+        await loadProfiles()
+    }
+    /// Gone from every device; the record stays on the stick with `deleted: true`, and so does what the profile watched.
+    func deleteProfile(_ id: String) async throws {
+        try await updateProfile(id, ["deleted": true])
+    }
     func select(_ p: Record) async { profile = p; await refreshProgress() }
+    /// "Marchează ca văzut / nevăzut" and "Scoate din Continuă" ("hide"): one save of the episode's record, at the spot it has.
+    func mark(_ e: Entry, _ event: String) async throws {
+        guard let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline("Neconectat") }
+        let r = progress[e.id]
+        let sess = try ProgressSession(store: s, profileId: pid, itemId: e.id, durationMs: ProgressRules.int64(r?["durationMs"]))
+        _ = try await sess.start()
+        try await sess.save(event, ProgressRules.int64(r?["positionMs"]))
+        await refreshProgress()
+    }
+
+    // MARK: looking for new episodes by itself
+    /// When the last scan on this device is older than 6 hours, the home screen scans again quietly; after a scan that
+    /// failed (router off), not again for 30 minutes.
+    static let autoScanAfter: TimeInterval = 6 * 3600, autoRetryAfter: TimeInterval = 30 * 60
+    var scannedAt: Date? { defaults.object(forKey: "hh.scannedAt") as? Date }
+    private var autoFailedAt = Date.distantPast
+    func autoScanDue(now: Date = Date()) -> Bool {
+        guard !AppModel.isDemo, !scanning, store != nil, now.timeIntervalSince(autoFailedAt) > Self.autoRetryAfter else { return false }
+        return now.timeIntervalSince(scannedAt ?? .distantPast) > Self.autoScanAfter
+    }
+    /// The quiet scan: how many new files it found, nil when it did not run or failed.
+    func autoScan() async -> Int? {
+        guard autoScanDue() else { return nil }
+        let before = Set(library.byItem.keys)
+        do { try await scan { _ in } } catch { autoFailedAt = Date(); return nil }
+        return Set(library.byItem.keys).subtracting(before).count
+    }
+
+    // MARK: signature expiry (free Apple ID: 7 days)
+    /// When this installation stops starting; nil in the simulator, from the App Store or TestFlight.
+    let signingExpiry: Date?
+    static func readExpiry() -> Date? {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"), let d = try? Data(contentsOf: url) else { return nil }
+        return Signing.expiry(provision: d)
+    }
+    /// "Aplicația expiră mâine la 14:20. …" during the last day, nil before.
+    var expiryNotice: String? { Signing.notice(expiry: signingExpiry, now: Date()) }
+    /// Demo screenshots: the notice of the last day.
+    static var demoExpiry: Date? { ["home", "profiles"].contains(demoScreen ?? "") ? Date().addingTimeInterval(20 * 3600) : nil }
     func refreshProgress() async {
         guard let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
         // records that did not change since the last refresh are not read again (thousands of files on a big library)
@@ -193,7 +256,7 @@ final class AppModel: ObservableObject {
         }
         for f in kept where !seen.contains(f.itemId) { seen.insert(f.itemId); files.append(f) }
         defaults.set(known, forKey: "hh.ids")
-        defaults.set(try? JSONEncoder().encode(files), forKey: "hh.library")
+        defaults.set(try? JSONEncoder().encode(files), forKey: "hh.library"); defaults.set(Date(), forKey: "hh.scannedAt")
         library = Library(files: files, corrections: await loadCorrections())
         _ = try? await s.put("index", "library", ["files": files.map { ["itemId": $0.itemId, "path": $0.path, "size": $0.size, "mtime": $0.mtime ?? NSNull()] as Record }, "scannedBy": deviceLabel])
         let missed = result.failedDirs.count + unreadable

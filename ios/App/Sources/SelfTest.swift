@@ -65,6 +65,10 @@ final class SelfTest: ObservableObject {
         await check("skip intro tapped: the button goes away, more taps do nothing, going back brings it again") { await self.skipIntroOnce() }
         await check("IMDb: ratings file unpacked on the phone, shared record read from the stick, 0.3.6 lookups still read") { await self.ratingsAndOldLookups() }
         await check("profile faces: every face is in the app, old animal ids draw their face, a new profile gets an unused one") { self.avatarFaces() }
+        await check("edit a profile over what the stick has; a deleted one leaves the list and its record stays") { await self.editAndDeleteProfile() }
+        await check("an episode marked seen and not seen; \"Scoate din Continuă\" keeps the spot and playing brings it back") { await self.marks() }
+        await check("looks for new episodes by itself after 6 hours, and waits 30 minutes after a scan that failed") { await self.quietRescan() }
+        await check("signature expiry read from the provisioning profile; the notice shows only on the last day") { self.signingExpiry() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
 
@@ -132,6 +136,83 @@ final class SelfTest: ObservableObject {
         if pick.avatar != "grin" || pick.color != Avatars.colors[2] { return "suggested \(pick)" }
         return nil
     }
+    // MARK: 0.3.9
+    func editAndDeleteProfile() async -> String? {
+        let m = await makeModel(FakeShare(clip: clip))
+        guard let s = m.store else { return "no store" }
+        do { try await m.createProfile(name: "Bunica", avatar: "owl", color: Avatars.colors[3]) } catch { return "create: \(error)" }
+        guard let p = m.profiles.first(where: { $0["name"] as? String == "Bunica" }), let id = p["profileId"] as? String else { return "not listed after create" }
+        // meanwhile another device saved a subtitle choice in the same record
+        var other = p; other["prefs"] = ["subLang": "ro"]
+        _ = try? await s.put("profiles", id, other)
+        do { try await m.updateProfile(id, ["name": "  Bunica Ana  ", "avatar": "panda", "color": Avatars.colors[6]]) } catch { return "update: \(error)" }
+        guard let r = try? await s.get("profiles", id) else { return "record gone" }
+        guard r["name"] as? String == "Bunica Ana", r["avatar"] as? String == "bear", r["color"] as? String == Avatars.colors[6] else { return "saved \(r)" }
+        guard (r["prefs"] as? Record)?["subLang"] as? String == "ro" else { return "the other device's choice was lost: \(r)" }
+        guard r["createdAt"] != nil else { return "createdAt lost" }
+        if (try? await m.updateProfile(id, ["name": "   "])) != nil { return "an empty name was saved" }
+        m.profile = r
+        do { try await m.deleteProfile(id) } catch { return "delete: \(error)" }
+        guard let d = try? await s.get("profiles", id), (d["deleted"] as? Bool) == true, d["name"] as? String == "Bunica Ana" else { return "the record should stay, marked deleted" }
+        guard !m.profiles.contains(where: { $0["profileId"] as? String == id }) else { return "still listed" }
+        guard m.profile == nil else { return "the deleted profile is still the current one" }
+        return nil
+    }
+    func marks() async -> String? {
+        guard let f = await libraryModel(), let e1 = episode(f.m, 1), let e2 = episode(f.m, 2), let s = f.m.store else { return "library" }
+        let m = f.m
+        do { try await m.mark(e1, "markWatched") } catch { return "mark: \(error)" }
+        guard (await record(m, e1))?["watched"] as? Bool == true, (m.progress[e1.id]?["watched"] as? Bool) == true else { return "not seen after the mark" }
+        do { try await m.mark(e1, "markUnwatched") } catch { return "unmark: \(error)" }
+        guard (await record(m, e1))?["watched"] as? Bool == false else { return "still seen after the second tap" }
+        guard let sess = try? ProgressSession(store: s, profileId: pid, itemId: e2.id, durationMs: 1_400_000) else { return "session" }
+        _ = try? await sess.start(); _ = try? await sess.pause(400_000)
+        await m.refreshProgress()
+        let lib = m.library
+        func row() -> [String] { ProgressSession.continueWatching(m.progress, groupOf: { lib.byItem[$0]?.titleKey }).compactMap { $0["itemId"] as? String } }
+        guard row() == [e2.id] else { return "row before: \(row())" }
+        do { try await m.mark(e2, "hide") } catch { return "hide: \(error)" }
+        guard row().isEmpty else { return "still in the row: \(row())" }
+        guard let h = await record(m, e2), (h["hidden"] as? Bool) == true, ProgressRules.int64(h["positionMs"]) == 400_000 else { return "the spot was not kept" }
+        guard let again = try? ProgressSession(store: s, profileId: pid, itemId: e2.id, durationMs: 1_400_000) else { return "session" }
+        _ = try? await again.start(); _ = try? await again.pause(410_000)
+        await m.refreshProgress()
+        guard row() == [e2.id] else { return "not back after playing: \(row())" }
+        return nil
+    }
+    func quietRescan() async -> String? {
+        guard let f = await libraryModel() else { return "library" }
+        let m = f.m, d = UserDefaults.standard
+        if m.autoScanDue() { return "due right after a scan" }
+        d.set(Date().addingTimeInterval(-7 * 3600), forKey: "hh.scannedAt")
+        guard m.autoScanDue() else { return "not due after 7 hours" }
+        let p = "Seriale/Serial Test/Season 1/Serial.Test.S01E05.mkv"
+        f.share.put(p, Self.bytes(p, 3000))
+        guard let n = await m.autoScan(), n == 1 else { return "the new episode was not found" }
+        if m.autoScanDue() { return "due again right after" }
+        d.set(Date().addingTimeInterval(-7 * 3600), forKey: "hh.scannedAt")
+        f.share.failDirs = [""]
+        if await m.autoScan() != nil { return "a scan of a stick that does not answer gave a result" }
+        if m.autoScanDue() { return "tried again at once after a failure" }
+        if !m.autoScanDue(now: Date().addingTimeInterval(31 * 60)) { return "not tried again after 30 minutes" }
+        guard m.library.byItem.count == 5 else { return "\(m.library.byItem.count) files after the failed scan" }
+        return nil
+    }
+    func signingExpiry() -> String? {
+        var d = Data([0x30, 0x80, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02, 0xa0, 0x80, 0x00, 0xff])
+        d += Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>ExpirationDate</key><date>2026-12-01T12:20:00Z</date></dict></plist>".utf8)
+        d += Data([0x00, 0xa1, 0x82])
+        guard let e = Signing.expiry(provision: d), e == Date(timeIntervalSince1970: 1_796_127_600) else { return "expiry not read" }
+        guard let tz = TimeZone(identifier: "Europe/Bucharest") else { return "time zone" }
+        guard Signing.notice(expiry: e, now: e.addingTimeInterval(-30 * 3600), timeZone: tz) == nil else { return "notice two days before" }
+        guard Signing.notice(expiry: e, now: e.addingTimeInterval(-20 * 3600), timeZone: tz)?.hasPrefix("Aplicația expiră mâine la 14:20.") == true else { return "no notice the day before" }
+        guard Signing.dateText(e, timeZone: tz) == "1 dec. 2026, 14:20" else { return "date text \(Signing.dateText(e, timeZone: tz))" }
+        // the simulator has no provisioning profile: no date and no notice
+        let m = AppModel()
+        guard m.signingExpiry == nil, m.expiryNotice == nil else { return "the simulator shows an expiry" }
+        return nil
+    }
+
     func damagedSettings() async -> String? {
         let d = UserDefaults.standard
         d.set("junk", forKey: "hh.share"); d.set(Data([0xFF, 0x00, 0x7B]), forKey: "hh.library"); d.set(42, forKey: "hh.dlna")

@@ -19,9 +19,11 @@ final class Diagnostics: ObservableObject {
         }
     }
     func report(_ m: AppModel) -> String {
-        var r = ["Filmoteca iOS diagnostic report", "generated: \(Date())", "device: \(m.deviceLabel) (\(m.deviceId)) \(UIDevice.current.model) \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
+        let expires: String = m.signingExpiry.map { ISO8601DateFormatter().string(from: $0) } ?? "none"
+        var r: [String] = ["Filmoteca iOS diagnostic report", "generated: \(Date())", "device: \(m.deviceLabel) (\(m.deviceId)) \(UIDevice.current.model) \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
                  "share: host=\(m.share.host) share=\(m.share.share) user=\(m.share.username.isEmpty ? "none" : "set")", "dlna: \(m.dlnaLocation)",
-                 "library files: \(m.library.byItem.count)", "pending saves: \(m.pendingCount)", "", "resume samples:"] + samples.map { "  " + $0 }
+                 "library files: \(m.library.byItem.count)", "pending saves: \(m.pendingCount)",
+                 "signature expires: \(expires)", "", "resume samples:"] + samples.map { "  " + $0 }
         r += ["", "log:"] + lines.map { "  " + $0 }
         return Redact.redact(r.joined(separator: "\n"))
     }
@@ -36,6 +38,16 @@ struct DiagnosticsView: View {
             Section("Dispozitiv") {
                 Text("\(UIDevice.current.model) · \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
                 Text("ID: \(model.deviceId) · salvări în așteptare: \(model.pendingCount)").font(.footnote)
+            }
+            Section("Aplicație") {
+                Text("Filmoteca \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
+                if let e = model.signingExpiry {
+                    Text("Semnătura expiră: \(Signing.dateText(e))")
+                    Text("După această dată aplicația nu mai pornește până o reinstalezi cu Sideloadly de pe laptop. Istoricul rămâne pe stick.").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("Fără dată de expirare (simulator sau App Store)").font(.footnote).foregroundStyle(.secondary)
+                }
+                if let t = model.scannedAt { Text("Ultima scanare pe acest dispozitiv: \(Signing.dateText(t))").font(.footnote) }
             }
             Section("Probă de scriere între dispozitive") {
                 TextField("Cod probă", text: $code).textInputAutocapitalization(.characters)
