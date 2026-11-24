@@ -161,6 +161,8 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
     await page.evaluate(function (k) { App.go('detail', { key: k }); }, keyPath);
     await page.waitForSelector('#d-resume', { timeout: 10000 });
+    // the page may be drawn before the stick answered; it is drawn again with the fresh spot once it does
+    await page.waitForFunction(function () { var b = document.getElementById('d-resume'); return b && /00:00:50/.test(b.textContent); }, null, { timeout: 8000 }).catch(function () {});
     var resumeLabel = await page.textContent('#d-resume');
     step('after app restart: Resume shows the TV rewind (00:00:50), not the larger iPad position', /00:00:50/.test(resumeLabel), resumeLabel.trim());
     await page.screenshot({ path: path.join(shots, '06-detail-resume.png') });

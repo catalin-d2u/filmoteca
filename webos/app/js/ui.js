@@ -372,7 +372,12 @@
     draw();
     Meta.ensure(lib).then(function () { return Skips.prefetch(lib); });
     var pid = profile.profileId;
-    Data.progressFor(pid).then(function (p) { if (!profile || profile.profileId !== pid || sameProgress(progress, p)) return; progress = p; redraw(); });   // drawn again only when something changed
+    Data.progressFor(pid).then(function (p) {   // drawn again only when something changed
+      if (!profile || profile.profileId !== pid || sameProgress(progress, p)) return;
+      progress = p;
+      // a title opened before the stick answered shows the fresh spot too (it kept the one saved on the TV before)
+      if (stack[stack.length - 1].name === 'detail' && !Player.isOpen()) { Nav.remember('detail'); render(true); } else redraw();
+    });
   };
 
   SCREENS.detail = function (params) {
