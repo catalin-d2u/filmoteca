@@ -1,7 +1,9 @@
 /* Resume positions per (profile, item), with save cadence and conflict rules.
  *
  * Record body: { profileId, itemId, positionMs, durationMs, event, watched, sessionId, basis }
- *   event: tick | pause | stop | seek | complete | startOver | markWatched | markUnwatched | background
+ *   event: tick | pause | stop | seek | complete | startOver | markWatched | markUnwatched | background | hide
+ *   hidden: true after "hide" ("Scoate din Continuă vizionarea"): left out of Continue watching, spot kept; the next
+ *   save of any other kind (playing it again) brings it back.
  *
  * Conflict rules (never "largest position wins"):
  *  1. Ordering is by HLC. A writer always advances past the newest record it has seen, so a
@@ -93,9 +95,11 @@
   ProgressSession.prototype._body = function (event, positionMs) {
     var watched = event === 'markWatched' ? true : event === 'markUnwatched' || event === 'startOver' ? false
       : event === 'complete' ? true : isWatched(positionMs, this.durationMs);
-    return { profileId: this.profileId, itemId: this.itemId, positionMs: Math.max(0, Math.round(positionMs)),
+    var body = { profileId: this.profileId, itemId: this.itemId, positionMs: Math.max(0, Math.round(positionMs)),
       durationMs: Math.round(this.durationMs || 0), event: event, watched: watched,
       sessionId: this.sessionId, basis: this.observed };
+    if (event === 'hide') body.hidden = true;
+    return body;
   };
 
   /** Player events. tick() is cheap: it saves only every TICK_MS of wall time. */
@@ -184,10 +188,10 @@
       .filter(function (r) { return r && !r.watched && r.positionMs >= MIN_RESUME_MS; })
       .sort(function (a, b) { return -S.compareHlc(a.hlc, b.hlc); })
       .filter(function (r) {
-        if (!groupOf) return true;
+        if (!groupOf) return !r.hidden;
         var g = groupOf(r.itemId);
         if (g == null || Object.prototype.hasOwnProperty.call(seen, g)) return false;
-        seen[g] = true; return true;
+        seen[g] = true; return !r.hidden;   // a hidden series also keeps its older episodes out of the row
       })
       .slice(0, limit || 30);
   }

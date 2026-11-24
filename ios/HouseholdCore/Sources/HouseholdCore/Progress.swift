@@ -89,8 +89,10 @@ public final class ProgressSession: @unchecked Sendable {
         case "markUnwatched", "startOver": watched = false
         default: watched = ProgressRules.isWatched(pos, dur)
         }
-        return ["profileId": profileId, "itemId": itemId, "positionMs": max(0, Num.clamp(pos)), "durationMs": max(0, Num.clamp(dur)), "event": event,
-                "watched": watched, "sessionId": sessionId, "basis": obs]
+        var b: Record = ["profileId": profileId, "itemId": itemId, "positionMs": max(0, Num.clamp(pos)), "durationMs": max(0, Num.clamp(dur)), "event": event,
+                         "watched": watched, "sessionId": sessionId, "basis": obs]
+        if event == "hide" { b["hidden"] = true }   // "Scoate din Continuă vizionarea": out of the row, spot kept; any later save shows it again
+        return b
     }
     @discardableResult public func tick(_ pos: Int64) async throws -> Bool {
         let t = now()
@@ -164,11 +166,12 @@ public final class ProgressSession: @unchecked Sendable {
     public static func continueWatching(_ byItem: [String: Record], limit: Int = 30, groupOf: ((String) -> String?)? = nil) -> [Record] {
         let open = byItem.values.filter { ($0["watched"] as? Bool) != true && ProgressRules.int64($0["positionMs"]) >= ProgressRules.minResumeMs }
             .sorted { HLC.compare($0["hlc"] as? String, $1["hlc"] as? String) > 0 }
-        guard let groupOf else { return Array(open.prefix(max(0, limit))) }
+        func hidden(_ r: Record) -> Bool { (r["hidden"] as? Bool) == true }
+        guard let groupOf else { return Array(open.filter { !hidden($0) }.prefix(max(0, limit))) }
         var seen = Set<String>(), out: [Record] = []
         for r in open where out.count < limit {
             guard let g = groupOf(r["itemId"] as? String ?? ""), seen.insert(g).inserted else { continue }
-            out.append(r)
+            if !hidden(r) { out.append(r) }   // a hidden series also keeps its older episodes out of the row
         }
         return out
     }

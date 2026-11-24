@@ -259,4 +259,21 @@ test('continue watching: one card per series, the episode watched last; movies a
   assert.deepStrictEqual(ids(P.continueWatching(recs, 20, function (id) { return title[id]; })), ['a1', 'e2', 'm1']);
   assert.deepStrictEqual(ids(P.continueWatching(recs, 2, function (id) { return title[id]; })), ['a1', 'e2']);
   assert.deepStrictEqual(ids(P.continueWatching(recs, 20)), ['gone', 'a1', 'e2', 'm1', 'e1'], 'without groupOf: every open item, as before');
+  // "Scoate din Continuă vizionarea": the series' newest record is hidden, so its older open episode stays out too
+  var hid = Object.assign({}, recs, { e2: Object.assign({}, recs.e2, { hidden: true }) });
+  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; })), ['a1', 'm1']);
+  assert.deepStrictEqual(ids(P.continueWatching(hid, 20)), ['gone', 'a1', 'm1', 'e1']);
+  // playing another episode afterwards brings the series back with that one
+  hid.e5 = { itemId: 'e5', positionMs: 400000, durationMs: 1400000, watched: false, hlc: h(8) }; title.e5 = 'show:bleach';
+  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; })), ['e5', 'a1', 'm1']);
+});
+test('progress: "hide" keeps the spot and leaves the row; the next save of any kind shows it again', function () {
+  var share = new MemShare(), st = new core.store.Store(share.view('x'), '/HP', new core.store.Hlc('tv'));
+  var s = new core.progress.ProgressSession({ store: st }, 'profilea', 'f1_h', 1400000), rec;
+  return s.start().then(function () { return s.pause(500000); }).then(function () { return s.save('hide', 500000); })
+    .then(function () { return st.get(core.progress.collectionFor('profilea'), 'f1_h'); })
+    .then(function (r) { rec = r; assert.strictEqual(r.hidden, true); assert.strictEqual(r.watched, false); assert.strictEqual(core.progress.resumePointMs(r) > 0, true);
+      assert.deepStrictEqual(core.progress.continueWatching({ f1_h: r }), []); return s.pause(520000); })
+    .then(function () { return st.get(core.progress.collectionFor('profilea'), 'f1_h'); })
+    .then(function (r) { assert.ok(!r.hidden, 'playing again shows it'); assert.strictEqual(core.progress.continueWatching({ f1_h: r }).length, 1); });
 });

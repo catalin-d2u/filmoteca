@@ -16,5 +16,11 @@ final class ContinueWatchingTests: XCTestCase {
         XCTAssertEqual(ids(ProgressSession.continueWatching(recs, limit: 20, groupOf: { title[$0] })), ["a1", "e2", "m1"])
         XCTAssertEqual(ids(ProgressSession.continueWatching(recs, limit: 2, groupOf: { title[$0] })), ["a1", "e2"])
         XCTAssertEqual(ids(ProgressSession.continueWatching(recs, limit: 20)), ["gone", "a1", "e2", "m1", "e1"])
+        // "Scoate din Continuă vizionarea": the series' newest record is hidden, so its older open episode stays out too
+        var hid = recs; hid["e2"]?["hidden"] = true
+        XCTAssertEqual(ids(ProgressSession.continueWatching(hid, limit: 20, groupOf: { title[$0] })), ["a1", "m1"])
+        XCTAssertEqual(ids(ProgressSession.continueWatching(hid, limit: 20)), ["gone", "a1", "m1", "e1"])
+        var title2 = title; title2["e5"] = "show:bleach"; hid["e5"] = r("e5", 400_000, false, 8)
+        XCTAssertEqual(ids(ProgressSession.continueWatching(hid, limit: 20, groupOf: { title2[$0] })), ["e5", "a1", "m1"])
     }
 }
