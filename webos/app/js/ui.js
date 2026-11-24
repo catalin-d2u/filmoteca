@@ -270,19 +270,29 @@
    * when it found something. */
   var AUTO_SCAN_MS = 6 * 3600e3, AUTO_RETRY_MS = 30 * 60e3, autoScan = false, autoFailedAt = 0;   // a failed one (router off) is tried again after 30 min, not at every redraw
   function autoScanDue() { return !scanning && !!(S.share || S.dlna) && Date.now() - autoFailedAt > AUTO_RETRY_MS && Date.now() - (Date.parse(Data.cache().scannedAt || '') || 0) > AUTO_SCAN_MS; }
+  function busyHtml() { return scanning && autoScan ? '<span class="tb-busy">' + Icon.x('refresh') + ' ' + T.autoScanning + '</span>' : Meta.busy() ? '<span class="tb-busy">Imagini…</span>' : ''; }
+  /** Only the label at the top changes: drawing the whole home again for it made the pictures blink. */
+  function showBusy() {
+    var r = document.querySelector('.topbar .tb-right'); if (!r) return;
+    var old = r.querySelector('.tb-busy'); if (old) r.removeChild(old);
+    var h = busyHtml(); if (h) r.insertAdjacentHTML('afterbegin', h);
+  }
+  /** What the home shows of the library: the files and where they are. */
+  function libSig() { return (Data.cache().files || []).map(function (f) { return f.itemId + '|' + f.path; }).sort().join('\n'); }
   function runScan(quiet, redraw) {
     var label = function (m) { var b = document.querySelector('#b-scan .lbl'); if (b) b.textContent = m; };   // the screen may be drawn again meanwhile
-    var before = Object.keys(Data.lib().byItem).length;
-    scanning = true; autoScan = quiet; if (quiet) redraw(); else label(T.scanning);
+    var before = Object.keys(Data.lib().byItem).length, sig = libSig();
+    scanning = true; autoScan = quiet; if (quiet) showBusy(); else label(T.scanning);
     Data.scan(function (m) { if (!quiet) label(m); }).then(function (c) {
       scanning = false; autoScan = false;
       var added = Object.keys(Data.lib().byItem).length - before;
       if (!quiet) toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB');
       else if (added > 0) toast(added === 1 ? T.foundOne : T.foundMany.replace('{n}', added));
-      redraw(); Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); });
+      if (!quiet || libSig() !== sig) redraw(); else showBusy();   // a quiet scan that found nothing new leaves the page as it is
+      Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); });
     }, function (e) {
       scanning = false; autoScan = false; if (quiet) autoFailedAt = Date.now(); Diag.log(quiet ? 'warn' : 'bad', 'scan failed: ' + e.message);
-      if (!quiet) { toast('Scanare eșuată: ' + e.message, 6000); label(T.rescanShort); } else redraw();
+      if (!quiet) { toast('Scanare eșuată: ' + e.message, 6000); label(T.rescanShort); } else showBusy();
     });
   }
   SCREENS.home = function () {
@@ -314,7 +324,7 @@
       // data-edge: the arrows reach the menu only from the top of the page (or with Back), never by skipping rows
       html += '<div class="topbar"><div class="tb-left"><div class="tb-brand">' + LOGO + T.appName + '</div><div class="tb-menu">' +
         menu.map(function (k) { return '<span class="tb-item' + (k[0] === 'home' ? ' on' : '') + '" data-f data-edge data-id="m-' + k[0] + '" data-menu="' + k[0] + '">' + esc(k[1]) + '</span>'; }).join('') +
-        '</div></div><div class="tb-right">' + (scanning && autoScan ? '<span class="tb-busy">' + Icon.x('refresh') + ' ' + T.autoScanning + '</span>' : Meta.busy() ? '<span class="tb-busy">Imagini…</span>' : '') +
+        '</div></div><div class="tb-right">' + busyHtml() +
         '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' +
         '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof"><span class="tb-av" style="' + tileBg(profile.color) + '">' + HH.avatars.svg(profile.avatar) + '</span><span class="tb-name">' + esc(profile.name) + '</span></span>' +
         '</div></div></div>';
@@ -528,7 +538,13 @@
     return ka.length === kb.length && ka.every(function (k) { return b[k] && a[k] && b[k].hlc === a[k].hlc; });
   }
   window.App = { go: go, back: back, toast: toast, titleFor: titleFor, refresh: refresh };
-  document.addEventListener('webOSRelaunch', function () { if (Player.isOpen()) return; });
+  // Opened again from the launcher while it was still running behind (Home, then the Filmoteca icon): the TV shows it only
+  // after activate(). It never asked for that, so the app stayed hidden and the icon seemed to do nothing.
+  document.addEventListener('webOSRelaunch', function () {
+    var sys = window.webOSSystem && window.webOSSystem.activate ? window.webOSSystem : window.PalmSystem;
+    try { if (sys && sys.activate) sys.activate(); } catch (err) { Diag.log('warn', 'activate failed: ' + err.message); }
+    setTimeout(refresh, 300);   // what another device saved meanwhile
+  });
   Luna.holdService();
   Data.flushLeftovers().catch(function () {});
   // the daily clean-up of the shared folder starts a while after the app opens, and pauses while a video starts or a scan runs

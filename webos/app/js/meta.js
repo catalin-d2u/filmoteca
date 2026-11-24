@@ -89,13 +89,18 @@
   }
 
   // ---------- pictures ----------
-  var blobs = {};
-  /** <img> for a remote picture; falls back to the stick copy, then to the placeholder underneath. */
+  var blobs = {}, loaded = {};
+  /** <img> for a remote picture; falls back to the stick copy, then to the placeholder underneath. A picture fades in the
+   *  first time only: one already shown is drawn at once, because a redraw (fresh progress, a quiet scan) used to make
+   *  every picture on the page blink. */
   function img(url, cls) {
     if (!url) return '';
-    if (blobs[url]) return '<img class="' + (cls || 'art') + '" src="' + blobs[url] + '" alt="">';
-    return '<img class="' + (cls || 'art') + '" src="' + esc(url) + '" data-art="' + esc(url) + '" loading="lazy" alt="" onload="this.classList.add(\'in\')" onerror="Meta.fallback(this)">';
+    var c = cls || 'art';
+    if (blobs[url]) return '<img class="' + c + ' in" src="' + blobs[url] + '" alt="">';   // the stick copy (it stayed invisible after a redraw)
+    if (loaded[url]) return '<img class="' + c + ' in" src="' + esc(url) + '" data-art="' + esc(url) + '" alt="" onerror="Meta.fallback(this)">';
+    return '<img class="' + c + '" src="' + esc(url) + '" data-art="' + esc(url) + '" loading="lazy" alt="" onload="Meta.shown(this)" onerror="Meta.fallback(this)">';
   }
+  function shown(el) { el.classList.add('in'); var u = el.getAttribute('data-art'); if (u) loaded[u] = true; }
   function fallback(el) {
     var url = el.getAttribute('data-art'); el.onerror = null; el.removeAttribute('data-art');
     var sh = Data.settings.share;
@@ -125,6 +130,6 @@
     attribution: function (key) { var a = M.attribution(M.usable(byKey[key])), r = window.Meta.rating(key); return a + (r ? (a ? ' · ' : '') + 'Nota IMDb: ' + M.IMDB_NOTICE : ''); },
     refreshRatings: refreshRatings,
     ensure: ensure, busy: function () { return busy; }, ratingsBusy: function () { return ratingsBusy; }, onChange: function (fn) { listeners.push(fn); },
-    img: img, fallback: fallback
+    img: img, fallback: fallback, shown: shown
   };
 })();

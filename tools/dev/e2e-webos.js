@@ -386,15 +386,24 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       window.__busy = 0; window.__busyObs = new MutationObserver(function () { var b = document.querySelector('.tb-busy'); if (b && /Caut episoade noi/.test(b.textContent)) window.__busy++; });
       window.__busyObs.observe(document.body, { childList: true, subtree: true });
     });
-    await page.evaluate(function (t) { var c = Data.cache(); c.scannedAt = t; Data.lsSet('hh.library', c); App.go('detail', { key: Object.keys(Data.lib().titles)[0] }); App.back(); }, oldAt);
+    await page.evaluate(function (t) { var c = Data.cache(); c.scannedAt = t; Data.lsSet('hh.library', c); App.go('detail', { key: Object.keys(Data.lib().titles)[0] }); App.back(); window.__homeNode = document.getElementById('home-scroll'); }, oldAt);
     await page.waitForFunction(function (t) { return Data.cache().scannedAt !== t; }, oldAt, { timeout: 120000 });
+    await page.waitForTimeout(500);
     var busySeen = await page.evaluate(function () { return window.__busy > 0; });
+    var samePage = await page.evaluate(function () { return document.getElementById('home-scroll') === window.__homeNode && !document.querySelector('.tb-busy'); });   // nothing new: the page was not drawn again (it made the pictures blink)
     var after = await page.evaluate(function () { return { n: Data.cache().files.length, label: document.querySelector('#b-scan .lbl').textContent }; });
     await page.evaluate(function () { App.go('detail', { key: Object.keys(Data.lib().titles)[0] }); App.back(); });
     await page.evaluate(function () { window.__busy = 0; }); await page.waitForTimeout(3000);
     var again = await page.evaluate(function () { window.__busyObs.disconnect(); return window.__busy > 0; });
     step('library: the home looks for new episodes by itself when the last scan is over 6 hours old, quietly, and not again right after',
-      busySeen && after.n === counts.files && after.label === 'Rescanează' && !again, 'shown ' + busySeen + ', ' + after.n + ' files, button "' + after.label + '", again ' + again);
+      busySeen && samePage && after.n === counts.files && after.label === 'Rescanează' && !again, 'shown ' + busySeen + ', page kept ' + samePage + ', ' + after.n + ' files, button "' + after.label + '", again ' + again);
+    // Home on the remote, then the Filmoteca icon again: the app must ask the TV to show it (it used to stay hidden)
+    var activated = await page.evaluate(function () {
+      var n = 0; window.webOSSystem = { activate: function () { n++; } };
+      document.dispatchEvent(new Event('webOSRelaunch'));
+      delete window.webOSSystem; return n;
+    });
+    step('launcher: opened again while running behind, the app asks the TV to bring it to the front', activated === 1, 'activate() called ' + activated + ' time(s)');
     // the monthly Developer Mode reminder
     await page.evaluate(function () { Data.settings.extendAt = Date.now() - 31 * 864e5; Data.saveSettings(); document.getElementById('b-prof').click(); });
     await page.waitForSelector('.who-note');
