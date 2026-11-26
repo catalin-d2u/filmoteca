@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.11_all.ipk`.
+`com.household.player_0.3.12_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.11_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.12_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.11_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.12_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.10 la 0.3.11): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.11 la 0.3.12): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -109,7 +109,7 @@ Posterele apar singure în câteva secunde. Dacă iPhone-ul a găsit deja imagin
 - **Scoate din Continuă**, pe pagina unui titlu aflat în **Continuă vizionarea**, îl scoate din rând (de la 0.3.9). Locul la care ai rămas se păstrează: **Continuă** de pe pagina titlului pornește tot de acolo, iar după ce te mai uiți puțin, titlul revine singur în rând.
 - Pe pagina serialului, fiecare episod are în dreapta un **buton rotund** (de la 0.3.9). **OK** pe el îl marchează ca văzut (se face verde, cu bifă); încă un **OK** îl marchează ca nevăzut. Se salvează pe stick, deci se vede și pe telefon.
 - Dacă apeși **Home** și deschizi din nou Filmoteca din lista de aplicații, revine unde erai (reparat în 0.3.10; înainte nu se mai deschidea). Pozele nu mai clipesc când pagina se actualizează.
-- **Limba aplicației** (de la 0.3.11): pe **Cine se uită?** apeși **Setări** și sus alegi **Română** (implicit) sau **English**. Aplicația repornește imediat în limba aleasă. Se schimbă doar pe televizorul acela, iar subtitrările rămân cum le-ai ales.
+- **Limba aplicației** (de la 0.3.12): pe **Cine se uită?** apeși **Setări** și sus alegi **Română** (implicit) sau **English**. Aplicația repornește imediat în limba aleasă. Se schimbă doar pe televizorul acela, iar subtitrările rămân cum le-ai ales.
 - Când ultima scanare e mai veche de 6 ore, ecranul principal **caută singur episoade noi** (de la 0.3.9). Sus în dreapta scrie „Caut episoade noi…” cât durează, iar dacă găsește ceva îți spune câte. **Rescanează** merge în continuare oricând. Dacă routerul nu răspunde, mai încearcă după 30 de minute.
 - Sus e un meniu: **Acasă · Seriale · Anime · Filme**, apoi **Rescanează** și, în dreapta, fața profilului cu numele lui lângă (numele de la 0.3.8), ca să vezi oricând cine se uită. Ajungi la el cu **sus** de pe imaginea mare sau cu **Înapoi** de pe orice rând. **OK** pe Seriale, Anime sau Filme te duce la rândul lor; profilul din dreapta te duce la **Cine se uită?**. **Diagnostic** e acum doar pe ecranul **Cine se uită?**.
 - Imaginea mare e un panou sub meniu, iar primul rând (de obicei **Continuă vizionarea**) se vede dedesubt de cum intri. Pe imagine și pe pagina titlului apar anii (la seriale, de la primul la ultimul an, sau „prezent” dacă încă rulează) și nota IMDb, de exemplu „2004–2012 • ★ 8,2 IMDb” (de la 0.3.7). Nota vine din fișierul public de note al IMDb, descărcat întreg o dată pe săptămână (cam 8 MB), așa că IMDb nu află ce titluri ai; notele se păstrează pe stick pentru toate dispozitivele.
