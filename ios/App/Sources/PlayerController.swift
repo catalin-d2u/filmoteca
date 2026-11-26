@@ -481,6 +481,7 @@ struct PlayerView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var meta: MetaService
     @StateObject private var pc = PlayerController()
+    @StateObject private var levels = SwipeLevels()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var showControls = true
@@ -516,7 +517,9 @@ struct PlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VLCVideoView(pc: pc).ignoresSafeArea()
+            HiddenVolumeView(levels: levels).frame(width: 1, height: 1).allowsHitTesting(false)
             tapLayer
+            if let k = levels.shown { SwipeLevelBar(kind: k, level: levels.level).transition(.opacity) }
             if skipFlash != 0 { skipBadge.transition(.opacity) }
             if showControls { controls.transition(.opacity) }
             if showSkipIntro { skipIntroButton.transition(.opacity) }
@@ -536,12 +539,12 @@ struct PlayerView: View {
             scheduleHide()
             await demo()
         }
-        .onChange(of: phase) { _, p in if p == .background { pc.background() } else if p == .active { pc.foreground() } }
+        .onChange(of: phase) { _, p in if p == .background { levels.restoreBrightness(); pc.background() } else if p == .active { pc.foreground() } }
         .onChange(of: pc.isPlaying) { _, playing in if playing { scheduleHide() } else { withAnimation { showControls = true } } }
         .onChange(of: pc.timeMs) { _, _ in evaluateUpNext() }
         .onChange(of: pc.ended) { _, ended in if ended { upNextDismissed = false; evaluateUpNext() } }
         .onChange(of: pc.current) { _, c in if let c, c.id != entry.id { entry = c; upNextDismissed = false } }
-        .onDisappear { upNextTask?.cancel(); Orientation.restore(); pc.leave() }
+        .onDisappear { upNextTask?.cancel(); levels.restoreBrightness(); Orientation.restore(); pc.leave() }
     }
 
     /// Screens for the CI screenshots (launch arguments -demoLibrary -demoScreen tracks|upnext).
@@ -551,6 +554,7 @@ struct PlayerView: View {
         if screen == "tracks" { showTracks = true }
         if screen == "upnext", next != nil { demoSkip = false; upNextAuto = true; upNextLeft = 7 }
         if screen == "player" { demoSkip = true }
+        if screen == "swipe" { withAnimation { showControls = false }; levels.level = 0.7; levels.shown = .brightness }
         // subtitle size check on a real clip: "subsize" plays at the saved size, "subsize2" goes to 200% while playing
         if screen.hasPrefix("subsize"), let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("subsize.mkv"),
            FileManager.default.fileExists(atPath: url.path) {
@@ -563,14 +567,24 @@ struct PlayerView: View {
     }
 
     // MARK: gestures
+    /// Tap = show/hide controls, double tap = ±10 s, vertical swipe: left half = volume, right half = brightness.
     var tapLayer: some View {
-        HStack(spacing: 0) {
-            Color.clear.contentShape(Rectangle())
-                .gesture(TapGesture(count: 2).onEnded { skip(-1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
-            Color.clear.contentShape(Rectangle())
-                .gesture(TapGesture(count: 2).onEnded { skip(1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
+        GeometryReader { g in
+            HStack(spacing: 0) {
+                Color.clear.contentShape(Rectangle())
+                    .gesture(TapGesture(count: 2).onEnded { skip(-1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
+                    .simultaneousGesture(levelSwipe(.volume, height: g.size.height))
+                Color.clear.contentShape(Rectangle())
+                    .gesture(TapGesture(count: 2).onEnded { skip(1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
+                    .simultaneousGesture(levelSwipe(.brightness, height: g.size.height))
+            }
         }
         .ignoresSafeArea()
+    }
+    func levelSwipe(_ kind: SwipeKind, height: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { levels.changed($0, kind: kind, height: height) }
+            .onEnded { _ in levels.ended() }
     }
     func toggleControls() {
         PlayerController.autoChain = 0
