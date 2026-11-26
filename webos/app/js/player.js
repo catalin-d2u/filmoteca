@@ -86,7 +86,7 @@
       if (state.programmaticSeek) { state.programmaticSeek = false; return; }
       session.seeked(v.currentTime * 1000).catch(onSaveError);
     };
-    v.onpause = function () { paintToggle(); if (session && !v.ended && !state.closing) session.pause(v.currentTime * 1000).catch(onSaveError); };
+    v.onpause = function () { paintToggle(); if (session && !v.ended && !state.closing && !state.nextPending) session.pause(v.currentTime * 1000).catch(onSaveError); };
     v.onplay = paintToggle;
     v.ontimeupdate = function () {
       if (!session || state.closing) return;
@@ -102,6 +102,7 @@
       if (!session || state.closing) return;
       if (!state.completed) { state.completed = true; session.complete().catch(onSaveError); }
       hideSkip();
+      if (state.nextPending) return;   // "Redă acum" already pressed: the next episode is on its way
       var nx = HH.library.nextEpisode(Data.lib(), entry.itemId);
       if (!nx) return close();
       if (!state.upnext) showUpNext(nx);   // dismissed during the credits: offer it again now
@@ -512,7 +513,12 @@
   function playNext(nx) {
     var p = profile, st = state; if (st.userClosed || st.goingNext) return;
     st.goingNext = true; hideUpNext();
-    stopSession().then(function () { if (state !== st || st.userClosed) return; menu.classList.add('hidden'); open(nx, p, { mode: 'resume', title: App.titleFor(nx) }); });
+    stopSession().then(function () {
+      if (state !== st || st.userClosed) return;
+      menu.classList.add('hidden');
+      // the next file is not on the router's DLNA list: open() only shows a message, so go back instead of a black screen
+      open(nx, p, { mode: 'resume', title: App.titleFor(nx) }).then(function (ok) { if (!ok && state !== st && !state.closing) close(); });
+    });
   }
 
   // ---------- intro and credits ----------
@@ -520,6 +526,7 @@
   function updateSkips() { if (entry) state.skip = Skips.forEntry(entry, state.chapters, durMs()); }
   function tickSkips(t) {
     if (!entry || state.closing) return;
+    if (state.nextPending) { hideSkip(); return; }   // "Redă acum" pressed: no card again while this episode is being saved
     var ms = t * 1000, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
     if (offersSkip(ms) && !v.seeking && !osdOpen && !menuOpen && !state.upnext) showSkip(); else hideSkip();
     var at = HH.skips.upNextAt(state.skip, durMs()), nx;
@@ -570,7 +577,10 @@
   function upNextGo(auto) {
     var u = state.upnext, st = state; if (!u || state.closing) return;
     autoChain = auto ? autoChain + 1 : 0;
-    var nx = u.nx; hideUpNext();
+    // The card used to come back a moment later: the credits went on playing while the slow stick saved this episode,
+    // and the next tick showed it again (a second OK then counted as a new press). Now the picture stops and waits.
+    st.nextPending = true;
+    var nx = u.nx; hideUpNext(); hideSkip(); v.pause();
     var done = state.completed ? Promise.resolve() : (state.completed = true, session.complete().catch(function () {}));   // credits count as watched
     done.then(function () { if (state === st && !st.userClosed) playNext(nx); });
   }
@@ -606,6 +616,7 @@
     if (state.closing) { if (!state.userClosed && (e.keyCode === Nav.KEY.BACK || e.keyCode === Nav.KEY.ESC || e.keyCode === Nav.KEY.BACKSPACE || e.keyCode === Nav.KEY.STOP)) close(); return true; }
     var k = e.keyCode, K = Nav.KEY, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
     autoChain = 0;   // someone is watching
+    if (state.nextPending) { if (k === K.BACK || k === K.ESC || k === K.BACKSPACE || k === K.STOP) close(); return true; }   // the next episode is starting
     if (k !== K.BACK && k !== K.ESC && k !== K.BACKSPACE) state.osdAuto = false;
     if (state.upnext && !menuOpen && !osdOpen) {
       if (k === K.OK) { upNextGo(false); return true; }
@@ -637,13 +648,13 @@
   // Magic Remote pointer: moving it brings up the controls (and keeps them up); a click on the picture shows or hides them.
   var lastMove = 0;
   $('player').addEventListener('mousemove', function () {
-    if (!state || state.closing || $('player').classList.contains('hidden') || !document.body.classList.contains('pointer')) return;
+    if (!state || state.closing || state.nextPending || $('player').classList.contains('hidden') || !document.body.classList.contains('pointer')) return;
     var now = Date.now(); if (now - lastMove < 250) return; lastMove = now;
     if (!menu.classList.contains('hidden')) return;
     if (osd.classList.contains('hidden')) showOsd(true); else { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 5000); }
   });
   $('player').addEventListener('click', function (e) {
-    if (!e.detail || !state || state.closing || e.target.closest('[data-f], .panel, .upnext, .skipbtn, #player-menu')) return;
+    if (!e.detail || !state || state.closing || state.nextPending || e.target.closest('[data-f], .panel, .upnext, .skipbtn, #player-menu')) return;
     if (osd.classList.contains('hidden')) showOsd(true); else hideOsd();
   });
   // Flush on background/suspend; refresh when visible again.
