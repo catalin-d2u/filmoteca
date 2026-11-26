@@ -3,7 +3,7 @@
   'use strict';
   var HH = window.HH, S = Data.settings, screenEl = document.getElementById('screen');
   var stack = [], profile = null, progress = {}, profilesCache = Data.lsGet('hh.profiles', []).filter(function (p) { return p && typeof p.profileId === 'string'; }), homeRedraw = null, scanning = false;
-  var COLL = window.Intl && Intl.Collator ? new Intl.Collator('ro') : { compare: function (a, b) { return a < b ? -1 : a > b ? 1 : 0; } };
+  var COLL = window.Intl && Intl.Collator ? new Intl.Collator(window.LANG === 'en' ? 'en' : 'ro') : { compare: function (a, b) { return a < b ? -1 : a > b ? 1 : 0; } };
 
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
   function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
@@ -80,7 +80,7 @@
     var best = null; t.entries.forEach(function (e) { var r = progress[e.itemId]; if (r && (!best || r.hlc > best.hlc)) best = r; });
     return best && !best.watched && best.durationMs ? Math.round(100 * best.positionMs / best.durationMs) : 0;
   }
-  function remaining(r) { var m = Math.max(1, Math.round(((r.durationMs || 0) - (r.positionMs || 0)) / 60000)); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min rămase' : m + ' min rămase'; }
+  function remaining(r) { var m = Math.max(1, Math.round(((r.durationMs || 0) - (r.positionMs || 0)) / 60000)); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + T.minLeft : m + T.minLeft; }
   /** Gradient placeholder with the title; the picture (if any) fades in on top of it. */
   function ph(text, seed) { var h = hue(seed || text); return '<div class="ph" style="background:linear-gradient(160deg,hsl(' + h + ',45%,32%),hsl(' + ((h + 40) % 360) + ',55%,12%))">' + esc(text) + '</div>'; }
   function bar(pct) { return '<div class="bar"><i style="width:' + Math.max(2, Math.min(100, pct)) + '%"></i></div>'; }
@@ -91,7 +91,7 @@
     if (years) bits.push(esc(years));
     if (rating) bits.push('<span class="imdb">' + Icon.x('star') + ' ' + rating + ' <small>IMDb</small></span>');
     ((m && m.genres) || []).slice(0, genres || 3).forEach(function (g) { bits.push(esc(g)); });
-    if (t.kind !== 'movie') bits.push(t.entries.length + (t.entries.length === 1 ? ' episod' : ' episoade'));
+    if (t.kind !== 'movie') bits.push(t.entries.length + (t.entries.length === 1 ? T.episode : T.episodesN));
     return bits.join('<span class="dot">•</span>');
   }
   function posterCard(t, row) {
@@ -107,25 +107,27 @@
   SCREENS.setup = function () {
     var d = S.dlna || {}, sh = S.share || { proto: 'smb' };
     screenEl.innerHTML = '<div class="page scroll" style="padding:60px 96px"><div class="brand"><span class="dot"></span>' + T.appName + '</div><h1 style="margin-top:30px">' + T.setupTitle + '</h1>' +
+      '<h2>' + T.language + '</h2><div><span class="btn' + (LANG === 'ro' ? ' primary' : '') + '" data-f id="l-ro">' + (LANG === 'ro' ? '✓ ' : '') + 'Română</span><span class="btn' + (LANG === 'en' ? ' primary' : '') + '" data-f id="l-en">' + (LANG === 'en' ? '✓ ' : '') + 'English</span></div><p class="muted">' + T.languageHint + '</p>' +
       '<h2>' + T.mediaServer + '</h2><div id="servers"></div>' +
-      '<div class="form"><label>URL descriere</label><input class="input" data-f id="dlna-loc" placeholder="http://192.168.0.1:8200/rootDesc.xml" value="' + esc(d.location || '') + '"></div>' +
-      '<div style="margin-top:16px"><span class="btn" data-f id="b-disc">' + T.discover + '</span><span class="btn" data-f id="b-desc">Folosește URL-ul</span><span id="dlna-status" class="muted"></span></div>' +
+      '<div class="form"><label>' + T.dlnaUrl + '</label><input class="input" data-f id="dlna-loc" placeholder="http://192.168.0.1:8200/rootDesc.xml" value="' + esc(d.location || '') + '"></div>' +
+      '<div style="margin-top:16px"><span class="btn" data-f id="b-disc">' + T.discover + '</span><span class="btn" data-f id="b-desc">' + T.useUrl + '</span><span id="dlna-status" class="muted"></span></div>' +
       '<h2>' + T.share + '</h2><div class="form">' +
-      '<label>Protocol</label><div><span class="btn' + (sh.proto !== 'ftp' ? ' primary' : '') + '" data-f id="p-smb">SMB</span><span class="btn' + (sh.proto === 'ftp' ? ' primary' : '') + '" data-f id="p-ftp">FTP (doar rețeaua locală)</span></div>' +
-      '<label>Adresa routerului</label><input class="input" data-f id="sh-host" placeholder="192.168.0.1" value="' + esc(sh.host || '') + '">' +
-      '<label>Nume partajare / volum</label><input class="input" data-f id="sh-share" placeholder="sda1" value="' + esc(sh.share || '') + '">' +
-      '<label>Subfolder (opțional)</label><input class="input" data-f id="sh-root" placeholder="" value="' + esc(sh.root || '') + '">' +
-      '<label>Utilizator</label><input class="input" data-f id="sh-user" value="' + esc(sh.username || '') + '">' +
-      '<label>Parolă</label><input class="input" data-f id="sh-pass" type="password" value="' + esc(sh.password || '') + '">' +
-      '<label>Numele acestui televizor</label><input class="input" data-f id="dev-label" placeholder="LG OLED sufragerie" value="' + esc(S.deviceLabel || '') + '">' +
+      '<label>Protocol</label><div><span class="btn' + (sh.proto !== 'ftp' ? ' primary' : '') + '" data-f id="p-smb">SMB</span><span class="btn' + (sh.proto === 'ftp' ? ' primary' : '') + '" data-f id="p-ftp">' + T.ftpLocal + '</span></div>' +
+      '<label>' + T.routerAddr + '</label><input class="input" data-f id="sh-host" placeholder="192.168.0.1" value="' + esc(sh.host || '') + '">' +
+      '<label>' + T.shareName + '</label><input class="input" data-f id="sh-share" placeholder="sda1" value="' + esc(sh.share || '') + '">' +
+      '<label>' + T.subfolder + '</label><input class="input" data-f id="sh-root" placeholder="" value="' + esc(sh.root || '') + '">' +
+      '<label>' + T.user + '</label><input class="input" data-f id="sh-user" value="' + esc(sh.username || '') + '">' +
+      '<label>' + T.password + '</label><input class="input" data-f id="sh-pass" type="password" value="' + esc(sh.password || '') + '">' +
+      '<label>' + T.tvName + '</label><input class="input" data-f id="dev-label" placeholder="LG OLED sufragerie" value="' + esc(S.deviceLabel || '') + '">' +
       '</div><div style="margin-top:20px"><span class="btn" data-f id="b-test">' + T.testShare + '</span><span class="btn primary" data-f id="b-save">' + T.save + '</span>' + (stack.length > 1 ? '<span class="btn" data-f id="b-cancel">' + T.cancel + '</span>' : '') +
       '<span id="sh-status" class="muted"></span></div></div>';
+    ['ro', 'en'].forEach(function (l) { document.getElementById('l-' + l).onclick = function () { if (l === LANG) return; S.lang = l; Data.saveSettings(); location.reload(); }; });
     var proto = sh.proto || 'smb';
     function shareCfg() { return { proto: proto, host: val('sh-host'), share: val('sh-share'), root: val('sh-root'), username: val('sh-user'), password: document.getElementById('sh-pass').value, port: proto === 'ftp' ? 21 : 445 }; }
     function useLocation(loc) {
       document.getElementById('dlna-status').textContent = '…';
       return Luna.svc('describe', { location: loc }).then(function (r) {
-        var cd = r.device.contentDirectory; if (!cd) throw new Error('fără ContentDirectory');
+        var cd = r.device.contentDirectory; if (!cd) throw new Error(T.noContentDir);
         S.dlna = { location: loc, controlURL: cd.controlURL, serviceType: cd.serviceType, name: r.device.friendlyName };
         document.getElementById('dlna-loc').value = loc;
         document.getElementById('dlna-status').innerHTML = '<span class="ok">✓ ' + esc(r.device.friendlyName) + '</span>';
@@ -138,25 +140,25 @@
         Diag.log(r.servers.length ? 'ok' : 'warn', 'SSDP: ' + r.servers.length + ' answers');
         var media = r.servers.filter(function (x) { return /MediaServer|ContentDirectory/.test(x.st); });
         var list = media.length ? media : r.servers;
-        document.getElementById('servers').innerHTML = list.map(function (x, i) { return '<span class="btn" data-f data-loc="' + esc(x.location) + '">' + esc(x.location) + '</span>'; }).join('') || '<p class="warn">Niciun server găsit automat. Introdu URL-ul de descriere (vezi ghidul: Probe-Router.ps1).</p>';
+        document.getElementById('servers').innerHTML = list.map(function (x, i) { return '<span class="btn" data-f data-loc="' + esc(x.location) + '">' + esc(x.location) + '</span>'; }).join('') || '<p class="warn">' + T.noServer + '</p>';
         bind('[data-loc]', function (el) { useLocation(el.dataset.loc); });
         st.textContent = '';
         if (list.length === 1) useLocation(list[0].location);
-      }).catch(function (e) { st.innerHTML = '<span class="bad">Căutarea automată a eșuat: ' + esc(e.message) + '</span>'; Diag.log('bad', 'SSDP failed: ' + e.message); });
+      }).catch(function (e) { st.innerHTML = '<span class="bad">' + T.discoverFailed + ': ' + esc(e.message) + '</span>'; Diag.log('bad', 'SSDP failed: ' + e.message); });
     };
     document.getElementById('b-desc').onclick = function () { useLocation(val('dlna-loc')); };
     document.getElementById('p-smb').onclick = function () { proto = 'smb'; document.getElementById('p-smb').classList.add('primary'); document.getElementById('p-ftp').classList.remove('primary'); };
     document.getElementById('p-ftp').onclick = function () { proto = 'ftp'; document.getElementById('p-ftp').classList.add('primary'); document.getElementById('p-smb').classList.remove('primary'); };
     document.getElementById('b-test').onclick = function () {
       var st = document.getElementById('sh-status'); st.textContent = '…';
-      Luna.svc('shareTest', { cfg: shareCfg() }, 20000).then(function (r) { st.innerHTML = '<span class="ok">✓ ' + r.entries + ' elemente, ' + r.ms + ' ms</span>'; Diag.log('ok', 'share test ok (' + r.proto + ', ' + r.ms + ' ms)'); },
+      Luna.svc('shareTest', { cfg: shareCfg() }, 20000).then(function (r) { st.innerHTML = '<span class="ok">✓ ' + r.entries + ' ' + T.items + ', ' + r.ms + ' ms</span>'; Diag.log('ok', 'share test ok (' + r.proto + ', ' + r.ms + ' ms)'); },
         function (e) { st.innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; Diag.log('bad', 'share test failed: ' + e.message); });
     };
     document.getElementById('b-save').onclick = function () {
       var c = shareCfg(); S.share = c.host ? c : null; S.deviceLabel = val('dev-label') || S.deviceLabel; Data.saveSettings();
       // Publish the DLNA description URL (no secrets) so iPhone/iPad can use it without multicast discovery.
       if (S.share && S.dlna) Data.store.put('config', 'dlna', { location: S.dlna.location, name: S.dlna.name || null }).catch(function () {});
-      if (!S.dlna && !S.share) return toast('Configurează cel puțin serverul media.');
+      if (!S.dlna && !S.share) return toast(T.needServer);
       stack = []; go('profiles');
     };
     var c = document.getElementById('b-cancel'); if (c) c.onclick = function () { back(); };
@@ -270,7 +272,7 @@
    * when it found something. */
   var AUTO_SCAN_MS = 6 * 3600e3, AUTO_RETRY_MS = 30 * 60e3, autoScan = false, autoFailedAt = 0;   // a failed one (router off) is tried again after 30 min, not at every redraw
   function autoScanDue() { return !scanning && !!(S.share || S.dlna) && Date.now() - autoFailedAt > AUTO_RETRY_MS && Date.now() - (Date.parse(Data.cache().scannedAt || '') || 0) > AUTO_SCAN_MS; }
-  function busyHtml() { return scanning && autoScan ? '<span class="tb-busy">' + Icon.x('refresh') + ' ' + T.autoScanning + '</span>' : Meta.busy() ? '<span class="tb-busy">Imagini…</span>' : ''; }
+  function busyHtml() { return scanning && autoScan ? '<span class="tb-busy">' + Icon.x('refresh') + ' ' + T.autoScanning + '</span>' : Meta.busy() ? '<span class="tb-busy">' + T.pictures + '</span>' : ''; }
   /** Only the label at the top changes: drawing the whole home again for it made the pictures blink. */
   function showBusy() {
     var r = document.querySelector('.topbar .tb-right'); if (!r) return;
@@ -286,13 +288,13 @@
     Data.scan(function (m) { if (!quiet) label(m); }).then(function (c) {
       scanning = false; autoScan = false;
       var added = Object.keys(Data.lib().byItem).length - before;
-      if (!quiet) toast('✓ ' + c.files.length + ' titluri · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' DLNA potrivite cu SMB');
+      if (!quiet) toast('✓ ' + c.files.length + ' ' + T.titlesN + ' · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' ' + T.dlnaMatched);
       else if (added > 0) toast(added === 1 ? T.foundOne : T.foundMany.replace('{n}', added));
       if (!quiet || libSig() !== sig) redraw(); else showBusy();   // a quiet scan that found nothing new leaves the page as it is
       Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); });
     }, function (e) {
       scanning = false; autoScan = false; if (quiet) autoFailedAt = Date.now(); Diag.log(quiet ? 'warn' : 'bad', 'scan failed: ' + e.message);
-      if (!quiet) { toast('Scanare eșuată: ' + e.message, 6000); label(T.rescanShort); } else showBusy();
+      if (!quiet) { toast(T.scanFailed + ': ' + e.message, 6000); label(T.rescanShort); } else showBusy();
     });
   }
   SCREENS.home = function () {
@@ -305,7 +307,7 @@
       return '<div class="row-block" data-vis="170"><div class="rowname">' + esc(name) + '</div><div class="row"><div class="row-track" data-grow="' + id + '">' + growList(id, 'home', items, idOf, render, 24) + '</div>' +
         (items.length > 5 ? '<span class="row-arrow l" data-dir="-1">' + Icon.x('back') + '</span><span class="row-arrow r" data-dir="1">' + Icon.x('back') + '</span>' : '') + '</div></div>';
     }
-    function posters(id, list) { return row(id, ({ recent: 'Adăugate recent', shows: T.shows, anime: T.anime, movies: T.movies })[id], list, function (t) { return posterCard(t, id); }, function (t) { return id + ':' + t.key; }); }
+    function posters(id, list) { return row(id, ({ recent: T.recentlyAdded, shows: T.shows, anime: T.anime, movies: T.movies })[id], list, function (t) { return posterCard(t, id); }, function (t) { return id + ':' + t.key; }); }
     function draw() {
       lib = Data.lib();
       var cw = HH.progress.continueWatching(progress, 20, function (id) { var e = lib.byItem[id]; return e ? e.titleKey : null; });   // one card per series: the episode watched last
@@ -319,8 +321,8 @@
       html += row('cw', T.continueWatching, cw, continueCard, function (r) { return 'cw:' + r.itemId; });
       if (all.length > 6) html += posters('recent', recent);
       html += posters('shows', shows) + posters('anime', anime) + posters('movies', movies);
-      html += '<div class="footnote">Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: ' + esc(HH.meta.IMDB_NOTICE) +
-        ' Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.</div><div style="height:120px"></div></div>';
+      html += '<div class="footnote">' + T.footnoteArt + esc(HH.meta.IMDB_NOTICE) +
+        T.footnoteHome + '</div><div style="height:120px"></div></div>';
       // data-edge: the arrows reach the menu only from the top of the page (or with Back), never by skipping rows
       html += '<div class="topbar"><div class="tb-left"><div class="tb-brand">' + LOGO + T.appName + '</div><div class="tb-menu">' +
         menu.map(function (k) { return '<span class="tb-item' + (k[0] === 'home' ? ' on' : '') + '" data-f data-edge data-id="m-' + k[0] + '" data-menu="' + k[0] + '">' + esc(k[1]) + '</span>'; }).join('') +
@@ -358,7 +360,7 @@
     function hero(t, cw) {
       var m = Meta.get(t.key), r = cw.filter(function (x) { return lib.byItem[x.itemId].titleKey === t.key; })[0];
       var resumeE = r ? lib.byItem[r.itemId] : null, playE = resumeE || t.entries[0];
-      var label = resumeE ? T.resume + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(resumeE) : '') : 'Redă' + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(playE) : '');
+      var label = resumeE ? T.resume + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(resumeE) : '') : T.play + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(playE) : '');
       var h = hue(t.key), art;
       if (m && m.backdrop) art = '<div class="bd">' + Meta.img(m.backdrop) + '</div><div class="fade"></div>';
       else art = '<div class="bd" style="background:linear-gradient(105deg,hsl(' + h + ',30%,9%) 0%,hsl(' + h + ',34%,17%) 55%,hsl(' + ((h + 30) % 360) + ',40%,26%) 100%)">' +
@@ -366,7 +368,7 @@
       return '<div class="hero' + (m && m.backdrop ? '' : ' flat') + '">' + art + '<div class="info">' +
         '<h1>' + esc(t.title) + '</h1><div class="metaline">' + metaLine(t, m, 2) + '</div>' + (m && m.overview ? '<div class="blurb">' + esc(m.overview) + '</div>' : '') +
         '<div class="actions"><span class="btn play" data-f data-top data-id="h-play" id="h-play" data-play="' + esc(playE.itemId) + '">' + Icon.x('play') + ' ' + esc(label) + '</span>' +
-        '<span class="btn sec" data-f data-top data-id="h-info" data-title="' + esc(t.key) + '">' + Icon.x('info') + ' Detalii</span></div>' +
+        '<span class="btn sec" data-f data-top data-id="h-info" data-title="' + esc(t.key) + '">' + Icon.x('info') + ' ' + T.details + '</span></div>' +
         (r && r.durationMs ? '<div class="hero-bar"><i style="width:' + Math.round(100 * r.positionMs / r.durationMs) + '%"></i></div>' : '') + '</div></div>';
     }
     function continueCard(r) {
@@ -403,7 +405,7 @@
       '<div class="detail-head" style="position:relative"><h1>' + esc(t.title) + '</h1><div class="metaline">' + metaLine(t, m) + '</div>' +
       '<div class="blurb">' + esc(m && m.overview ? m.overview : (main ? main.fileName : '')) + '</div><div class="actions">';
     if (resumeEntry) html += '<span class="btn play" data-f data-top data-id="d-resume" id="d-resume">' + Icon.x('play') + ' ' + T.resume + ' · ' + (t.kind !== 'movie' ? HH.library.episodeLabel(resumeEntry) + ' · ' : '') + Player.fmt(progress[resumeEntry.itemId].positionMs / 1000) + '</span>';
-    if (nextEntry && !resumeEntry) html += '<span class="btn play" data-f data-top data-id="d-next" id="d-next">' + Icon.x('play') + ' ' + (last ? T.next + ' · ' : 'Redă · ') + HH.library.episodeLabel(nextEntry) + '</span>';
+    if (nextEntry && !resumeEntry) html += '<span class="btn play" data-f data-top data-id="d-next" id="d-next">' + Icon.x('play') + ' ' + (last ? T.next + ' · ' : T.play + ' · ') + HH.library.episodeLabel(nextEntry) + '</span>';
     if (main) html += '<span class="btn ' + (resumeEntry ? 'sec' : 'play') + '" data-f data-top data-id="d-start" id="d-start">' + (resumeEntry ? Icon.x('restart') + ' ' : Icon.x('play') + ' ') + T.fromStart + '</span><span class="btn sec" data-f data-top data-id="d-watched" id="d-watched">' + Icon.x('check') + ' ' + (progress[main.itemId] && progress[main.itemId].watched ? T.markUnwatched : T.markWatched) + '</span>';
     if (resumeEntry && !main) html += '<span class="btn sec" data-f data-top data-id="d-restart" id="d-restart">' + Icon.x('restart') + ' ' + T.fromStart + '</span>';
     var inRow = HH.progress.continueWatching(progress, 50, function (id) { var x = lib.byItem[id]; return x ? x.titleKey : null; }).filter(function (r) { var x = lib.byItem[r.itemId]; return x && x.titleKey === t.key; })[0];
@@ -421,7 +423,7 @@
           '<span class="ep-mark' + (r && r.watched ? ' on' : '') + '" data-f data-vis="60" data-visb="220" data-id="k-' + e.itemId + '" data-mark="' + e.itemId + '" data-tip="' + (r && r.watched ? T.markUnwatched : T.markWatched) + '">' + Icon.x('check') + '</span></div>';
       }, 30) + '</div>';
     } else if (t.entries.length > 1) {
-      html += '<div class="rowname">Versiuni</div><div class="episodes">' + t.entries.map(function (e) { return '<div class="ep" data-f data-id="e-' + e.itemId + '" data-ep="' + e.itemId + '"><div class="body"><div class="t">' + esc(e.fileName) + '</div></div></div>'; }).join('') + '</div>';
+      html += '<div class="rowname">' + T.versions + '</div><div class="episodes">' + t.entries.map(function (e) { return '<div class="ep" data-f data-id="e-' + e.itemId + '" data-ep="' + e.itemId + '"><div class="body"><div class="t">' + esc(e.fileName) + '</div></div></div>'; }).join('') + '</div>';
     }
     html += '<div class="attrib">' + esc(Meta.attribution(t.key)) + '</div><div style="height:80px"></div></div></div>';
     screenEl.innerHTML = html;
@@ -454,11 +456,11 @@
   SCREENS.correct = function (params) {
     var e = Data.lib().byItem[params.itemId], p = e.parsed;
     screenEl.innerHTML = '<div class="page"><h1>' + T.correct + '</h1><p>' + esc(e.fileName) + '</p><div class="form">' +
-      '<label>Tip</label><div>' + ['movie', 'show', 'anime'].map(function (k) { return '<span class="btn' + (e.kind === k ? ' primary' : '') + '" data-f data-kind="' + k + '">' + ({ movie: T.movies, show: T.shows, anime: T.anime })[k] + '</span>'; }).join('') + '</div>' +
-      '<label>Titlu</label><input class="input" data-f id="c-title" value="' + esc(p.title) + '"><label>An</label><input class="input" data-f id="c-year" value="' + esc(p.year || '') + '">' +
-      '<label>Sezon</label><input class="input" data-f id="c-season" value="' + esc(p.season || '') + '"><label>Episod(e) ex. 3 sau 3-4</label><input class="input" data-f id="c-eps" value="' + esc(p.episodes ? p.episodes.join('-') : '') + '">' +
-      '<label>Episod absolut (anime)</label><input class="input" data-f id="c-abs" value="' + esc(p.absolute || '') + '"></div>' +
-      '<p class="muted">Corecția se salvează în folderul partajat și apare pe toate dispozitivele.</p><span class="btn primary" data-f id="c-ok">' + T.save + '</span><span class="btn" data-f id="c-cancel">' + T.cancel + '</span></div>';
+      '<label>' + T.kind + '</label><div>' + ['movie', 'show', 'anime'].map(function (k) { return '<span class="btn' + (e.kind === k ? ' primary' : '') + '" data-f data-kind="' + k + '">' + ({ movie: T.movies, show: T.shows, anime: T.anime })[k] + '</span>'; }).join('') + '</div>' +
+      '<label>' + T.titleL + '</label><input class="input" data-f id="c-title" value="' + esc(p.title) + '"><label>' + T.year + '</label><input class="input" data-f id="c-year" value="' + esc(p.year || '') + '">' +
+      '<label>' + T.season + '</label><input class="input" data-f id="c-season" value="' + esc(p.season || '') + '"><label>' + T.episodesL + '</label><input class="input" data-f id="c-eps" value="' + esc(p.episodes ? p.episodes.join('-') : '') + '">' +
+      '<label>' + T.absoluteL + '</label><input class="input" data-f id="c-abs" value="' + esc(p.absolute || '') + '"></div>' +
+      '<p class="muted">' + T.correctionNote + '</p><span class="btn primary" data-f id="c-ok">' + T.save + '</span><span class="btn" data-f id="c-cancel">' + T.cancel + '</span></div>';
     var kind = e.kind;
     bind('[data-kind]', function (el) { kind = el.dataset.kind; Array.prototype.forEach.call(screenEl.querySelectorAll('[data-kind]'), function (x) { x.classList.toggle('primary', x === el); }); });
     document.getElementById('c-cancel').onclick = function () { back(); };
@@ -472,15 +474,15 @@
 
   SCREENS.diag = function () {
     screenEl.innerHTML = '<div class="page"><h1>' + T.diagnostics + '</h1><div id="d-info" class="muted">…</div>' +
-      '<div style="margin:18px 0"><span class="btn" data-f id="x-play">Test redare DLNA</span><span class="btn" data-f id="x-create">Probă scriere: creează</span><span class="btn" data-f id="x-answer">Probă: răspunde la cod</span><span class="btn" data-f id="x-verify">Probă: verifică</span>' +
-      '<span class="btn" data-f id="x-rename">Semantică redenumire</span><span class="btn" data-f id="x-report">Salvează raportul pe stick</span><span class="btn" data-f id="x-render">Subtitrări: ' + esc(S.subtitleRenderer || 'auto') + '</span><span class="btn" data-f id="x-setup">' + T.settings + '</span></div>' +
-      '<div class="form" style="margin-bottom:14px"><label>Cod probă</label><input class="input" data-f id="x-code" value="' + esc(Data.lsGet('hh.probeCode', '')) + '"></div>' +
+      '<div style="margin:18px 0"><span class="btn" data-f id="x-play">' + T.xPlay + '</span><span class="btn" data-f id="x-create">' + T.xCreate + '</span><span class="btn" data-f id="x-answer">' + T.xAnswer + '</span><span class="btn" data-f id="x-verify">' + T.xVerify + '</span>' +
+      '<span class="btn" data-f id="x-rename">' + T.xRename + '</span><span class="btn" data-f id="x-report">' + T.xReport + '</span><span class="btn" data-f id="x-render">' + T.subtitles + ': ' + esc(S.subtitleRenderer || 'auto') + '</span><span class="btn" data-f id="x-setup">' + T.settings + '</span></div>' +
+      '<div class="form" style="margin-bottom:14px"><label>' + T.xCode + '</label><input class="input" data-f id="x-code" value="' + esc(Data.lsGet('hh.probeCode', '')) + '"></div>' +
       '<div class="log" id="diag-log"></div></div>';
     Diag.render(document.getElementById('diag-log'));
     Diag.info().then(function (i) {
       var s = i.sys || {}, v = i.svc || {}, box = document.getElementById('d-info');
       if (box) box.innerHTML = 'Model: <b>' + esc(s.modelName || '?') + '</b> · firmware ' + esc(s.firmwareVersion || '?') + ' · webOS SDK ' + esc(s.sdkVersion || '?') + ' · Chromium ' + esc(s.chromium || '?') +
-        '<br>Serviciu JS: ' + (v.error ? '<span class="bad">' + esc(v.error) + '</span>' : 'Node ' + esc(v.node) + ' · v' + esc(v.version)) + ' · ID dispozitiv ' + esc(S.deviceId) + ' · salvări în așteptare: ' + Data.pendingCount();
+        '<br>' + T.jsService + ': ' + (v.error ? '<span class="bad">' + esc(v.error) + '</span>' : 'Node ' + esc(v.node) + ' · v' + esc(v.version)) + ' · ' + T.deviceId + ' ' + esc(S.deviceId) + ' · ' + T.pendingSaves + ': ' + Data.pendingCount();
       Diag.log('info', 'TV ' + (s.modelName || '?') + ' fw ' + (s.firmwareVersion || '?') + ' sdk ' + (s.sdkVersion || '?') + ' chromium ' + (s.chromium || '?') + ' / service node ' + (v.node || v.error));
     });
     var codeEl = function () { return val('x-code').toUpperCase(); };
@@ -490,7 +492,7 @@
     document.getElementById('x-rename').onclick = function () { HH.probe.renameSemantics(Data.adapter, 'HouseholdPlayer/v1/probe').then(function (r) { Diag.log('info', 'Rename onto existing: ' + JSON.stringify(r)); }); };
     document.getElementById('x-report').onclick = function () { Diag.saveReport().catch(function (e) { Diag.log('bad', 'report save failed: ' + e.message); }); };
     document.getElementById('x-setup').onclick = function () { go('setup'); };
-    document.getElementById('x-render').onclick = function () { var o = ['auto', 'track', 'overlay']; S.subtitleRenderer = o[(o.indexOf(S.subtitleRenderer || 'auto') + 1) % 3]; Data.saveSettings(); document.getElementById('x-render').textContent = 'Subtitrări: ' + S.subtitleRenderer; };
+    document.getElementById('x-render').onclick = function () { var o = ['auto', 'track', 'overlay']; S.subtitleRenderer = o[(o.indexOf(S.subtitleRenderer || 'auto') + 1) % 3]; Data.saveSettings(); document.getElementById('x-render').textContent = T.subtitles + ': ' + S.subtitleRenderer; };
     document.getElementById('x-play').onclick = function () {
       Diag.log('info', 'Browsing ContentDirectory for one video…');
       Data.walkDlna().then(function (items) {

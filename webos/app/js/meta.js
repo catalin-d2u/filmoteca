@@ -120,14 +120,14 @@
     /** Episode title for lists and the player: from the metadata, else from the file name, else "Episodul N". */
     episodeName: function (e) {
       var em = M.episodeFor(M.usable(byKey[e.titleKey]), e), p = e.parsed || {}, n = p.episodes ? p.episodes[0] : p.absolute;
-      return (em && em.name) || p.episodeTitle || (n ? 'Episodul ' + n : e.fileName);
+      return (em && em.name) || p.episodeTitle || (n ? T.episodeN + n : e.fileName);
     },
     kindOf: function (t) { return M.displayKind(t, byKey[t.key]); },
     /** "2004–2012" / "2021–prezent" / "2010" */
     years: function (t) { return M.yearsLabel(M.usable(byKey[t.key]), t.year); },
     /** IMDb rating as "8,2", or '' */
-    rating: function (key) { return M.ratingText(M.ratingFor(ratings, M.usable(byKey[key]))); },
-    attribution: function (key) { var a = M.attribution(M.usable(byKey[key])), r = window.Meta.rating(key); return a + (r ? (a ? ' · ' : '') + 'Nota IMDb: ' + M.IMDB_NOTICE : ''); },
+    rating: function (key) { var r = M.ratingText(M.ratingFor(ratings, M.usable(byKey[key]))); return window.LANG === 'en' ? r.replace(',', '.') : r; },
+    attribution: function (key) { var a = M.attribution(M.usable(byKey[key]), window.LANG), r = window.Meta.rating(key); return a + (r ? (a ? ' · ' : '') + T.imdbNote + M.IMDB_NOTICE : ''); },
     refreshRatings: refreshRatings,
     ensure: ensure, busy: function () { return busy; }, ratingsBusy: function () { return ratingsBusy; }, onChange: function (fn) { listeners.push(fn); },
     img: img, fallback: fallback, shown: shown

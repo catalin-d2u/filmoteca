@@ -427,6 +427,16 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var rep = fs.readFileSync(path.join(MEDIA, 'HouseholdPlayer/diagnostics', reps[reps.length - 1]), 'utf8');
     step('diagnostic report saved on the share without the password', rep.indexOf(cfg.password) < 0 && /resume samples/.test(rep), reps[reps.length - 1]);
     await page.screenshot({ path: path.join(shots, '07-diagnostics.png') });
+    // ---- app language: English from Settings, only on this device, back to Romanian ----
+    await page.evaluate(function () { App.go('setup'); });
+    await page.click('#l-en'); await page.waitForSelector('.who-title');
+    var en = await page.evaluate(function () { return { lang: document.documentElement.lang, title: document.querySelector('.who-title').textContent, btns: document.querySelector('.who-actions').textContent, stick: Data.settings.lang }; });
+    await page.evaluate(function () { App.go('setup'); });
+    var enSetup = await page.textContent('h1');
+    await page.click('#l-ro'); await page.waitForSelector('.who-title');
+    var ro = await page.evaluate(function () { return { lang: document.documentElement.lang, title: document.querySelector('.who-title').textContent }; });
+    step('language: English picked in Settings restarts the app in English ("Who\'s watching?", Settings), Romanian again after picking Română',
+      en.lang === 'en' && en.title === "Who's watching?" && /Settings/.test(en.btns) && enSetup === 'Settings' && ro.lang === 'ro' && ro.title === 'Cine se uită?', JSON.stringify([en, enSetup, ro]));
   } catch (e) { step('unexpected error', false, e.stack); try { console.log('video state:', JSON.stringify(await page.evaluate(function () { var v = document.getElementById('video'); return { src: v.currentSrc, rs: v.readyState, ns: v.networkState, err: v.error && v.error.code, t: v.currentTime, paused: v.paused, playerHidden: document.getElementById('player').className, log: Data.lsGet('hh.diag.log', []).slice(-5) }; }))); await page.screenshot({ path: path.join(shots, 'zz-failure.png') }); } catch (e2) {} }
   finally {
     await browser.close(); dlna.close(); dev.close();

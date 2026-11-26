@@ -18,6 +18,8 @@ final class AppModel: ObservableObject {
     private var progressOf = ""
     @Published var status: String = ""
     @Published var pendingCount = 0
+    /// "ro" or "en": the language of this device's app (Settings). The whole screen is drawn again when it changes.
+    @Published var language = AppLanguage.code { didSet { AppLanguage.set(language) } }
     /// True once the stick answered; the profile screen waits for it instead of showing an empty list.
     @Published private(set) var isConnected = false
     @Published private(set) var connecting = false
@@ -102,7 +104,7 @@ final class AppModel: ObservableObject {
             defer { connecting = false; connectTask = nil }
             for attempt in 0..<4 {
                 do { try await connect(); status = ""; return true } catch {
-                    status = "Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))"
+                    status = L("Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))", "Cannot connect to the stick: \(Redact.redact(error.localizedDescription))")
                     if attempt < 3 { try? await Task.sleep(for: .seconds(2 + attempt * 2)) }
                 }
             }
@@ -121,12 +123,12 @@ final class AppModel: ObservableObject {
             profiles = all.values.filter { ($0["deleted"] as? Bool) != true }.sorted { ($0["createdAt"] as? String ?? "") < ($1["createdAt"] as? String ?? "") }
             defaults.set(JSON.data(profiles), forKey: "hh.profiles")
         } catch {
-            status = "Folderul partajat nu răspunde: \(error.localizedDescription)"
+            status = L("Folderul partajat nu răspunde: \(error.localizedDescription)", "The shared folder is not answering: \(error.localizedDescription)")
             if let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
         }
     }
     func createProfile(name: String, avatar: String, color: String) async throws {
-        guard await ensureConnected(), let s = store else { throw CoreError.invalid("Nu sunt conectat la stick") }
+        guard await ensureConnected(), let s = store else { throw CoreError.invalid(L("Nu sunt conectat la stick", "Not connected to the stick")) }
         let id = ProgressRules.randId(12)
         _ = try await s.put("profiles", id, ["profileId": id, "name": name, "avatar": avatar, "color": color, "createdAt": ISO8601DateFormatter().string(from: Date())])
         await loadProfiles()
@@ -134,18 +136,18 @@ final class AppModel: ObservableObject {
     /// Name, face or colour changed (or `deleted: true`): merged over the record on the stick as it is now, so a change
     /// made meanwhile on another device (its subtitle choice, say) is kept. Same rules as ProfileStore.update on the TV.
     func updateProfile(_ id: String, _ changes: Record) async throws {
-        guard await ensureConnected(), let s = store else { throw CoreError.invalid("Nu sunt conectat la stick") }
+        guard await ensureConnected(), let s = store else { throw CoreError.invalid(L("Nu sunt conectat la stick", "Not connected to the stick")) }
         let cur = try await s.get("profiles", id) ?? profiles.first(where: { $0["profileId"] as? String == id }) ?? [:]
         var b = cur.filter { ["profileId", "name", "avatar", "color", "createdAt", "prefs", "deleted"].contains($0.key) }
         for (k, v) in changes { b[k] = v }
         b["profileId"] = id
         if let n = changes["name"] as? String {
             let t = String(n.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-            guard !t.isEmpty else { throw CoreError.invalid("Numele lipsește") }
+            guard !t.isEmpty else { throw CoreError.invalid(L("Numele lipsește", "The name is missing")) }
             b["name"] = t
         }
         if let a = changes["avatar"] as? String { b["avatar"] = Avatars.resolve(a) }
-        guard case .written(let saved) = try await s.put("profiles", id, b) else { throw CoreError.invalid("Nu s-a putut salva") }
+        guard case .written(let saved) = try await s.put("profiles", id, b) else { throw CoreError.invalid(L("Nu s-a putut salva", "Could not save")) }
         if profile?["profileId"] as? String == id { profile = (saved["deleted"] as? Bool) == true ? nil : saved }
         await loadProfiles()
     }
@@ -156,7 +158,7 @@ final class AppModel: ObservableObject {
     func select(_ p: Record) async { profile = p; await refreshProgress() }
     /// "Marchează ca văzut / nevăzut" and "Scoate din Continuă" ("hide"): one save of the episode's record, at the spot it has.
     func mark(_ e: Entry, _ event: String) async throws {
-        guard let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline("Neconectat") }
+        guard let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline(L("Neconectat", "Not connected")) }
         let r = progress[e.id]
         let sess = try ProgressSession(store: s, profileId: pid, itemId: e.id, durationMs: ProgressRules.int64(r?["durationMs"]))
         _ = try await sess.start()
@@ -190,7 +192,7 @@ final class AppModel: ObservableObject {
         return Signing.expiry(provision: d)
     }
     /// "Aplicația expiră mâine la 14:20. …" during the last day, nil before.
-    var expiryNotice: String? { Signing.notice(expiry: signingExpiry, now: Date()) }
+    var expiryNotice: String? { Signing.notice(expiry: signingExpiry, now: Date(), english: AppLanguage.isEnglish) }
     /// Demo screenshots: the notice of the last day.
     static var demoExpiry: Date? { ["home", "profiles"].contains(demoScreen ?? "") ? Date().addingTimeInterval(20 * 3600) : nil }
     func refreshProgress() async {
@@ -215,10 +217,10 @@ final class AppModel: ObservableObject {
     // MARK: scan (SMB walk + fingerprint; reuses the shared index so known files need no reads)
     func scan(progress report: @escaping (String) -> Void) async throws {
         guard !scanning else { return }
-        guard let a = adapter, let s = store else { throw CoreError.offline("Neconectat") }
+        guard let a = adapter, let s = store else { throw CoreError.offline(L("Neconectat", "Not connected")) }
         scanning = true
         defer { scanning = false }
-        report("Se citește structura folderelor…")
+        report(L("Se citește structura folderelor…", "Reading the folders…"))
         let result = try await a.walk("", maxDepth: 8)
         let walked = result.entries
         let videos = walked.filter { Naming.isVideo($0.path) }
@@ -235,7 +237,7 @@ final class AppModel: ObservableObject {
         var files = [MediaFile](), done = 0, seen = Set<String>()
         let byDir = Dictionary(grouping: walked.filter { !Naming.isVideo($0.path) }) { ($0.path as NSString).deletingLastPathComponent }
         for v in videos {
-            done += 1; if done % 5 == 0 { report("Identificare \(done)/\(videos.count)") }
+            done += 1; if done % 5 == 0 { report(L("Identificare \(done)/\(videos.count)", "Identifying \(done)/\(videos.count)")) }
             let k = "\(v.path)|\(v.size)"
             let id: String
             if let hit = known[k] { id = hit } else {
@@ -260,7 +262,7 @@ final class AppModel: ObservableObject {
         library = Library(files: files, corrections: await loadCorrections())
         _ = try? await s.put("index", "library", ["files": files.map { ["itemId": $0.itemId, "path": $0.path, "size": $0.size, "mtime": $0.mtime ?? NSNull()] as Record }, "scannedBy": deviceLabel])
         let missed = result.failedDirs.count + unreadable
-        report(missed == 0 ? "✓ \(files.count) fișiere" : "✓ \(files.count) fișiere (\(missed) nu au răspuns, rămân cele de dinainte)")
+        report(missed == 0 ? L("✓ \(files.count) fișiere", "✓ \(files.count) files") : L("✓ \(files.count) fișiere (\(missed) nu au răspuns, rămân cele de dinainte)", "✓ \(files.count) files (\(missed) did not answer, the earlier ones are kept)"))
     }
 
     // MARK: pending saves after an abrupt exit

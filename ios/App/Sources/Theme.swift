@@ -109,5 +109,5 @@ func formatClock(_ ms: Int64) -> String {
 
 func formatRemaining(_ ms: Int64) -> String {
     let m = max(1, Int((max(0, ms) + 59_999) / 60_000))
-    return m >= 60 ? "\(m / 60) h \(m % 60) min rămase" : "\(m) min rămase"
+    return m >= 60 ? L("\(m / 60) h \(m % 60) min rămase", "\(m / 60) h \(m % 60) min left") : L("\(m) min rămase", "\(m) min left")
 }

@@ -1,5 +1,6 @@
-/* UI strings (Romanian, with English fallbacks for diagnostics). */
-window.T = {
+/* UI strings in Romanian (the default) and English. The language is chosen per device in Settings (hh.settings.lang)
+ * and applies after the app restarts. Subtitles keep their own language choice. */
+var RO = {
   appName: 'Filmoteca', whoIsWatching: 'Cine se uită?', addProfile: 'Profil nou', continueWatching: 'Continuă vizionarea',
   movies: 'Filme', shows: 'Seriale', anime: 'Anime', resume: 'Continuă', fromStart: 'De la început', next: 'Episodul următor',
   season: 'Sezonul', episodes: 'Episoade', settings: 'Setări', diagnostics: 'Diagnostic', rescan: 'Rescanează biblioteca', rescanShort: 'Rescanează', home: 'Acasă',
@@ -22,5 +23,56 @@ window.T = {
   bitmapSub: 'imagine (PGS/VobSub) – nu poate fi convertită', notOnDlna: 'Fișierul nu apare pe serverul media',
   restart: 'Repornește', startOver: 'De la început', resumeAt: 'Continuă de la', playError: 'Redarea a eșuat',
   skipIntro: 'Sari peste intro', playNow: 'Redă acum', startsIn: 'Începe în', subSize: 'Mărime', subDelay: 'Decalaj',
-  subDelayHint: '+ înseamnă că subtitrarea apare mai târziu, − mai devreme', introMarks: 'Intro'
+  subDelayHint: '+ înseamnă că subtitrarea apare mai târziu, − mai devreme', introMarks: 'Intro',
+  details: 'Detalii', episodeN: 'Episodul ', oneAudio: 'O singură pistă audio', audioLocked: 'Televizorul nu permite aplicațiilor să schimbe pista audio pentru acest fișier.',
+  track: 'Pista', imdbNote: 'Nota IMDb: ', shareNotSet: 'Folderul partajat nu este configurat', dlnaDown: 'Serverul media nu răspunde', identifying: 'Identificare fișiere', folders: 'foldere',
+  noContentDir: 'fără ContentDirectory', noServer: 'Niciun server găsit automat. Introdu URL-ul de descriere (vezi ghidul: Probe-Router.ps1).', discoverFailed: 'Căutarea automată a eșuat',
+  items: 'elemente', needServer: 'Configurează cel puțin serverul media.', titlesN: 'titluri', dlnaMatched: 'DLNA potrivite cu SMB', scanFailed: 'Scanare eșuată', pictures: 'Imagini…',
+  versions: 'Versiuni', kind: 'Tip', titleL: 'Titlu', year: 'An', episodesL: 'Episod(e) ex. 3 sau 3-4', absoluteL: 'Episod absolut (anime)', correctionNote: 'Corecția se salvează în folderul partajat și apare pe toate dispozitivele.',
+  xPlay: 'Test redare DLNA', xCreate: 'Probă scriere: creează', xAnswer: 'Probă: răspunde la cod', xVerify: 'Probă: verifică', xRename: 'Semantică redenumire', xReport: 'Salvează raportul pe stick', xCode: 'Cod probă',
+  jsService: 'Serviciu JS', deviceId: 'ID dispozitiv', pendingSaves: 'salvări în așteptare',
+  language: 'Limba aplicației', languageHint: 'Doar pe acest televizor. Subtitrările își păstrează alegerea separată.',
+  minLeft: ' min rămase', recentlyAdded: 'Adăugate recent', play: 'Redă', episode: ' episod', episodesN: ' episoade', audioAndSubs: 'Audio și subtitrări',
+  dlnaUrl: 'URL descriere', useUrl: 'Folosește URL-ul', ftpLocal: 'FTP (doar rețeaua locală)', routerAddr: 'Adresa routerului', shareName: 'Nume partajare / volum', subfolder: 'Subfolder (opțional)', user: 'Utilizator', password: 'Parolă', tvName: 'Numele acestui televizor',
+  footnoteArt: 'Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: ', footnoteHome: ' Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.'
 };
+
+var EN = {
+  appName: 'Filmoteca', whoIsWatching: "Who's watching?", addProfile: 'Add profile', continueWatching: 'Continue watching',
+  movies: 'Movies', shows: 'TV shows', anime: 'Anime', resume: 'Resume', fromStart: 'From the beginning', next: 'Next episode',
+  season: 'Season', episodes: 'Episodes', settings: 'Settings', diagnostics: 'Diagnostics', rescan: 'Rescan library', rescanShort: 'Rescan', home: 'Home',
+  switchProfile: 'Switch profile', saved: 'Saved', waiting: 'Waiting to sync…', supersededBy: 'Kept newer progress from another device',
+  offline: 'The shared folder is not answering – progress is kept on this TV', subtitles: 'Subtitles', audio: 'Audio', off: 'Off',
+  setupTitle: 'Settings', mediaServer: 'Media server (DLNA)', share: 'Shared folder (SMB/FTP)', save: 'Save', cancel: 'Cancel',
+  discover: 'Find automatically', testShare: 'Test access', name: 'Name', avatar: 'Avatar', color: 'Colour', create: 'Create', back: 'Back',
+  hideFromRow: 'Remove from Continue watching',
+  autoScanning: 'Looking for new episodes…', foundOne: 'Found 1 new episode.', foundMany: 'Found {n} new episodes.',
+  manageProfiles: 'Manage profiles', done: 'Done', later: 'Later',
+  editProfileTitle: 'Edit profile', editProfileSub: 'Change the name, face or colour. The history stays the same.',
+  deleteProfile: 'Delete profile', keepProfile: 'Keep', deleteProfileQ: 'Delete this profile?',
+  deleteProfileText: '“{name}” will disappear from every device. What it watched stays saved on the stick.', profileDeleted: 'Profile “{name}” was deleted.',
+  extendTitle: 'Reminder: Developer Mode', extendText: 'On this TV, Developer Mode keeps Filmoteca for about 41 days. Open the Developer Mode app and press EXTEND so it is not removed. Your history stays on the stick anyway.',
+  extendDone: 'I pressed EXTEND',
+  addProfileTitle: 'Add profile', addProfileSub: 'Add a profile for someone else who watches.',
+  unmatched: 'Unmatched', emptyLibrary: 'The library is empty. Press “Rescan”, top right.', scanning: 'Scanning…',
+  watched: 'Watched', markWatched: 'Mark as watched', markUnwatched: 'Mark as unwatched', correct: 'Fix title',
+  plainFallback: 'plain text (ASS styling lost)', embeddedNotExposed: 'embedded – the TV does not expose it to apps', embedded: 'embedded', embeddedFailed: 'The subtitles in the file could not be read',
+  bitmapSub: 'picture (PGS/VobSub) – cannot be converted', notOnDlna: 'The file is not on the media server',
+  restart: 'Restart', startOver: 'From the beginning', resumeAt: 'Resume from', playError: 'Playback failed',
+  skipIntro: 'Skip intro', playNow: 'Play now', startsIn: 'Starts in', subSize: 'Size', subDelay: 'Delay',
+  subDelayHint: '+ means the subtitles appear later, − earlier', introMarks: 'Intro',
+  details: 'Details', episodeN: 'Episode ', oneAudio: 'Only one audio track', audioLocked: 'The TV does not let apps change the audio track for this file.',
+  track: 'Track', imdbNote: 'IMDb rating: ', shareNotSet: 'The shared folder is not set up', dlnaDown: 'The media server is not answering', identifying: 'Identifying files', folders: 'folders',
+  noContentDir: 'no ContentDirectory', noServer: 'No server found automatically. Type the description URL (see the guide: Probe-Router.ps1).', discoverFailed: 'Automatic search failed',
+  items: 'items', needServer: 'Set up at least the media server.', titlesN: 'titles', dlnaMatched: 'DLNA matched to SMB', scanFailed: 'Scan failed', pictures: 'Pictures…',
+  versions: 'Versions', kind: 'Type', titleL: 'Title', year: 'Year', episodesL: 'Episode(s), e.g. 3 or 3-4', absoluteL: 'Absolute episode (anime)', correctionNote: 'The fix is saved in the shared folder and shows on every device.',
+  xPlay: 'DLNA playback test', xCreate: 'Write probe: create', xAnswer: 'Probe: answer code', xVerify: 'Probe: verify', xRename: 'Rename semantics', xReport: 'Save report to stick', xCode: 'Probe code',
+  jsService: 'JS service', deviceId: 'device ID', pendingSaves: 'saves waiting',
+  language: 'App language', languageHint: 'Only on this TV. Subtitles keep their own choice.',
+  minLeft: ' min left', recentlyAdded: 'Recently added', play: 'Play', episode: ' episode', episodesN: ' episodes', audioAndSubs: 'Audio and subtitles',
+  dlnaUrl: 'Description URL', useUrl: 'Use this URL', ftpLocal: 'FTP (local network only)', routerAddr: 'Router address', shareName: 'Share / volume name', subfolder: 'Subfolder (optional)', user: 'User name', password: 'Password', tvName: 'Name of this TV',
+  footnoteArt: 'Posters and descriptions: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. IMDb ratings: ', footnoteHome: ' Only titles are sent to the internet; the films and the history stay at home.'
+};
+window.LANG = (function () { try { return (JSON.parse(localStorage.getItem('hh.settings') || '{}').lang) === 'en' ? 'en' : 'ro'; } catch (e) { return 'ro'; } })();
+window.T = window.LANG === 'en' ? EN : RO;
+document.documentElement.lang = window.LANG;

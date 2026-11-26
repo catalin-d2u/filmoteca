@@ -36,4 +36,18 @@ final class SigningTests: XCTestCase {
         XCTAssertNil(Signing.notice(expiry: e, now: e.addingTimeInterval(60), timeZone: tz))
         XCTAssertNil(Signing.notice(expiry: nil, now: e, timeZone: tz))
     }
+
+    func testEnglish() {
+        let e = Signing.expiry(provision: provision("2026-12-01T12:20:00Z"))!
+        XCTAssertEqual(Signing.dateText(e, timeZone: tz, english: true), "1 Dec 2026, 14:20")
+        XCTAssertEqual(Signing.notice(expiry: e, now: e.addingTimeInterval(-23 * 3600), timeZone: tz, english: true),
+                       "The app expires tomorrow at 14:20. Renew it with Sideloadly from the laptop so it keeps starting.")
+        XCTAssertEqual(Signing.notice(expiry: e, now: e.addingTimeInterval(-2 * 3600), timeZone: tz, english: true)?.hasPrefix("The app expires today at 14:20."), true)
+    }
+
+    func testSubtitleLabelsInBothLanguages() {
+        XCTAssertEqual(Subtitles.label("ro", ["forced"], "ass"), "Română (forțate) · stilizate")
+        XCTAssertEqual(Subtitles.label("ro", ["forced"], "ass", english: true), "Română (forced) · styled")
+        XCTAssertEqual(Subtitles.label(nil, [], "srt", english: true), "Unknown language")
+    }
 }

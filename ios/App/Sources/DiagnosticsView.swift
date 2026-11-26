@@ -35,33 +35,33 @@ struct DiagnosticsView: View {
     @State var code = ""
     var body: some View {
         List {
-            Section("Dispozitiv") {
+            Section(L("Dispozitiv", "Device")) {
                 Text("\(UIDevice.current.model) · \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
-                Text("ID: \(model.deviceId) · salvări în așteptare: \(model.pendingCount)").font(.footnote)
+                Text(L("ID: \(model.deviceId) · salvări în așteptare: \(model.pendingCount)", "ID: \(model.deviceId) · saves waiting: \(model.pendingCount)")).font(.footnote)
             }
-            Section("Aplicație") {
+            Section(L("Aplicație", "App")) {
                 Text("Filmoteca \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
                 if let e = model.signingExpiry {
-                    Text("Semnătura expiră: \(Signing.dateText(e))")
-                    Text("După această dată aplicația nu mai pornește până o reinstalezi cu Sideloadly de pe laptop. Istoricul rămâne pe stick.").font(.footnote).foregroundStyle(.secondary)
+                    Text(L("Semnătura expiră: \(Signing.dateText(e))", "Signature expires: \(Signing.dateText(e, english: AppLanguage.isEnglish))"))
+                    Text(L("După această dată aplicația nu mai pornește până o reinstalezi cu Sideloadly de pe laptop. Istoricul rămâne pe stick.", "After this date the app no longer starts until you reinstall it with Sideloadly from the laptop. The history stays on the stick.")).font(.footnote).foregroundStyle(.secondary)
                 } else {
-                    Text("Fără dată de expirare (simulator sau App Store)").font(.footnote).foregroundStyle(.secondary)
+                    Text(L("Fără dată de expirare (simulator sau App Store)", "No expiry date (simulator or App Store)")).font(.footnote).foregroundStyle(.secondary)
                 }
-                if let t = model.scannedAt { Text("Ultima scanare pe acest dispozitiv: \(Signing.dateText(t))").font(.footnote) }
+                if let t = model.scannedAt { Text(L("Ultima scanare pe acest dispozitiv: \(Signing.dateText(t))", "Last scan on this device: \(Signing.dateText(t, english: AppLanguage.isEnglish))")).font(.footnote) }
             }
-            Section("Probă de scriere între dispozitive") {
-                TextField("Cod probă", text: $code).textInputAutocapitalization(.characters)
-                Button("1. Creează (pe acest dispozitiv)") { Task { await create() } }
-                Button("2. Răspunde la cod (pe al doilea dispozitiv)") { Task { await answer() } }
-                Button("3. Verifică și curăță (pe primul dispozitiv)") { Task { await verify() } }
+            Section(L("Probă de scriere între dispozitive", "Write probe between devices")) {
+                TextField(L("Cod probă", "Probe code"), text: $code).textInputAutocapitalization(.characters)
+                Button(L("1. Creează (pe acest dispozitiv)", "1. Create (on this device)")) { Task { await create() } }
+                Button(L("2. Răspunde la cod (pe al doilea dispozitiv)", "2. Answer the code (on the second device)")) { Task { await answer() } }
+                Button(L("3. Verifică și curăță (pe primul dispozitiv)", "3. Verify and clean up (on the first device)")) { Task { await verify() } }
             }
-            Section("Raport") {
-                Button("Salvează raportul pe stick (HouseholdPlayer/diagnostics)") { Task { await saveReport() } }
-                ShareLink("Trimite raportul", item: d.report(model))
+            Section(L("Raport", "Report")) {
+                Button(L("Salvează raportul pe stick (HouseholdPlayer/diagnostics)", "Save the report on the stick (HouseholdPlayer/diagnostics)")) { Task { await saveReport() } }
+                ShareLink(item: d.report(model)) { Label(L("Trimite raportul", "Share the report"), systemImage: "square.and.arrow.up") }
             }
-            Section("Eșantioane reluare") { ForEach(d.samples.reversed(), id: \.self) { Text($0).font(.caption.monospaced()) } }
-            Section("Jurnal") { ForEach(d.lines.suffix(40).reversed(), id: \.self) { Text($0).font(.caption2.monospaced()) } }
-        }.navigationTitle("Diagnostic")
+            Section(L("Eșantioane reluare", "Resume samples")) { ForEach(d.samples.reversed(), id: \.self) { Text($0).font(.caption.monospaced()) } }
+            Section(L("Jurnal", "Log")) { ForEach(d.lines.suffix(40).reversed(), id: \.self) { Text($0).font(.caption2.monospaced()) } }
+        }.navigationTitle(L("Diagnostic", "Diagnostics"))
     }
     func key() -> String { "probe-" + code.lowercased() }
     func create() async {

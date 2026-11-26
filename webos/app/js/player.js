@@ -181,8 +181,8 @@
     for (var i = 0; i < tt.length; i++) {
       var tr = tt[i];
       if (mine.indexOf(tr) >= 0 || (tr.kind !== 'subtitles' && tr.kind !== 'captions') || state.subs.some(function (s) { return s.inband === tr; })) continue;
-      var label = tr.label || tr.language || ('Pista ' + (i + 1));
-      state.subs.push({ label: label + ' · încorporată', lang: HH.subtitles.langOf(tr.language) || HH.subtitles.langOfTrackName(label), kind: 'text', flags: [], inband: tr });
+      var label = tr.label || tr.language || (T.track + ' ' + (i + 1));
+      state.subs.push({ label: label + ' · ' + T.embedded, lang: HH.subtitles.langOf(tr.language) || HH.subtitles.langOfTrackName(label), kind: 'text', flags: [], inband: tr });
       added++;
     }
     if (!added) return;
@@ -262,7 +262,7 @@
       overlay.innerHTML = ''; renderOverlay(v.currentTime);
     }, 350);
   }
-  function fmtDelay(ms) { var x = (ms / 1000).toFixed(1).replace('.', ','); return (ms > 0 ? '+' : ms < 0 ? '' : '') + x.replace('-', '−') + ' s'; }
+  function fmtDelay(ms) { var x = (ms / 1000).toFixed(1); if (window.LANG !== 'en') x = x.replace('.', ','); return (ms > 0 ? '+' : ms < 0 ? '' : '') + x.replace('-', '−') + ' s'; }
   // ---------- subtitles inside the MKV ----------
   // The TV's player shows embedded subtitles only in LG's own apps, so the service reads them from the file (4 MB at a time,
   // skipping video and fonts): from a few seconds before the current spot, up to 5 minutes ahead of the picture, then it
@@ -378,7 +378,7 @@
     var at = v.audioTracks; state.audio = [];
     if (!at) { state.audioSupported = false; return; }
     state.audioSupported = true;
-    for (var i = 0; i < at.length; i++) state.audio.push({ label: at[i].label || at[i].language || ('Pista ' + (i + 1)), lang: at[i].language, enabled: at[i].enabled });
+    for (var i = 0; i < at.length; i++) state.audio.push({ label: at[i].label || at[i].language || (T.track + ' ' + (i + 1)), lang: at[i].language, enabled: at[i].enabled });
   }
   function selectAudio(i) { var at = v.audioTracks; if (!at) return; for (var k = 0; k < at.length; k++) at[k].enabled = k === i; listAudio(); }
 
@@ -396,7 +396,7 @@
       '<span class="rbtn big" data-f data-act="toggle">' + Icon.x(v.paused ? 'play' : 'pause') + '</span>',
       '<span class="rbtn" data-f data-act="fwd10">' + Icon.x('fwd10') + '</span>',
       '<span class="gap"></span>',
-      '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audio + ' și ' + T.subtitles.toLowerCase() + '</span>',
+      '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audioAndSubs + '</span>',
       '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',
       nx ? '<span class="pill" data-f data-act="next">' + Icon.x('next') + ' ' + T.next + '</span>' : ''
     ].join('');
@@ -477,17 +477,17 @@
     function item(sel, attrs, text) { return '<div class="item' + (sel ? ' sel' : '') + '" ' + attrs + '><span class="chk">' + Icon.x('check') + '</span>' + esc(text) + '</div>'; }
     if (kind === 'tracks') {
       var audio = state.audioSupported && state.audio.length ? state.audio.map(function (a, i) { return item(a.enabled, 'data-f data-k="a" data-i="' + i + '" data-id="a' + i + '"', a.label); }).join('')
-        : '<div class="empty">' + (state.audioSupported ? 'O singură pistă audio' : 'Televizorul nu permite aplicațiilor să schimbe pista audio pentru acest fișier.') + '</div>' +
+        : '<div class="empty">' + (state.audioSupported ? T.oneAudio : T.audioLocked) + '</div>' +
           (state.probe ? (state.probe.tracks || []).filter(function (t) { return t.type === 'audio'; }).map(function (t) { return '<div class="item off"><span class="chk"></span>' + esc((t.lang || 'und') + ' · ' + t.codec + (t.channels ? ' ' + t.channels + 'ch' : '')) + '</div>'; }).join('') : '');
       var subs = item(state.subIndex < 0, 'data-f data-k="s" data-i="-1" data-id="s-1"', T.off) + state.subs.map(function (s, i) {
         return s.disabled ? '<div class="item off"><span class="chk"></span>' + esc(s.label) + '</div>' : item(i === state.subIndex, 'data-f data-k="s" data-i="' + i + '" data-id="s' + i + '"', s.label);
       }).join('');
       var adj = '<div class="adj"><span class="lbl">' + Icon.x('text') + ' ' + T.subSize + '</span><span class="rbtn sm" data-f data-adj="size" data-d="-1" data-id="size-1">A−</span>' +
         '<span class="val">' + Math.round(subScale() * 100) + '%</span><span class="rbtn sm" data-f data-adj="size" data-d="1" data-id="size1">A+</span></div>' +
-        '<div class="adj"><span class="lbl">' + Icon.x('clock') + ' ' + T.subDelay + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="-1" data-id="delay-1">−0,5</span>' +
-        '<span class="val">' + fmtDelay(state.subDelayMs || 0) + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="1" data-id="delay1">+0,5</span></div>' +
+        '<div class="adj"><span class="lbl">' + Icon.x('clock') + ' ' + T.subDelay + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="-1" data-id="delay-1">' + (window.LANG === 'en' ? '−0.5' : '−0,5') + '</span>' +
+        '<span class="val">' + fmtDelay(state.subDelayMs || 0) + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="1" data-id="delay1">' + (window.LANG === 'en' ? '+0.5' : '+0,5') + '</span></div>' +
         '<div class="hint">' + T.subDelayHint + '</div>';
-      html = '<div class="panel"><h2>' + T.audio + ' și ' + T.subtitles.toLowerCase() + '</h2><div class="cols"><div class="col"><h3>' + Icon.x('speaker') + ' ' + T.audio + '</h3><div class="list">' + audio + '</div></div>' +
+      html = '<div class="panel"><h2>' + T.audioAndSubs + '</h2><div class="cols"><div class="col"><h3>' + Icon.x('speaker') + ' ' + T.audio + '</h3><div class="list">' + audio + '</div></div>' +
         '<div class="col"><h3>' + Icon.x('captions') + ' ' + T.subtitles + '</h3><div class="list">' + subs + '</div>' + adj + '</div></div></div>';
       menu.className = 'panel-wrap';
       focusSel = arg ? '[data-id="' + arg + '"]' : '.col:last-child .item.sel[data-f]';
