@@ -492,6 +492,8 @@ struct PlayerView: View {
     @State private var upNextLeft: Int? = nil
     @State private var upNextAuto = true
     @State private var upNextDismissed = false
+    /// "Redă acum" (or the countdown) was used and this episode is still being saved: the card must not come back meanwhile.
+    @State private var startingNext = false
     @State private var upNextTask: Task<Void, Never>? = nil
     @State private var demoSkip = false
 
@@ -624,7 +626,7 @@ struct PlayerView: View {
 
     // MARK: next-episode card
     func evaluateUpNext() {
-        guard !AppModel.isDemo, let nx = next else { return }
+        guard !AppModel.isDemo, !startingNext, let nx = next else { return }
         let t = pc.timeMs, at = Skips.upNextAt(pc.skipTimes, durationMs: pc.lengthMs)
         if !pc.ended, let at, t < at - 2000 {   // before the credits (or seeked back): no card
             if upNextLeft != nil { cancelUpNext() }
@@ -817,10 +819,16 @@ struct PlayerView: View {
 
     /// The player saves this episode, opens the next one and the screen follows it (see pc.current). A second tap while
     /// it starts, or Back meanwhile, never opens a second episode or one behind a closed screen.
+    /// The card used to come back a moment after "Redă acum": the credits kept playing while the stick saved this
+    /// episode, and the next time update showed it again with a fresh countdown.
     func playNext(_ nx: Entry, markWatched: Bool = false) {
+        guard !startingNext else { return }
         cancelUpNext()
+        startingNext = true
         Task {
-            guard await pc.playNext(nx, meta: meta.meta(key: nx.titleKey), markWatched: markWatched) else { return }
+            let ok = await pc.playNext(nx, meta: meta.meta(key: nx.titleKey), markWatched: markWatched)
+            startingNext = false
+            guard ok else { return }
             upNextDismissed = false
             withAnimation { showControls = true }
             scheduleHide()

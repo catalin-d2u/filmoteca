@@ -225,7 +225,20 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await sleep(2200);
     await page.screenshot({ path: path.join(shots, '10-up-next.png') });
     var card = await page.evaluate(function () { return { t: document.getElementById('video').currentTime, text: document.getElementById('upnext').textContent, buttons: document.querySelectorAll('#upnext .btn').length }; });
+    // a slow stick: saving E01 as watched takes 3 s once the countdown ends; the card must not come back meanwhile
+    await page.evaluate(function () {
+      var s = Player.session(), real = s.complete.bind(s);
+      s.complete = function () { return new Promise(function (r) { setTimeout(r, 3000); }).then(real); };
+    });
+    var upGone = false, upBack = 0;
+    for (var w = 0; w < 140; w++) {
+      var st = await page.evaluate(function () { return { hidden: document.getElementById('upnext').classList.contains('hidden'), e2: /S01E02/.test(document.getElementById('osd-sub').textContent) }; });
+      if (st.e2) break;
+      if (st.hidden) upGone = true; else if (upGone) { upBack++; upGone = false; }
+      await sleep(150);
+    }
     await page.waitForFunction(function (id) { return document.getElementById('upnext').classList.contains('hidden') && /S01E02/.test(document.getElementById('osd-sub').textContent); }, capIds[1], { timeout: 20000 });
+    step('next episode: once the countdown ends the card stays away while E01 is saved, even on a slow stick', upBack === 0, 'card came back ' + upBack + ' times');
     var e1 = await core.store.Store.prototype.get.call(new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('checker')), core.progress.collectionFor(A.profileId), capIds[0]);
     step('next episode: card at the "Ending" chapter with only "Redă acum", then E02 starts by itself and E01 counts as watched',
       card.t >= 119.5 && card.t < 124 && card.buttons === 1 && /Redă acum/.test(card.text) && /Începe în/.test(card.text) && e1 && e1.watched === true,
