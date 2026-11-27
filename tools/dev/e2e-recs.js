@@ -1,0 +1,368 @@
+/* "Pentru tine" and "Lista mea" on the TV app, against a fake TMDB and AniList (no internet, no stick):
+ *   - nothing is asked when the app starts, only when the page is opened, and a video starting stops the work;
+ *   - nothing on the stick, nothing watched (even a title whose files are gone) is suggested;
+ *   - the list: add, the count in the menu, remove, a title put on the stick leaves it by itself;
+ *   - "Nu mă interesează", "Mai multe" (film and series), a key TMDB refuses, no key at all.
+ * Usage: node tools/dev/e2e-recs.js [outDir]   (screenshots of each step go to outDir) */
+'use strict';
+var fs = require('fs'), path = require('path'), http = require('http');
+var { chromium } = require('playwright');
+var out = process.argv[2] || path.join(__dirname, '../../dist/e2e-recs');
+fs.mkdirSync(out, { recursive: true });
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+function listen(s) { return new Promise(function (r) { if (s.listening) r(); else s.on('listening', r); }); }
+var failed = 0, step = 0;
+function check(ok, what) { step++; console.log((ok ? 'ok ' : 'FAIL ') + step + ' - ' + what); if (!ok) { failed++; process.exitCode = 1; } }
+
+// ---------- the fake TMDB ----------
+var KEY = 'e2efake0123456789abcdef01234567';
+var G = { 28: 'Acțiune', 12: 'Aventură', 18: 'Dramă', 80: 'Crimă', 878: 'SF', 53: 'Thriller', 9648: 'Mister', 10765: 'SF și fantezie', 14: 'Fantezie', 35: 'Comedie', 37: 'Western' };
+function M(id, title, year, g, vote, ro, extra) { return Object.assign({ id: id, title: title, original_title: title, release_date: year + '-05-01', genre_ids: g, vote_average: vote, vote_count: 9000, overview: ro || '' }, extra || {}); }
+function T(id, name, year, g, vote, ro, extra) { return Object.assign({ id: id, name: name, original_name: name, first_air_date: year + '-01-20', genre_ids: g, vote_average: vote, vote_count: 6000, overview: ro || '', origin_country: ['US'] }, extra || {}); }
+var MOVIES = [
+  M(157336, 'Interstellar', 2014, [12, 18, 878], 8.4, 'Un grup de exploratori trece printr-o gaură de vierme ca să găsească o nouă casă pentru omenire, în timp ce Pământul moare încet.', { runtime: 169, director: 'Christopher Nolan', cast: ['Matthew McConaughey', 'Anne Hathaway', 'Jessica Chastain', 'Michael Caine'] }),
+  M(1124, 'The Prestige', 2006, [18, 9648, 878], 8.2, 'Doi magicieni rivali din Londra secolului XIX se întrec în trucuri tot mai periculoase, până la obsesie.', { runtime: 130, director: 'Christopher Nolan', cast: ['Hugh Jackman', 'Christian Bale', 'Scarlett Johansson'] }),
+  M(577922, 'Tenet', 2020, [28, 53, 878], 7.2, 'Un agent învață să inverseze curgerea timpului ca să oprească un război care vine din viitor.', { runtime: 150, director: 'Christopher Nolan', cast: ['John David Washington', 'Robert Pattinson', 'Elizabeth Debicki'] }),
+  M(11324, 'Shutter Island', 2010, [18, 53, 9648], 8.2, 'Doi agenți federali investighează dispariția unei paciente dintr-un spital de psihiatrie aflat pe o insulă izolată.', { runtime: 138, director: 'Martin Scorsese', cast: ['Leonardo DiCaprio', 'Mark Ruffalo', 'Ben Kingsley'] }),
+  M(603, 'The Matrix', 1999, [28, 878], 8.2, 'Un hacker află că lumea în care trăiește e o simulare.'),
+  M(77, 'Memento', 2000, [9648, 53], 8.2, 'Un bărbat care nu-și mai poate forma amintiri noi își caută ucigașul soției cu ajutorul unor bilețele și tatuaje.', { runtime: 113, director: 'Christopher Nolan', cast: ['Guy Pearce', 'Carrie-Anne Moss'] }),
+  M(155, 'The Dark Knight', 2008, [18, 28, 80, 53], 8.5, 'Batman, Gordon și Harvey Dent încearcă să curețe Gotham-ul, dar Jokerul aruncă orașul în haos.', { runtime: 152, director: 'Christopher Nolan', cast: ['Christian Bale', 'Heath Ledger', 'Aaron Eckhart'], collection: 'The Dark Knight – colecția' }),
+  M(45612, 'Source Code', 2011, [53, 9648, 878], 7.3, '', { runtime: 93, director: 'Duncan Jones', cast: ['Jake Gyllenhaal', 'Michelle Monaghan'], en: 'A soldier wakes up in the body of a stranger on a commuter train, eight minutes before it explodes.' }),
+  M(59967, 'Looper', 2012, [28, 53, 878], 6.9, 'Un asasin care ucide oameni trimiși din viitor ajunge față în față cu el însuși, mai bătrân.', { runtime: 119, director: 'Rian Johnson', cast: ['Joseph Gordon-Levitt', 'Bruce Willis', 'Emily Blunt'] }),
+  M(137113, 'Edge of Tomorrow', 2014, [28, 878], 7.6, 'Un ofițer prins într-o buclă a timpului retrăiește aceeași zi de luptă cu extratereștrii, de fiecare dată mai pregătit.', { runtime: 113, director: 'Doug Liman', cast: ['Tom Cruise', 'Emily Blunt'] }),
+  M(329865, 'Arrival', 2016, [18, 878, 9648], 7.6, 'O lingvistă încearcă să înțeleagă limba unor extratereștri ajunși pe Pământ, înainte ca lumea să intre în război.', { runtime: 116, director: 'Denis Villeneuve', cast: ['Amy Adams', 'Jeremy Renner', 'Forest Whitaker'] }),
+  M(693134, 'Dune: Partea a doua', 2024, [878, 12], 8.1, 'Paul Atreides se aliază cu Chani și fremenii ca să se răzbune pe cei care i-au distrus familia.', { original_title: 'Dune: Part Two', runtime: 167, director: 'Denis Villeneuve', cast: ['Timothée Chalamet', 'Zendaya', 'Rebecca Ferguson', 'Javier Bardem'], collection: 'Dune – colecția' }),
+  M(335984, 'Blade Runner 2049', 2017, [878, 18], 7.6, 'Un tânăr blade runner descoperă un secret îngropat de mult, care îl duce pe urmele lui Rick Deckard.', { runtime: 164, director: 'Denis Villeneuve', cast: ['Ryan Gosling', 'Harrison Ford', 'Ana de Armas'] })
+];
+var SHOWS = [
+  T(60059, 'Better Call Saul', 2015, [80, 18], 8.7, 'Cu șase ani înainte să-l cunoască pe Walter White, avocatul Jimmy McGill încearcă să-și facă un nume în Albuquerque.', { seasons: [10, 10, 10, 10, 10, 13], status: 'Ended', creators: ['Vince Gilligan', 'Peter Gould'], cast: ['Bob Odenkirk', 'Rhea Seehorn', 'Jonathan Banks'] }),
+  T(69740, 'Ozark', 2017, [80, 18], 8.2, 'Un consilier financiar își mută familia în munții Ozark ca să spele bani pentru un cartel mexican.', { seasons: [10, 10, 14], status: 'Ended', creators: ['Bill Dubuque', 'Mark Williams'], cast: ['Jason Bateman', 'Laura Linney', 'Julia Garner'] }),
+  T(63351, 'Narcos', 2015, [80, 18], 8.1, 'Povestea adevărată a lui Pablo Escobar și a agenților DEA care l-au vânat.', { seasons: [10, 10, 10], status: 'Ended', creators: ['Chris Brancato', 'Carlo Bernard'], cast: ['Wagner Moura', 'Pedro Pascal', 'Boyd Holbrook'] }),
+  T(67744, 'Mindhunter', 2017, [80, 18], 8.4, 'Doi agenți FBI intervievează criminali în serie ca să înțeleagă cum gândesc.', { seasons: [10, 9], status: 'Canceled', creators: ['Joe Penhall'], cast: ['Jonathan Groff', 'Holt McCallany', 'Anna Torv'] }),
+  T(1398, 'The Sopranos', 1999, [18, 80], 8.6, 'Tony Soprano conduce o familie mafiotă din New Jersey și merge, în secret, la psihiatru.', { seasons: [13, 13, 13, 13, 13, 21], status: 'Ended', creators: ['David Chase'], cast: ['James Gandolfini', 'Edie Falco', 'Lorraine Bracco'] }),
+  T(1438, 'The Wire', 2002, [80, 18], 8.6, 'Traficul de droguri din Baltimore, văzut deopotrivă de polițiști și de traficanți.', { seasons: [13, 12, 12, 13, 10], status: 'Ended', creators: ['David Simon'], cast: ['Dominic West', 'Idris Elba', 'Lance Reddick'] }),
+  T(60574, 'Peaky Blinders', 2013, [18, 80], 8.5, 'Familia Shelby conduce o bandă din Birminghamul de după Primul Război Mondial.', { seasons: [6, 6, 6, 6, 6, 6], status: 'Ended', creators: ['Steven Knight'], cast: ['Cillian Murphy', 'Paul Anderson', 'Helen McCrory'] }),
+  T(46648, 'True Detective', 2014, [18, 80, 9648], 8.3, 'Fiecare sezon, alți detectivi și o altă crimă care îi schimbă pentru totdeauna.', { seasons: [8, 8, 8, 6], status: 'Returning Series', creators: ['Nic Pizzolatto'], cast: ['Matthew McConaughey', 'Woody Harrelson'] }),
+  T(60622, 'Fargo', 2014, [80, 18], 8.3, 'Crime mărunte care scapă de sub control în vestul mijlociu înzăpezit al Americii.', { seasons: [10, 10, 10, 11, 10], status: 'Returning Series', creators: ['Noah Hawley'], cast: ['Billy Bob Thornton', 'Martin Freeman'] }),
+  T(693, 'Desperate Housewives', 2004, [35, 18, 9648], 7.9, 'Vecinele de pe Wisteria Lane.'),
+  T(70523, 'Dark', 2017, [80, 18, 9648, 10765], 8.4, 'Dispariția a doi copii scoate la iveală legăturile a patru familii dintr-un orășel german.'),
+  T(90669, '1899', 2022, [18, 9648, 10765], 7.4, 'Emigranți europeni pe un vapor spre New York dau peste un alt vapor, dispărut de luni de zile.', { seasons: [8], status: 'Canceled', creators: ['Baran bo Odar', 'Jantje Friese'], cast: ['Emily Beecham', 'Andreas Pietschmann'] }),
+  T(66732, 'Stranger Things', 2016, [18, 10765, 9648], 8.6, 'Când un băiat dispare, prietenii lui, familia și poliția dau peste forțe supranaturale și experimente secrete.', { seasons: [8, 9, 8, 9, 8], status: 'Ended', creators: ['Matt Duffer', 'Ross Duffer'], cast: ['Millie Bobby Brown', 'Winona Ryder', 'David Harbour'] }),
+  T(95396, 'Severance', 2022, [18, 9648, 10765], 8.4, 'Angajații unei firme își despart, printr-o operație, amintirile de la muncă de cele de acasă.', { seasons: [9, 10], status: 'Returning Series', creators: ['Dan Erickson'], cast: ['Adam Scott', 'Britt Lower', 'Patricia Arquette'] }),
+  T(42009, 'Black Mirror', 2011, [10765, 18, 53], 8.3, 'Povești de sine stătătoare despre partea întunecată a tehnologiei.', { seasons: [3, 3, 6, 6, 3, 5, 6], status: 'Returning Series', creators: ['Charlie Brooker'], cast: ['Bryce Dallas Howard', 'Jesse Plemons'] }),
+  T(54344, 'The Leftovers', 2014, [18, 9648, 10765], 7.9, 'Trei ani după ce 2% din oameni au dispărut fără urmă, cei rămași încearcă să-și continue viața.', { seasons: [10, 10, 8], status: 'Ended', creators: ['Damon Lindelof', 'Tom Perrotta'], cast: ['Justin Theroux', 'Carrie Coon'] }),
+  T(62560, 'Mr. Robot', 2015, [80, 18, 9648], 8.5, 'Un programator anxios e recrutat de un hacker misterios ca să distrugă cea mai mare firmă din lume.', { seasons: [10, 12, 10, 13], status: 'Ended', creators: ['Sam Esmail'], cast: ['Rami Malek', 'Christian Slater', 'Carly Chaikin'] }),
+  T(1396, 'Breaking Bad', 2008, [18, 80], 8.9, 'Un profesor de chimie bolnav de cancer începe să facă metamfetamină.')
+];
+var REC = {
+  'movie/27205': [157336, 1124, 577922, 11324, 603, 77, 155, 45612, 59967, 137113, 329865, 693134, 335984],
+  'tv/1396': [60059, 69740, 63351, 67744, 1398, 1438, 60574, 693, 70523, 46648, 60622],
+  'tv/70523': [90669, 66732, 95396, 42009, 54344, 62560, 1396, 60059]
+};
+function byId(type, id) { return (type === 'movie' ? MOVIES : SHOWS).filter(function (x) { return x.id === id; })[0]; }
+function art(x) { return { poster_path: '/p-' + x.id + '.jpg', backdrop_path: '/b-' + x.id + '.jpg' }; }
+function result(x, en) { var r = Object.assign({}, x, art(x)); ['seasons', 'status', 'creators', 'cast', 'director', 'runtime', 'collection', 'en'].forEach(function (k) { delete r[k]; }); if (en) r.overview = x.en || x.overview; return r; }
+function details(type, x, lang) {
+  var r = result(x, lang === 'en-US');
+  r.genres = x.genre_ids.map(function (g) { return { id: g, name: G[g] || 'Gen ' + g }; }); delete r.genre_ids;
+  var recIds = REC[type + '/' + x.id] || (type === 'movie' ? MOVIES : SHOWS).filter(function (y) { return y.id !== x.id && y.genre_ids.some(function (g) { return x.genre_ids.indexOf(g) >= 0; }); }).map(function (y) { return y.id; });
+  r.recommendations = { results: recIds.map(function (id) { return result(byId(type, id)); }) };
+  if (type === 'movie') {
+    r.runtime = x.runtime || 120; r.belongs_to_collection = x.collection ? { name: x.collection } : null;
+    r.credits = { crew: x.director ? [{ job: 'Director', name: x.director }] : [], cast: (x.cast || []).map(function (n) { return { name: n }; }) };
+  } else {
+    var ss = x.seasons || [8];
+    r.number_of_seasons = ss.length; r.number_of_episodes = ss.reduce(function (a, b) { return a + b; }, 0); r.status = x.status || 'Ended';
+    r.last_air_date = (parseInt(x.first_air_date, 10) + ss.length - 1 + (x.id === 60059 ? 1 : 0)) + '-08-15';
+    r.seasons = ss.map(function (n, i) { return { season_number: i + 1, episode_count: n, air_date: (parseInt(x.first_air_date, 10) + i) + '-02-08', vote_average: 7.6 + ((x.id + i) % 14) / 10 }; });
+    r.created_by = (x.creators || []).map(function (n) { return { name: n }; });
+    r.aggregate_credits = { cast: (x.cast || []).map(function (n) { return { name: n }; }) };
+  }
+  return r;
+}
+var tmdbLog = [], aniLog = [], delayMs = 0;
+var tmdbServer = http.createServer(function (req, res) {
+  var u = new URL(req.url, 'http://x'), p = u.pathname, q = u.searchParams;
+  tmdbLog.push(p + (q.get('append_to_response') ? '+details' : ''));
+  function send(code, body) { setTimeout(function () { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); }, delayMs); }
+  if (q.get('api_key') !== KEY) return send(401, { status_code: 7, status_message: 'Invalid API key' });
+  var m;
+  if (p === '/find/tt0903747') return send(200, { movie_results: [], tv_results: [{ id: 1396, name: 'Breaking Bad', first_air_date: '2008-01-20', genre_ids: [18, 80] }] });
+  if (p === '/find/tt1375666') return send(200, { movie_results: [{ id: 27205, title: 'Inception', release_date: '2010-07-15', genre_ids: [28, 878, 12] }], tv_results: [] });
+  if ((m = /^\/(movie|tv)\/(\d+)\/recommendations$/.exec(p))) return send(200, { page: 1, results: (REC[m[1] + '/' + m[2]] || []).map(function (id) { return result(byId(m[1], id)); }) });
+  if ((m = /^\/(movie|tv)\/(\d+)$/.exec(p))) { var x = byId(m[1], +m[2]); return x ? send(200, details(m[1], x, q.get('language'))) : send(404, { status_code: 34 }); }
+  if (/^\/search\//.test(p)) return send(200, { results: [] });
+  send(404, { status_code: 34 });
+});
+// ---------- the fake AniList ----------
+function A(id, en, romaji, year, genres, score, eps, ro) {
+  return { id: id, idMal: id + 1, type: 'ANIME', format: 'TV', isAdult: false, title: { english: en, romaji: romaji }, coverImage: { large: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx' + id + '.jpg' },
+    bannerImage: 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/' + id + '.jpg', description: ro, genres: genres, averageScore: score, popularity: 300000, seasonYear: year, startDate: { year: year }, episodes: eps, status: 'FINISHED' };
+}
+var ANIME = [
+  A(20, 'Naruto', 'Naruto', 2002, ['Action', 'Adventure', 'Comedy'], 79, 220, 'Naruto Uzumaki, un ninja tânăr și gălăgios, vrea să devină Hokage, cel mai puternic ninja din satul lui.'),
+  A(11061, 'Hunter x Hunter (2011)', 'HUNTER×HUNTER (2011)', 2011, ['Action', 'Adventure', 'Fantasy'], 89, 148, 'Gon pleacă de acasă ca să devină Hunter și să-și găsească tatăl.'),
+  A(21, 'One Piece', 'ONE PIECE', 1999, ['Action', 'Adventure', 'Comedy'], 88, 1100, 'Luffy și echipajul lui caută comoara legendară One Piece.'),
+  A(16498, 'Attack on Titan', 'Shingeki no Kyojin', 2013, ['Action', 'Drama', 'Fantasy'], 85, 25, 'Omenirea trăiește după ziduri uriașe, ascunsă de titanii care o vânează.'),
+  A(97940, 'Black Clover', 'Black Clover', 2017, ['Action', 'Comedy', 'Fantasy'], 79, 170, 'Asta s-a născut fără magie într-o lume în care toată lumea are, dar vrea să devină Împăratul Magilor.'),
+  A(5114, 'Fullmetal Alchemist: Brotherhood', 'Hagane no Renkinjutsushi: FULLMETAL ALCHEMIST', 2009, ['Action', 'Adventure', 'Drama', 'Fantasy'], 90, 64, 'Doi frați alchimiști caută Piatra Filosofală ca să-și recapete trupurile.'),
+  A(101922, 'Demon Slayer', 'Kimetsu no Yaiba', 2019, ['Action', 'Adventure', 'Drama', 'Fantasy', 'Supernatural'], 84, 26, 'Tanjiro devine vânător de demoni ca să-și salveze sora.'),
+  A(269, 'Bleach', 'BLEACH', 2004, ['Action', 'Adventure', 'Supernatural'], 76, 366, 'Ichigo primește puterile unui Shinigami.'),
+  A(113415, 'JUJUTSU KAISEN', 'Jujutsu Kaisen', 2020, ['Action', 'Drama', 'Supernatural'], 85, 24, 'Yuji Itadori înghite un deget blestemat și intră în lumea vrăjitorilor jujutsu.')
+];
+var aniServer = http.createServer(function (req, res) {
+  var body = ''; req.on('data', function (c) { body += c; });
+  req.on('end', function () {
+    var b = JSON.parse(body || '{}'), id = b.variables && b.variables.id, isDetails = /studios/.test(b.query || '');
+    aniLog.push((isDetails ? 'details/' : 'recs/') + id);
+    var media;
+    if (id === 6702) media = { id: 6702, genres: ['Action', 'Adventure', 'Comedy', 'Fantasy'], recommendations: { nodes: ANIME.map(function (a, i) { return { rating: 300 - i * 20, mediaRecommendation: a }; }) } };
+    else {
+      var a = ANIME.filter(function (x) { return x.id === id; })[0];
+      media = a && Object.assign({}, a, { duration: 24, endDate: { year: a.startDate.year + 3 }, studios: { nodes: [{ name: id === 16498 ? 'WIT STUDIO' : 'Studio Pierrot' }] },
+        recommendations: { nodes: ANIME.filter(function (x) { return x.id !== id; }).slice(0, 6).map(function (x) { return { mediaRecommendation: x }; }) } });
+    }
+    setTimeout(function () { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ data: { Media: media || null } })); }, delayMs);
+  });
+});
+
+// ---------- pictures (made up: no internet here) ----------
+var NAMES = {};
+MOVIES.forEach(function (x) { NAMES['tm' + x.id] = x.title; }); SHOWS.forEach(function (x) { NAMES['tt' + x.id] = x.name; }); ANIME.forEach(function (x) { NAMES['al' + x.id] = x.title.english; });
+function svg(url) {
+  var m = /\/([pb])-(\d+)\.jpg$/.exec(url), a = /\/(cover\/large\/bx|banner\/)(\d+)\.jpg$/.exec(url), id = m ? +m[2] : a ? +a[2] : url.length * 7;
+  var poster = m ? m[1] === 'p' : a ? /cover/.test(a[1]) : /poster|cover/.test(url);
+  var name = m ? NAMES['tm' + id] || NAMES['tt' + id] || '' : a ? NAMES['al' + id] || '' : '';
+  var h = (id * 47) % 360, w = poster ? 342 : 1280, ht = poster ? 513 : 720;
+  var words = String(name).split(' '), lines = [], cur = '';
+  words.forEach(function (wd) { if ((cur + ' ' + wd).trim().length > 13) { if (cur) lines.push(cur); cur = wd; } else cur = (cur + ' ' + wd).trim(); }); if (cur) lines.push(cur);
+  var text = poster ? lines.slice(0, 4).map(function (l, i) { return '<text x="24" y="' + (ht - 40 - (Math.min(lines.length, 4) - 1 - i) * 40) + '" font-family="Arial" font-weight="800" font-size="36" fill="#fff">' + l.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</text>'; }).join('') : '';
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + ht + '"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(' + h + ',45%,38%)"/><stop offset="1" stop-color="hsl(' + ((h + 40) % 360) + ',50%,9%)"/></linearGradient>' +
+    '<radialGradient id="r" cx="' + (poster ? '.65' : '.72') + '" cy=".35" r=".6"><stop offset="0" stop-color="hsla(' + ((h + 20) % 360) + ',70%,70%,.55)"/><stop offset="1" stop-color="hsla(0,0%,0%,0)"/></radialGradient></defs>' +
+    '<rect width="100%" height="100%" fill="url(#g)"/><rect width="100%" height="100%" fill="url(#r)"/>' +
+    (poster ? '' : '<circle cx="' + (w * 0.78) + '" cy="' + (ht * 0.42) + '" r="' + (ht * 0.22) + '" fill="hsla(' + h + ',60%,80%,.18)"/><path d="M0 ' + (ht * 0.8) + ' Q ' + (w * 0.5) + ' ' + (ht * 0.6) + ' ' + w + ' ' + (ht * 0.78) + ' V ' + ht + ' H 0 Z" fill="hsla(' + h + ',40%,6%,.6)"/>') + text + '</svg>';
+}
+
+// ---------- the library on the "stick" ----------
+var FILES = [
+  ['Seriale/Breaking Bad/Breaking.Bad.S01E01.mkv', 'f1_bb1'], ['Seriale/Breaking Bad/Breaking.Bad.S01E02.mkv', 'f1_bb2'], ['Seriale/Breaking Bad/Breaking.Bad.S01E03.mkv', 'f1_bb3'],
+  ['Seriale/Breaking Bad/Breaking.Bad.S01E04.mkv', 'f1_bb4'], ['Seriale/Breaking Bad/Breaking.Bad.S01E05.mkv', 'f1_bb5'], ['Seriale/Breaking Bad/Breaking.Bad.S01E06.mkv', 'f1_bb6'],
+  ['Seriale/Desperate Housewives/Desperate.Housewives.S01E01.mkv', 'f1_dh1'],
+  ['Anime/[Shinobi] Fairy Tail [720p]/[Shinobi] Fairy Tail - 001 [720p].mkv', 'f1_ft1'], ['Anime/[Shinobi] Fairy Tail [720p]/[Shinobi] Fairy Tail - 002 [720p].mkv', 'f1_ft2'],
+  ['Anime/[Shinobi] Fairy Tail [720p]/[Shinobi] Fairy Tail - 003 [720p].mkv', 'f1_ft3'], ['Anime/Bleach/Bleach - 001.mkv', 'f1_bl1'],
+  ['Filme/Inception (2010)/Inception.2010.1080p.mkv', 'f1_inc'], ['Filme/The Matrix (1999).mkv', 'f1_mx']
+];
+function files(list) {
+  return list.map(function (f, i) {
+    return { itemId: f[1], path: f[0], size: 1e9 + i, mtime: Date.UTC(2026, 10, 20 - i), durationMs: 2700000, dlna: { url: 'http://127.0.0.1:9/' + f[1] + '.mkv', mime: 'video/x-matroska' }, subs: [] };
+  });
+}
+var META = {
+  'breaking bad': { source: 'tvmaze', sourceId: '169', name: 'Breaking Bad', year: 2008, imdbId: 'tt0903747', genres: ['Drama', 'Crime'] },
+  'desperate housewives': { source: 'tvmaze', sourceId: '178', name: 'Desperate Housewives', year: 2004, imdbId: 'tt0410975' },
+  'fairy tail': { source: 'anilist', sourceId: '6702', name: 'Fairy Tail', year: 2009, isAnime: true },
+  'bleach': { source: 'anilist', sourceId: '269', name: 'Bleach', year: 2004, isAnime: true },
+  'inception': { source: 'itunes', sourceId: '1', name: 'Inception', year: 2010, imdbId: 'tt1375666' },
+  'the matrix': { source: 'itunes', sourceId: '2', name: 'The Matrix', year: 1999, imdbId: 'tt0133093' }
+};
+
+(async function main() {
+  tmdbServer.listen(0, '127.0.0.1'); aniServer.listen(0, '127.0.0.1'); await listen(tmdbServer); await listen(aniServer);
+  process.env.HH_TMDB_URL = 'http://127.0.0.1:' + tmdbServer.address().port;
+  process.env.HH_ANILIST_URL = 'http://127.0.0.1:' + aniServer.address().port;
+  var dev = require('./dev-server')(0); await listen(dev);
+  var url = 'http://127.0.0.1:' + dev.address().port + '/';
+  var browser = await chromium.launch();
+  var page = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage();
+  var errors = [];
+  page.on('pageerror', function (e) { errors.push(e.message); console.log('PAGE ERROR', e.message); });
+  if (process.env.HH_DEBUG) page.on('console', function (m) { console.log('console:', m.text()); });
+  await page.route(/^https:\/\//, function (route) {
+    var r = route.request();
+    if (r.resourceType() === 'image') return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: svg(r.url()) });
+    return route.abort();
+  });
+  var n = 0;
+  async function shot(name) { var f = path.join(out, (++n < 10 ? '0' : '') + n + '-' + name + '.jpg'); await page.screenshot({ path: f, type: 'jpeg', quality: 80 }); }
+  async function key(k, times, wait) { for (var i = 0; i < (times || 1); i++) { await page.keyboard.press(k); await sleep(wait || 220); } }
+  async function heroName() { return page.evaluate(function () { var h = document.querySelector('.rec-hero h1'); return h ? h.textContent : null; }); }
+  async function cards() { return page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.card.rec .cap'), function (e) { return e.textContent; }); }); }
+  async function boot(list, extraLs) {
+    await page.goto(url);
+    await page.evaluate(function (a) {
+      localStorage.clear();
+      var hlc = new HH.store.Hlc('demo'), now = Date.now();
+      localStorage.setItem('hh.settings', JSON.stringify({ deviceId: 'lgdemo', subtitlePrefs: ['ro', 'en'], dlna: { location: 'http://127.0.0.1:9/d.xml', controlURL: 'http://127.0.0.1:9/c', serviceType: 'x', name: 'demo' } }));
+      localStorage.setItem('hh.library', JSON.stringify({ files: a.files, scannedAt: new Date().toISOString() }));
+      localStorage.setItem('hh.profiles', JSON.stringify([{ profileId: 'demo', name: 'Cătălin', avatar: 'star', color: '#d0453a' }]));
+      var p = {};
+      function rec(id, watched, pos) { p[id] = { itemId: id, positionMs: pos || 0, durationMs: 2700000, watched: watched, hlc: hlc.tick(), device: 'lgdemo' }; }
+      ['f1_bb1', 'f1_bb2', 'f1_bb3', 'f1_bb4', 'f1_bb5', 'f1_bb6', 'f1_ft1', 'f1_ft2', 'f1_ft3', 'f1_inc'].forEach(function (id) { rec(id, true); });
+      rec('f1_dh1', false, 60000);   // a minute of Desperate Housewives: too little to say anything
+      localStorage.setItem('hh.progress.demo', JSON.stringify(p));
+      // the library's lookups (as another device left them on the stick)
+      localStorage.setItem('hh.meta.pending', JSON.stringify(a.meta));
+      localStorage.setItem('hh.tmdbKey', JSON.stringify(a.key));
+      // Dark was watched on this profile, and its files were deleted since: only the stored history knows it
+      localStorage.setItem('hh.recs.demo', JSON.stringify({ seen: { items: { 'show|dark': { name: 'Dark', year: 2017, kind: 'show', imdbId: 'tt5753856', anilistId: null, malId: null, eps: 10, started: 10, frac: 1, total: 10, at: now - 12 * 864e5, firstAt: now - 30 * 864e5, tmdb: { type: 'tv', id: 70523, genres: ['80', '18', '9648', '878', '14'] } } } } }));
+      Object.keys(a.ls || {}).forEach(function (k) { localStorage.setItem(k, a.ls[k]); });
+    }, { files: files(list), meta: META, key: KEY, ls: extraLs || {} });
+    await page.reload();
+    // lookups for the library's titles, by the app's own title keys
+    await page.evaluate(function () {
+      var want = JSON.parse(localStorage.getItem('hh.meta.pending') || '{}'), lib = Data.lib(), meta = {};
+      Object.keys(lib.titles).forEach(function (k) {
+        var t = lib.titles[k], m = want[t.title.toLowerCase()]; if (!m) return;
+        meta[k] = Object.assign({ v: 3, endYear: null, running: false, overview: null, genres: [], poster: null, backdrop: null, isAnime: false, episodes: {}, absoluteOrder: [], link: null, malId: null, episodeCount: null, fetchedAt: Date.now() }, m);
+      });
+      localStorage.setItem('hh.meta', JSON.stringify(meta));
+    });
+    await page.reload();
+    await page.waitForSelector('[data-pid="demo"]');
+    await page.click('[data-pid="demo"]');
+    await page.waitForSelector('.home .hero');
+  }
+
+  // 1. nothing is asked when the app starts
+  await boot(FILES);
+  await sleep(3000);
+  check(tmdbLog.length === 0 && aniLog.length === 0, 'nothing asked of TMDB/AniList when the app starts (' + (tmdbLog.length + aniLog.length) + ' requests)');
+  var menu = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.home .tb-item'), function (e) { return e.textContent; }); });
+  check(menu.indexOf('Pentru tine') >= 0 && menu.indexOf('Lista mea') >= 0, 'menu has "Pentru tine" and "Lista mea": ' + menu.join(' · '));
+  await shot('acasa-meniu');
+  var fit = await page.evaluate(function () {   // the longest label at the top right ("Caut episoade noi…") next to six menu items
+    var r = document.querySelector('.topbar .tb-right'); r.insertAdjacentHTML('afterbegin', '<span class="tb-busy">' + Icon.x('refresh') + '<span class="t">' + T.autoScanning + '</span></span>');
+    document.querySelector('[data-menu="mylist"]').insertAdjacentHTML('beforeend', '<span class="tb-count tmp">12</span>');
+    document.querySelector('.tb-name').textContent = 'Cătălin Florin Popescu';
+    var items = document.querySelectorAll('.tb-menu .tb-item'), a = items[items.length - 1].getBoundingClientRect().right, kids = r.children, b = kids[0].getBoundingClientRect().left, c = kids[kids.length - 1].getBoundingClientRect().right;
+    r.removeChild(r.querySelector('.tb-busy')); var tmp = document.querySelector('.tb-count.tmp'); tmp.parentNode.removeChild(tmp); document.querySelector('.tb-name').textContent = 'Cătălin';
+    return { menuEnd: Math.round(a), rightStart: Math.round(b), rightEnd: Math.round(c) };
+  });
+  check(fit.menuEnd + 20 < fit.rightStart && fit.rightEnd <= 1920 - 90, 'the menu fits next to "Caut episoade noi…", a list count and a long name (' + JSON.stringify(fit) + ')');
+
+  // 2. the first time: the placeholder while the suggestions are worked out
+  delayMs = 700;
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-menu="foryou"]')); });
+  await key('Enter', 1, 300);
+  check(await page.evaluate(function () { return !!document.querySelector('.sk-hero') && /Caut recomandări/.test(document.body.textContent); }), 'first visit shows the placeholder "Caut recomandări pentru tine…"');
+  await shot('pentru-tine-se-incarca');
+  await page.waitForSelector('.rec-hero', { timeout: 30000 });
+  delayMs = 0;
+  await sleep(2500);
+  check(await page.evaluate(function () { return Nav.current() && Nav.current().id; }) === 'fy-add', 'when the suggestions show, the focus moves from the menu to "Adaugă în listă"');
+  var calls = tmdbLog.length + aniLog.length;
+  console.log('   requests: ' + tmdbLog.join(', ') + ' | AniList: ' + aniLog.join(', '));
+  check(calls <= 10, 'worked out with ' + calls + ' requests (at most 10 expected, details of the hero included)');
+  var names = await cards(), bad = ['The Matrix', 'Inception', 'Breaking Bad', 'Dark', 'Desperate Housewives', 'Bleach', 'Fairy Tail'].filter(function (x) { return names.indexOf(x) >= 0; });
+  check(names.length >= 20 && !bad.length, names.length + ' suggestions, none on the stick or watched' + (bad.length ? ' (shown: ' + bad.join(', ') + ')' : ''));
+  var rows = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.foryou .rowname'), function (e) { return e.textContent; }); });
+  console.log('   rows: ' + rows.join(' | '));
+  check(rows.some(function (r) { return /Pentru că ai văzut Breaking Bad/.test(r); }) && rows.some(function (r) { return /Pentru că ai văzut Dark/.test(r); }), 'rows "Pentru că ai văzut …", Dark too (watched, files gone)');
+  await shot('pentru-tine');
+
+  // 3. the big picture follows the card in focus
+  await key('ArrowDown', 1, 300); await key('ArrowRight', 2, 300);
+  await sleep(1600);
+  var focused = await page.evaluate(function () { var c = Nav.current(); return c && c.querySelector('.cap') && c.querySelector('.cap').textContent; });
+  check(focused && await heroName() === focused, 'the big picture follows the card in focus (' + focused + ')');
+  await shot('pentru-tine-card-in-focus');
+
+  // 4. add to the list: it leaves the page, the menu counts it
+  var first = await heroName();
+  await key('ArrowUp', 1, 400);
+  var upTo = await page.evaluate(function () { return Nav.current() && Nav.current().id; });
+  check(/^fy-/.test(upTo), 'Up from the row goes to the big picture\'s buttons (' + upTo + ')');
+  await page.evaluate(function () { Nav.focus(document.getElementById('fy-add')); });
+  var onAdd = await page.evaluate(function () { return Nav.current() && Nav.current().id; });
+  await key('Enter', 1, 600);
+  names = await cards();
+  var count = await page.evaluate(function () { var c = document.querySelector('[data-menu="mylist"] .tb-count'); return c ? c.textContent : ''; });
+  check(onAdd === 'fy-add' && names.indexOf(first) < 0 && count === '1', '"Adaugă în listă": ' + first + ' left the page, menu shows ' + count);
+  await shot('adaugat-in-lista');
+
+  // 5. "Nu mă interesează"
+  var second = await heroName();
+  await page.evaluate(function () { Nav.focus(document.getElementById('fy-nope')); });
+  await key('Enter', 1, 600);
+  check((await cards()).indexOf(second) < 0, '"Nu mă interesează": ' + second + ' is gone');
+
+  // 6. "Mai multe" on a series and a film
+  var bcs = await page.evaluate(function () { var el = document.querySelector('[data-rec="tmt60059"]'); return !!el; });
+  if (bcs) await page.evaluate(function () { App.go('rec', { id: 'tmt60059', from: 'foryou' }); });
+  await page.waitForSelector('.rec-detail .rseason', { timeout: 10000 }).catch(function () {});
+  await sleep(1500);
+  var det = await page.evaluate(function () { return { h: document.querySelector('.rec-detail h1').textContent, seasons: document.querySelectorAll('.rseason').length, crew: (document.querySelector('.crew') || {}).textContent || '', sim: Array.prototype.map.call(document.querySelectorAll('.rec-detail .card .cap'), function (e) { return e.textContent; }) }; });
+  check(det.h === 'Better Call Saul' && det.seasons === 6 && /Vince Gilligan/.test(det.crew) && det.sim.indexOf('Breaking Bad') < 0, '"Mai multe" (series): 6 seasons, creators, cast; "Asemănătoare" without watched titles (' + det.sim.join(', ') + ')');
+  await shot('mai-multe-serial');
+  await page.evaluate(function () { Nav.focus(document.getElementById('rc-list')); });
+  await key('Enter', 1, 500);
+  await key('Escape', 1, 800);
+  await page.evaluate(function () { App.go('rec', { id: 'tmm45612', from: 'foryou' }); });
+  await sleep(1800);
+  det = await page.evaluate(function () { return { h: document.querySelector('.rec-detail h1').textContent, blurb: document.querySelector('.rec-detail .blurb').textContent, crew: (document.querySelector('.crew') || {}).textContent || '' }; });
+  check(det.h === 'Source Code' && /eight minutes/.test(det.blurb) && /Duncan Jones/.test(det.crew), '"Mai multe" (film without a Romanian text): English text shown, director, cast');
+  await key('Escape', 1, 800);
+  await page.evaluate(function () { App.go('rec', { id: 'tmm693134', from: 'foryou' }); });
+  await sleep(1800);
+  await shot('mai-multe-film');
+  await page.evaluate(function () { Nav.focus(document.getElementById('rc-list')); });
+  await key('Enter', 1, 500);
+  await key('Escape', 1, 800);
+
+  // 7. the page again: no new requests (kept for a day)
+  await key('Escape', 1, 600);
+  var before = tmdbLog.length + aniLog.length;
+  await page.evaluate(function () { App.go('foryou'); });
+  await sleep(1200);
+  check(tmdbLog.length + aniLog.length - before <= 2, 'opened again: shown at once from the kept result (' + (tmdbLog.length + aniLog.length - before) + ' requests, the hero\'s details at most)');
+
+  // 8. "Lista mea"
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-menu="mylist"]')); });
+  await key('Enter', 1, 1500);
+  var list = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.mylist .rowname'), function (e) { return e.textContent; }), hero: (document.querySelector('.list-hero h1') || {}).textContent, from: (document.querySelector('.list-hero .chip') || {}).textContent || '', count: (document.querySelector('[data-menu="mylist"] .tb-count') || {}).textContent }; });
+  console.log('   list: ' + JSON.stringify(list));
+  check(list.count === '3' && list.rows.length === 2 && /L-ai adăugat din/.test(list.from), '"Lista mea": 3 titles in rows by kind, "L-ai adăugat din: …"');
+  await shot('lista-mea');
+
+  // 9. a video starting stops the work at once
+  await page.evaluate(function () { var L = Recs.local('demo'); L.cache.at = 1; });
+  delayMs = 800;
+  var pre = tmdbLog.length + aniLog.length;
+  await page.evaluate(function () { App.go('foryou'); });
+  await sleep(300);
+  var mid = tmdbLog.length + aniLog.length;
+  check(mid > pre, 'a day later the page is worked out again in the background (' + (mid - pre) + ' requests started)');
+  await page.evaluate(function () { var e = Data.lib().byItem.f1_dh1; Player.open(e, { profileId: 'demo', name: 'Cătălin' }, { mode: 'resume', title: App.titleFor(e) }); });
+  await sleep(4000);
+  var after = tmdbLog.length + aniLog.length;
+  check(after - mid <= 3, 'a video started: the work stopped (' + (after - mid) + ' requests already on their way, none after)');
+  await page.evaluate(function () { Player.close && Player.close(); });
+  delayMs = 0;
+  await sleep(800);
+
+  // 10. a title of the list put on the stick leaves the list by itself
+  var keepLs = await page.evaluate(function () { return { 'hh.recs.demo': localStorage.getItem('hh.recs.demo') }; });
+  await boot(FILES.concat([['Filme/Dune Part Two (2024)/Dune.Part.Two.2024.1080p.mkv', 'f1_dune']]), keepLs);
+  await sleep(800);
+  var toast = await page.evaluate(function () { return document.getElementById('toast').textContent; });
+  var left = await page.evaluate(function () { return Recs.list('demo').map(function (x) { return x.c.name; }); });
+  check(/A apărut pe stick: Dune: Partea a doua/.test(toast) && left.indexOf('Dune: Partea a doua') < 0, 'put on the stick: "' + toast + '" and it left the list (' + left.join(', ') + ')');
+  await shot('a-aparut-pe-stick');
+
+  // 11. a key TMDB refuses, and no key at all
+  await page.evaluate(function () { localStorage.setItem('hh.tmdbKey', JSON.stringify('wrongkey0123456789abcdef01234567')); var L = Recs.local('demo'); L.cache = null; App.go('foryou'); });
+  await page.waitForSelector('.rec-hero, .rec-msg', { timeout: 20000 }); await sleep(1500);
+  var msg = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.rec-msg'), function (e) { return e.textContent; }).join(' / '); });
+  var anime = await cards();
+  check(/nu a acceptat cheia/.test(msg) && anime.indexOf('Naruto') >= 0, 'a key TMDB refuses: says so, anime from AniList still shown');
+  await shot('cheie-gresita');
+  await key('Escape', 1, 500);
+  await page.evaluate(function () { localStorage.removeItem('hh.tmdbKey'); var L = Recs.local('demo'); L.cache = null; App.go('foryou'); });
+  await page.waitForSelector('.rec-hero, .rec-msg', { timeout: 20000 }); await sleep(1000);
+  msg = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.rec-msg'), function (e) { return e.textContent; }).join(' / '); });
+  check(/Lipsește cheia TMDB/.test(msg), 'no key: says where to put it');
+
+  check(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await browser.close(); dev.close(); tmdbServer.close(); aniServer.close();
+  console.log(failed ? failed + ' of ' + step + ' checks failed' : 'all ' + step + ' checks passed'); console.log('screenshots in ' + out);
+})().catch(function (e) { console.error(e); process.exit(1); });

@@ -55,16 +55,16 @@ p, .muted { color: var(--muted); }
 /* home menu: logo, Acasă · Seriale · Anime · Filme, then rescan and the profile at the right */
 .home .topbar { position: absolute; left: 0; right: 0; top: 0; z-index: 5; height: 112px; padding: 0 96px; margin: 0; display: flex; align-items: center; justify-content: space-between; }
 .tb-left, .tb-right, .tb-menu, .tb-brand { display: flex; align-items: center; }
-.tb-left { gap: 52px; } .tb-right { gap: 20px; } .tb-menu { gap: 6px; }
+.tb-left { gap: 40px; } .tb-right { gap: 18px; } .tb-menu { gap: 2px; }
 .tb-brand { gap: 14px; font-size: 34px; font-weight: 800; color: var(--accent); letter-spacing: .3px; }
 .tb-brand .who-logo { width: 48px; height: 48px; }
-.tb-item, .tb-btn { display: inline-flex; align-items: center; gap: 10px; padding: 9px 22px; border-radius: 28px; border: 3px solid transparent; color: #a9adb8; font-size: 28px; font-weight: 500; }
+.tb-item, .tb-btn { display: inline-flex; align-items: center; gap: 10px; padding: 9px 18px; border-radius: 28px; border: 3px solid transparent; color: #a9adb8; font-size: 28px; font-weight: 500; }
 .tb-item.on { color: #fff; font-weight: 700; }
 .tb-btn { font-size: 24px; } .tb-btn .ico { font-size: 28px; }
 .home .topbar [data-f].focus { background: #fff; color: #0b0d12; border-color: #fff !important; box-shadow: 0 8px 24px rgba(0,0,0,.5); transform: scale(1.05); }
 .tb-prof { display: inline-flex; align-items: center; gap: 16px; padding: 5px 24px 5px 5px; border: 3px solid transparent; border-radius: 14px; background: rgba(255,255,255,.1); }
 .tb-av { width: 58px; height: 58px; border-radius: 9px; flex: none; }
-.tb-name { font-size: 28px; font-weight: 600; color: #f1f1f1; max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-name { font-size: 28px; font-weight: 600; color: #f1f1f1; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .home .topbar .tb-prof.focus .tb-name { color: #0b0d12; }
 .avatar svg, .tb-av svg, .addp-av svg { display: block; width: 100%; height: 100%; }
 .tb-busy { font-size: 22px; color: var(--muted); }
@@ -310,4 +310,51 @@ body.pointer [data-f] { cursor: pointer; }
 .ep-mark.on.focus { color: #0b0d12; }
 .ep-mark.focus::after { content: attr(data-tip); position: absolute; right: 100%; margin-right: 18px; top: 50%; transform: translateY(-50%); white-space: nowrap; font-size: 24px; font-weight: 600; color: #0b0d12; background: #fff; padding: 10px 18px; border-radius: 10px; }
 .tb-busy { display: inline-flex; align-items: center; gap: 10px; } .tb-busy .ico { width: 26px; height: 26px; fill: currentColor; }
+.tb-busy ~ .tb-btn .lbl { display: none; }   /* six menu items: while the label shows, rescan is only its icon */
+/* the menu never shrinks; what is at the right does (the label and a long profile name end in "…") */
+.tb-left { flex: none; } .tb-right { min-width: 0; margin-left: 24px; }
+.tb-busy, .tb-prof { min-width: 0; } .tb-busy .ico { flex: none; }
+.tb-busy .t, .tb-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .who.has-note .who-main { padding-bottom: 230px; } .who.has-note .who-main .profiles { margin: 56px 0 64px; }
+
+/* ---------- "Pentru tine", "Lista mea" and a suggestion's page ---------- */
+.tb-count { display: inline-block; margin-left: 2px; min-width: 30px; text-align: center; background: var(--accent); color: #1a1200; border-radius: 14px; padding: 0 9px; font-size: 20px; font-weight: 800; line-height: 30px; }
+.home .topbar [data-f].focus .tb-count { background: #0b0d12; color: var(--accent); }
+.card .pct { position: absolute; top: 10px; left: 10px; z-index: 1; background: rgba(0,0,0,.72); color: var(--ok); font-size: 19px; font-weight: 700; border-radius: 8px; padding: 2px 10px; }
+.card .inlist { position: absolute; left: 10px; bottom: 10px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; background: var(--accent); color: #1a1200; border-radius: 7px; padding: 2px 9px; font-size: 17px; font-weight: 800; }
+.card .cap2 { font-size: 19px; color: #7d8598; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
+.card.rec .cap { color: var(--fg); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; max-height: 92px; overflow: hidden; }
+.chip { background: rgba(255,255,255,.13); border-radius: 20px; padding: 5px 16px; font-size: 21px; color: #e6e9ef; white-space: nowrap; }
+.chip.main { background: rgba(245,181,68,.18); color: var(--accent); font-weight: 600; }
+.chip b { color: var(--accent); font-weight: 600; }
+.metaline .match { color: var(--ok); font-weight: 700; }
+.tag { display: inline-block; border: 2px dashed #8a93a8; color: #d6dae3; border-radius: 10px; padding: 4px 14px; font-size: 22px; font-weight: 600; margin-bottom: 12px; }
+.rec-hero .blurb { -webkit-line-clamp: 2; }
+.rec-hero .info { width: 1150px; }
+.rec-hero.flat .info { width: 1050px; }
+.list-hint { font-size: 21px; color: var(--muted); margin-top: 16px; }
+.rowname small { font-size: 24px; font-weight: 600; color: var(--muted); margin-left: 8px; }
+.rec-msg { margin: 18px 96px 0; max-width: 1400px; font-size: 28px; line-height: 1.45; color: #d3d8e4; position: relative; z-index: 1; }
+.rec-refresh { margin: 14px 96px 0; font-size: 21px; color: var(--muted); position: relative; z-index: 1; }
+.rec-wait { font-size: 26px; color: #d3d8e4; margin-top: 26px; }
+/* while the first suggestions are worked out */
+@keyframes hh-pulse { 0%, 100% { opacity: .45; } 50% { opacity: .9; } }
+.sk-hero { background: linear-gradient(105deg, #141821 0%, #1b2030 60%, #222838 100%); }
+.sk-line { display: block; height: 30px; border-radius: 10px; background: rgba(255,255,255,.12); margin-bottom: 18px; animation: hh-pulse 1.4s ease-in-out infinite; }
+.sk-line.w60 { width: 60%; height: 64px; } .sk-line.w40 { width: 40%; } .sk-line.w30 { width: 360px; height: 32px; margin: 0; }
+.card.sk .art-box { animation: hh-pulse 1.4s ease-in-out infinite; }
+.card.sk .cap { background: rgba(255,255,255,.08); border-radius: 8px; width: 70%; animation: hh-pulse 1.4s ease-in-out infinite; }
+/* a suggestion's page */
+.rec-detail .detail-head { min-height: 0; padding: 150px 96px 20px; }
+.rec-detail .detail-head .metaline { font-size: 26px; }
+.rec-detail .detail-head .chips { max-width: 1150px; }
+.rec-detail .detail-head .blurb { max-height: 124px; }
+.detail.rec-detail .scroll > .rec-poster { position: absolute; right: 140px; top: 150px; width: 330px; height: 495px; border-radius: 16px; overflow: hidden; z-index: 1; background: rgba(0,0,0,.3); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+.rec-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s ease; }
+.rec-poster img.in { opacity: 1; }
+.crew { font-size: 23px; color: var(--muted); line-height: 1.6; max-width: 1150px; margin-bottom: 26px; }
+.crew b { color: #e6e9ef; font-weight: 600; margin-right: 8px; }
+.rseasons { display: flex; gap: 16px; margin: 0 96px 10px; flex-wrap: wrap; position: relative; z-index: 1; }
+.rseason { background: rgba(27,32,48,.92); border-radius: 14px; padding: 10px 20px; font-size: 20px; color: #cfd5e0; min-width: 220px; white-space: nowrap; }
+.rseason b { display: block; color: #fff; font-size: 23px; }

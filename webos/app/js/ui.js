@@ -32,7 +32,7 @@
   /* Home menu (Acasă · Seriale · Anime · Filme): the item of the row in focus is lit; the hero and the other rows are "Acasă". */
   var SECTIONS = { shows: 1, anime: 1, movies: 1 };
   function homeSection(el) {
-    var home = el.closest && el.closest('.home'); if (!home || el.closest('.topbar')) return;
+    var home = el.closest && el.closest('.home'); if (!home || el.closest('.topbar') || stack[stack.length - 1].name !== 'home') return;
     var tr = el.closest('[data-grow]'), g = tr && tr.getAttribute('data-grow');
     setSection(home, SECTIONS[g] ? g : 'home');
   }
@@ -40,11 +40,12 @@
   /* Back on the home rows goes up to the menu first (the page glides back to the top); Back on the menu leaves home. */
   function homeBack() {
     var top = stack[stack.length - 1], home = screenEl.querySelector('.home'), cur = Nav.current();
-    if (!top || top.name !== 'home' || !home || !cur || cur.closest('.topbar')) return false;
-    var sc = document.getElementById('home-scroll'), item = home.querySelector('[data-menu="home"]');
+    if (!top || !/^(home|foryou|mylist)$/.test(top.name) || !home || !cur || cur.closest('.topbar')) return false;
+    var sc = home.querySelector('.scroll'), item = home.querySelector('[data-menu="' + top.name + '"]');
     if (!item) return false;
     if (sc) Nav.scrollBy(sc, 'y', -Nav.offset(sc, 'y'));
-    setSection(home, 'home'); Nav.focus(item);
+    if (top.name === 'home') setSection(home, 'home');
+    Nav.focus(item);
     return true;
   }
   function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
@@ -272,7 +273,7 @@
    * when it found something. */
   var AUTO_SCAN_MS = 6 * 3600e3, AUTO_RETRY_MS = 30 * 60e3, autoScan = false, autoFailedAt = 0;   // a failed one (router off) is tried again after 30 min, not at every redraw
   function autoScanDue() { return !scanning && !!(S.share || S.dlna) && Date.now() - autoFailedAt > AUTO_RETRY_MS && Date.now() - (Date.parse(Data.cache().scannedAt || '') || 0) > AUTO_SCAN_MS; }
-  function busyHtml() { return scanning && autoScan ? '<span class="tb-busy">' + Icon.x('refresh') + ' ' + T.autoScanning + '</span>' : Meta.busy() ? '<span class="tb-busy">' + T.pictures + '</span>' : ''; }
+  function busyHtml() { return scanning && autoScan ? '<span class="tb-busy">' + Icon.x('refresh') + '<span class="t">' + T.autoScanning + '</span></span>' : Meta.busy() ? '<span class="tb-busy"><span class="t">' + T.pictures + '</span></span>' : ''; }
   /** Only the label at the top changes: drawing the whole home again for it made the pictures blink. */
   function showBusy() {
     var r = document.querySelector('.topbar .tb-right'); if (!r) return;
@@ -297,6 +298,37 @@
       if (!quiet) { toast(T.scanFailed + ': ' + e.message, 6000); label(T.rescanShort); } else showBusy();
     });
   }
+  /* The menu at the top of the home, "Pentru tine" and "Lista mea" (with how many titles the list has). */
+  function topbarHtml(active) {
+    var lib = Data.lib(), has = {}, n = profile ? Recs.listCount(profile.profileId) : 0;
+    Object.keys(lib.titles).forEach(function (k) { has[Meta.kindOf(lib.titles[k])] = 1; });
+    var menu = [['home', T.home, 1], ['shows', T.shows, has.show], ['anime', T.anime, has.anime], ['movies', T.movies, has.movie], ['foryou', T.forYou, 1], ['mylist', T.myList, 1]].filter(function (k) { return k[2]; });
+    return '<div class="topbar"><div class="tb-left"><div class="tb-brand">' + LOGO + T.appName + '</div><div class="tb-menu">' +
+      menu.map(function (k) { return '<span class="tb-item' + (k[0] === active ? ' on' : '') + '" data-f data-edge' + (k[0] === active && active !== 'home' ? ' data-first' : '') + ' data-id="m-' + k[0] + '" data-menu="' + k[0] + '">' + esc(k[1]) + (k[0] === 'mylist' && n ? '<span class="tb-count">' + n + '</span>' : '') + '</span>'; }).join('') +
+      '</div></div><div class="tb-right">' + (active === 'home' ? busyHtml() + '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' : '') +
+      '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof"><span class="tb-av" style="' + tileBg(profile.color) + '">' + HH.avatars.svg(profile.avatar) + '</span><span class="tb-name">' + esc(profile.name) + '</span></span>' +
+      '</div></div>';
+  }
+  /** The menu on "Pentru tine" and "Lista mea": Acasă/Seriale/Anime/Filme go back to the home (to that row). */
+  function bindTopbar(current) {
+    bind('[data-menu]', function (el) {
+      var k = el.getAttribute('data-menu'); if (k === current) return;
+      if (k === 'foryou' || k === 'mylist') { go(k, {}, true); return; }
+      while (stack.length > 1 && stack[stack.length - 1].name !== 'home') stack.pop();
+      if (stack[stack.length - 1].name !== 'home') return;
+      Nav.forget('home'); render(true);
+      var to = k === 'home' ? screenEl.querySelector('[data-menu="home"]') : screenEl.querySelector('[data-grow="' + k + '"] [data-f]');
+      if (to) Nav.focus(to);
+    });
+    var b = document.getElementById('b-prof'); if (b) b.onclick = function () { stack = []; go('profiles'); };
+  }
+  function updateListCount() {
+    var item = screenEl.querySelector('[data-menu="mylist"]'); if (!item || !profile) return;
+    var n = Recs.listCount(profile.profileId), old = item.querySelector('.tb-count');
+    if (old) item.removeChild(old);
+    if (n) item.insertAdjacentHTML('beforeend', '<span class="tb-count">' + n + '</span>');
+  }
+
   SCREENS.home = function () {
     var lib = Data.lib();
     // one collator for every comparison: localeCompare(…, 'ro') builds a new one each time, which made sorting a big library slow on the TV
@@ -317,19 +349,13 @@
       var featured = cw.length ? lib.titles[lib.byItem[cw[0].itemId].titleKey] : null;
       if (!featured) { var sorted = all.slice().sort(function (a, b) { return a.key < b.key ? -1 : 1; }); featured = sorted.filter(function (t) { var m = Meta.get(t.key); return m && m.backdrop; })[0] || sorted.filter(function (t) { var m = Meta.get(t.key); return m && m.poster; })[0] || sorted[0]; }
       var html = '<div class="home"><div class="scroll" id="home-scroll">' + (featured ? hero(featured, cw) : '<div style="height:240px"></div><p style="margin:0 96px">' + T.emptyLibrary + '</p>');
-      var menu = [['home', T.home, all], ['shows', T.shows, shows], ['anime', T.anime, anime], ['movies', T.movies, movies]].filter(function (k) { return k[0] === 'home' || k[2].length; });
       html += row('cw', T.continueWatching, cw, continueCard, function (r) { return 'cw:' + r.itemId; });
       if (all.length > 6) html += posters('recent', recent);
       html += posters('shows', shows) + posters('anime', anime) + posters('movies', movies);
       html += '<div class="footnote">' + T.footnoteArt + esc(HH.meta.IMDB_NOTICE) +
         T.footnoteHome + '</div><div style="height:120px"></div></div>';
       // data-edge: the arrows reach the menu only from the top of the page (or with Back), never by skipping rows
-      html += '<div class="topbar"><div class="tb-left"><div class="tb-brand">' + LOGO + T.appName + '</div><div class="tb-menu">' +
-        menu.map(function (k) { return '<span class="tb-item' + (k[0] === 'home' ? ' on' : '') + '" data-f data-edge data-id="m-' + k[0] + '" data-menu="' + k[0] + '">' + esc(k[1]) + '</span>'; }).join('') +
-        '</div></div><div class="tb-right">' + busyHtml() +
-        '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' +
-        '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof"><span class="tb-av" style="' + tileBg(profile.color) + '">' + HH.avatars.svg(profile.avatar) + '</span><span class="tb-name">' + esc(profile.name) + '</span></span>' +
-        '</div></div></div>';
+      html += topbarHtml('home') + '</div>';
       screenEl.innerHTML = html;
       var sc = document.getElementById('home-scroll'), homeEl = screenEl.firstChild;
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };   // solid header once the picture is gone
@@ -349,10 +375,14 @@
         Player.open(e, profile, { mode: 'resume', title: titleFor(e) });
       };
       document.getElementById('b-prof').onclick = function () { stack = []; go('profiles'); };
-      bind('[data-menu]', function (el) {   // a menu item takes the focus to its row (Acasă: to the top)
-        var k = el.getAttribute('data-menu'), to = k === 'home' ? (document.getElementById('h-play') || screenEl.querySelector('.row-track [data-f]')) : screenEl.querySelector('[data-grow="' + k + '"] [data-f]');
+      bind('[data-menu]', function (el) {   // a menu item takes the focus to its row (Acasă: to the top); Pentru tine and Lista mea are pages of their own
+        var k = el.getAttribute('data-menu');
+        if (k === 'foryou' || k === 'mylist') { go(k); return; }
+        var to = k === 'home' ? (document.getElementById('h-play') || screenEl.querySelector('.row-track [data-f]')) : screenEl.querySelector('[data-grow="' + k + '"] [data-f]');
         if (to) Nav.focus(to);
       });
+      var got = Recs.arrived(profile.profileId);   // titles of "Lista mea" that were put on the stick
+      if (got.length) toast(T.arrivedOnStick.replace('{name}', got.join(', ')), 6000);
       document.getElementById('b-scan').onclick = function () { if (scanning) return toast(T.scanning); runScan(false, redraw); };
       if (scanning && !autoScan) document.querySelector('#b-scan .lbl').textContent = T.scanning;
       if (autoScanDue()) setTimeout(function () { if (autoScanDue() && !Player.isOpen() && stack[stack.length - 1].name === 'home') runScan(true, redraw); }, 1500);
@@ -385,7 +415,9 @@
     Meta.ensure(lib).then(function () { return Skips.prefetch(lib); });
     var pid = profile.profileId;
     Data.progressFor(pid).then(function (p) {   // drawn again only when something changed
-      if (!profile || profile.profileId !== pid || sameProgress(progress, p)) return;
+      if (!profile || profile.profileId !== pid) return;
+      Recs.remember(pid, p);   // what was watched, with the titles' names, for "Pentru tine" (a while later, never during a video)
+      if (sameProgress(progress, p)) return;
       progress = p;
       // a title opened before the stick answered shows the fresh spot too (it kept the one saved on the TV before)
       if (stack[stack.length - 1].name === 'detail' && !Player.isOpen()) { Nav.remember('detail'); render(true); } else redraw();
@@ -451,6 +483,268 @@
       var el = ev.target.closest && ev.target.closest('[data-ep]'), e = el && lib.byItem[el.dataset.ep]; if (e) play(e, 'resume');
     };
     if ((b = document.getElementById('d-hide'))) b.onclick = function () { mark(lib.byItem[inRow.itemId], 'hide', this); };
+  };
+
+  // ---------- "Pentru tine", "Lista mea" and a suggestion's page ----------
+  /* Suggestions are titles that are not on the stick (see recs.js). The big picture at the top follows the card in
+   * focus and says why it is suggested; "Adaugă în listă" keeps it in "Lista mea" for downloading later. */
+  var heroFollow = null;   // the page's handler when a suggestion card gets the focus
+  Nav.on('focus', function (el) { if (heroFollow && el.dataset.rec) heroFollow(el.dataset.rec); });
+  function recImg(url, cls) { return url ? '<img class="' + (cls || 'art') + '" src="' + esc(url) + '" data-art="' + esc(url) + '" loading="lazy" alt="" onload="Meta.shown(this)" onerror="this.style.display=\'none\'">' : ''; }
+  function genreText(keys, n) { return (keys || []).map(function (k) { return HH.recs.genreLabel(k, LANG); }).filter(Boolean).slice(0, n || 2); }
+  function kindName(k) { return ({ movie: T.movies, show: T.shows, anime: T.anime })[k] || T.movies; }
+  function recCard(c, row, pid) {
+    var why = genreText(c.shared && c.shared.length ? c.shared : c.genres, 2).join(' • ') || (c.year || '');
+    return '<div class="card rec" data-f data-onfocus="1" data-id="' + esc(row + ':' + c.id) + '" data-rec="' + esc(c.id) + '"><div class="art-box">' + ph(c.name, c.id) + recImg(c.poster) +
+      (c.pct ? '<span class="pct">' + c.pct + '%</span>' : '') + (Recs.inList(pid, c.id) ? '<span class="inlist">' + Icon.x('check') + ' ' + T.inList + '</span>' : '') +
+      '</div><div class="cap">' + esc(c.name) + '</div><div class="cap2">' + esc(why) + '</div></div>';
+  }
+  function runtimeText(m) { if (!m) return ''; var h = Math.floor(m / 60); return h ? h + 'h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + 'm' : m + ' ' + T.minutesShort; }
+  /** "92% pe gustul tău • 2021 • ★ 8,0 TMDB • SF • Aventură • 2h 35m" */
+  function recMeta(c, d, noPct, nGenres) {
+    var bits = [], x = d || c, years = x.year ? String(x.year) : '';
+    if (x.year && x.type !== 'movie' && (x.running || (x.endYear && x.endYear > x.year))) years = x.year + '–' + (x.running ? (LANG === 'en' ? 'present' : 'prezent') : x.endYear);
+    if (c.pct && !noPct) bits.push('<span class="match">' + T.matchPct.replace('{n}', c.pct) + '</span>');
+    if (years) bits.push(esc(years));
+    if (typeof x.vote === 'number' && x.vote > 0) bits.push('<span class="imdb">' + Icon.x('star') + ' ' + (LANG === 'en' ? x.vote.toFixed(1) : x.vote.toFixed(1).replace('.', ',')) + ' <small>' + (c.src === 'anilist' ? 'AniList' : 'TMDB') + '</small></span>');
+    ((d && d.genreNames && d.genreNames.length ? d.genreNames : genreText((d && d.genres) || c.genres, 3))).slice(0, nGenres || 3).forEach(function (g) { bits.push(esc(g)); });
+    if (d && x.type === 'movie' && d.runtime) bits.push(runtimeText(d.runtime));
+    if (d && x.type !== 'movie' && d.seasonCount) bits.push(d.seasonCount === 1 ? T.seasonOne : T.seasonsN.replace('{n}', d.seasonCount));
+    if (d && x.type === 'anime' && d.episodes) bits.push(d.episodes + T.episodesN);
+    if (d && x.type !== 'movie' && (d.ended || d.running)) bits.push(d.ended ? T.endedL : T.runningL);
+    return bits.join('<span class="dot">•</span>');
+  }
+  function whyChips(c) {
+    var out = [];
+    if (c.because && c.because[0]) out.push('<span class="chip main">' + esc(T.becauseYouWatched.replace('{name}', c.because[0])) + '</span>');
+    if (c.because && c.because[1]) out.push('<span class="chip">' + esc(T.alsoWatched.replace('{name}', c.because[1])) + '</span>');
+    var g = genreText(c.shared, 2); if (g.length) out.push('<span class="chip">' + esc(T.likeYourTaste.replace('{genres}', g.join(', '))) + '</span>');
+    return out.length ? '<div class="chips">' + out.join('') + '</div>' : '';
+  }
+  function heroArt(c) {
+    var h = hue(c.id);
+    return c.backdrop ? '<div class="bd">' + recImg(c.backdrop) + '</div><div class="fade"></div>'
+      : '<div class="bd" style="background:linear-gradient(105deg,hsl(' + h + ',30%,9%) 0%,hsl(' + h + ',34%,17%) 55%,hsl(' + ((h + 30) % 360) + ',40%,26%) 100%)">' + (c.poster ? '<div class="hero-poster">' + recImg(c.poster) + '</div>' : '') + '</div>';
+  }
+  /** Picks the suggestion's page details when the focus has stayed on it a moment (one TMDB call, kept for the session). */
+  function laterDetails(c, then) {
+    clearTimeout(laterDetails.t);
+    laterDetails.t = setTimeout(function () { if (Player.isOpen()) return; Recs.details(c).then(function (d) { then(d); }, function () {}); }, 650);
+  }
+  /** Waits until the remote has rested 2.5 s (a redraw under a moving focus feels like a jump). */
+  function whenQuiet(fn) { var q = Date.now() - lastKey; if (q < 2500) setTimeout(function () { whenQuiet(fn); }, 2500 - q); else fn(); }
+
+  SCREENS.foryou = function () {
+    if (!profile) return back();
+    var pid = profile.profileId, here = stack[stack.length - 1], heroId = null, items = {}, rowsOf = [];
+    function onScreen() { return stack[stack.length - 1] === here && !Player.isOpen(); }
+    function heroHtml(c, d) {
+      var inL = Recs.inList(pid, c.id);
+      return '<div class="hero rec-hero' + (c.backdrop ? '' : ' flat') + '" id="fy-hero">' + heroArt(c) + '<div class="info">' +
+        '<h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d, false, 2) + '</div>' + whyChips(c) +
+        ((d && d.overview) || c.overview ? '<div class="blurb">' + esc((d && d.overview) || c.overview) + '</div>' : '') +
+        '<div class="actions"><span class="btn play" data-f data-top data-first data-id="fy-add" id="fy-add" data-act="' + (inL ? 'remove' : 'add') + '">' + Icon.x(inL ? 'check' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>' +
+        '<span class="btn sec" data-f data-top data-id="fy-more" id="fy-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' +
+        '<span class="btn ghost" data-f data-top data-id="fy-nope" id="fy-nope" data-act="nope">' + Icon.x('nope') + ' ' + T.notInterested + '</span></div></div></div>';
+    }
+    function setHero(id, d) {
+      var c = items[id], el = document.getElementById('fy-hero'); if (!c || !el) return;
+      var had = Nav.current(), hadId = had && had.id;
+      heroId = id; el.outerHTML = heroHtml(c, d);
+      if (hadId && /^fy-/.test(hadId)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); }
+      if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('fy-hero')) setHero(id, dd); });
+    }
+    function message(text) { return '<div class="rec-msg">' + esc(text) + '</div>'; }
+    function skeleton() {
+      var cards = ''; for (var i = 0; i < 7; i++) cards += '<div class="card sk"><div class="art-box"></div><div class="cap">&nbsp;</div></div>';
+      return '<div class="hero sk-hero"><div class="info"><div class="sk-line w60"></div><div class="sk-line w40"></div><div class="rec-wait">' + T.searchingRecs + '</div></div></div>' +
+        '<div class="row-block"><div class="rowname"><span class="sk-line w30"></span></div><div class="row"><div class="row-track">' + cards + '</div></div></div>' +
+        '<div class="row-block"><div class="rowname"><span class="sk-line w30"></span></div><div class="row"><div class="row-track">' + cards + '</div></div></div>';
+    }
+    function draw(cache, refreshing) {
+      var body;
+      heroFollow = null;
+      if (!cache) body = skeleton();
+      else {
+        var vis = Recs.visible(pid, cache), p = cache.problems || {};
+        items = vis.items; rowsOf = vis.rows;
+        var note = p.badKey ? T.recsBadKey : p.offline ? (vis.rows.length ? T.recsOfflineOld : T.recsOffline) : p.noKey ? T.recsNoKey : '';
+        if (!vis.rows.length) body = '<div style="height:150px"></div>' + message(p.noHistory ? T.recsNoHistory : note || T.recsNone) + (note && p.noHistory ? message(note) : '');
+        else {
+          var rem = Nav.remembered('foryou'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
+          heroId = first && items[first] ? first : vis.rows[0].ids[0];
+          body = heroHtml(items[heroId]) + (refreshing ? '<div class="rec-refresh">' + T.refreshingRecs + '</div>' : '') + (note ? message(note) : '');
+          vis.rows.forEach(function (r, i) {
+            var name = r.type === 'seed' ? T.becauseYouWatched.replace('{name}', r.name) : ({ movie: T.moviesForYou, show: T.showsForYou, anime: T.animeForYou })[r.kind];
+            body += '<div class="row-block" data-vis="170"><div class="rowname">' + esc(name) + '</div><div class="row"><div class="row-track" data-grow="r' + i + '">' +
+              growList('r' + i, 'foryou', r.ids, function (id) { return 'r' + i + ':' + id; }, function (id) { return recCard(items[id], 'r' + i, pid); }, 12) + '</div></div></div>';
+          });
+          body += '<div class="footnote">' + T.footnoteRecs + '</div>';
+        }
+      }
+      screenEl.innerHTML = '<div class="home foryou"><div class="scroll" id="fy-scroll">' + body + '<div style="height:120px"></div></div>' + topbarHtml('foryou') + '</div>';
+      var homeEl = screenEl.firstChild, sc = document.getElementById('fy-scroll');
+      sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };
+      bindTopbar('foryou');
+      homeEl.onclick = function (ev) {
+        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec]'); if (!el) return;
+        if (el.hasAttribute('data-rec')) { Nav.remember('foryou'); go('rec', { id: el.dataset.rec, from: 'foryou' }); return; }
+        var c = items[heroId]; if (!c) return;
+        var act = el.dataset.act;
+        if (act === 'more') { Nav.remember('foryou'); go('rec', { id: c.id, from: 'foryou' }); return; }
+        if (act === 'remove') { Recs.removeFromList(pid, c.id); toast(T.removedFromList.replace('{name}', c.name)); setHero(c.id); updateListCount(); return; }
+        if (act === 'add') { Recs.addToList(pid, c, c.because && c.because[0] ? T.becauseYouWatched.replace('{name}', c.because[0]) : null); toast(T.addedToList.replace('{name}', c.name)); }
+        else if (act === 'nope') { Recs.nope(pid, c); toast(T.nopeDone.replace('{name}', c.name)); }
+        dropCard(c.id); updateListCount();
+      };
+      if (cache) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
+      if (cache && heroId) laterDetails(items[heroId], function (d) { if (document.getElementById('fy-hero') && heroId) setHero(heroId, d); });
+    }
+    /** A suggestion added to the list or turned down leaves the page; the big picture moves to the next one. */
+    function dropCard(id) {
+      var cards = screenEl.querySelectorAll('[data-rec="' + id + '"]'), next = null, cur = Nav.current(), focused = false;
+      Array.prototype.forEach.call(cards, function (el) {
+        if (!next) next = el.nextElementSibling || el.previousElementSibling;
+        if (el === cur) focused = true;
+        var track = el.parentNode; track.removeChild(el);
+        if (!track.children.length) { var block = track.closest('.row-block'); if (block) block.parentNode.removeChild(block); }
+      });
+      delete items[id];
+      if (!next || !next.dataset || !next.dataset.rec) next = screenEl.querySelector('[data-rec]');
+      if (!next) { render(true); return; }
+      setHero(next.dataset.rec);
+      if (focused) Nav.focus(next);
+    }
+    var got = Recs.arrived(pid); if (got.length) toast(T.arrivedOnStick.replace('{name}', got.join(', ')), 6000);
+    var st = Recs.cached(pid, progress);
+    draw(st.cache, st.cache && st.stale);
+    if (!st.stale && st.cache) return;
+    Recs.compute(pid, progress).then(function (cache) {
+      if (!onScreen()) return;
+      whenQuiet(function () {
+        if (!onScreen()) return;
+        var cur = Nav.current(), waited = !cur || cur.getAttribute('data-id') === 'm-foryou';   // still on the menu from the placeholder: to the first suggestion
+        Nav.remember('foryou'); draw(cache);
+        if (waited) Nav.first(); else Nav.restore('foryou');
+      });
+    }, function (e) {
+      if (e && e.code === 'HH_CANCELLED') return;
+      Diag.log('warn', 'recommendations failed: ' + (e && e.message));
+      if (onScreen() && !st.cache) { draw({ items: [], rows: [], problems: { offline: true } }); Nav.first(); }
+    });
+  };
+
+  SCREENS.mylist = function () {
+    if (!profile) return back();
+    var pid = profile.profileId, here = stack[stack.length - 1], items = {}, heroId = null;
+    var got = Recs.arrived(pid); if (got.length) toast(T.arrivedOnStick.replace('{name}', got.join(', ')), 6000);
+    function whenAdded(at) {
+      var d = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+      return d <= 0 ? T.addedToday : d === 1 ? T.addedYesterday : T.addedDaysAgo.replace('{n}', d);
+    }
+    function heroHtml(x, d) {
+      var c = x.c;
+      return '<div class="hero rec-hero list-hero' + (c.backdrop ? '' : ' flat') + '" id="ml-hero">' + heroArt(c) + '<div class="info">' +
+        '<h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d, true, 2) + '<span class="dot">•</span><span class="muted">' + esc(whenAdded(x.at)) + '</span></div>' +
+        (x.from ? '<div class="chips"><span class="chip">' + T.addedFrom + '<b>' + esc(x.from) + '</b></span></div>' : '') +
+        '<div class="actions"><span class="btn sec" data-f data-top data-first data-id="ml-more" id="ml-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' +
+        '<span class="btn sec" data-f data-top data-id="ml-remove" id="ml-remove" data-act="remove">' + Icon.x('close') + ' ' + T.removeFromList + '</span></div>' +
+        '<div class="list-hint">' + esc(T.listHint.replace('{kind}', kindName(c.kind))) + '</div></div></div>';
+    }
+    function setHero(id, d) {
+      var x = items[id], el = document.getElementById('ml-hero'); if (!x || !el) return;
+      var had = Nav.current(), hadId = had && had.id;
+      heroId = id; el.outerHTML = heroHtml(x, d);
+      if (hadId && /^ml-/.test(hadId)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); }
+      if (!d) laterDetails(x.c, function (dd) { if (heroId === id && document.getElementById('ml-hero')) setHero(id, dd); });
+    }
+    function draw() {
+      var list = Recs.list(pid), body = '';
+      items = {}; list.forEach(function (x) { items[x.c.id] = x; Recs.find(pid, x.c.id); });
+      heroFollow = null;
+      if (!list.length) body = '<div style="height:150px"></div><div class="rec-msg">' + esc(T.listEmpty) + '</div>';
+      else {
+        var rem = Nav.remembered('mylist'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
+        heroId = first && items[first] ? first : list[0].c.id;
+        body = heroHtml(items[heroId]);
+        ['movie', 'show', 'anime'].forEach(function (k) {
+          var mine = list.filter(function (x) { return x.c.kind === k; }); if (!mine.length) return;
+          body += '<div class="row-block" data-vis="170"><div class="rowname">' + esc(kindName(k)) + ' <small>' + mine.length + '</small></div><div class="row"><div class="row-track" data-grow="l' + k + '">' +
+            growList('l' + k, 'mylist', mine, function (x) { return 'l' + k + ':' + x.c.id; }, function (x) {
+              return '<div class="card rec" data-f data-onfocus="1" data-id="l' + k + ':' + esc(x.c.id) + '" data-rec="' + esc(x.c.id) + '"><div class="art-box">' + ph(x.c.name, x.c.id) + recImg(x.c.poster) + '</div>' +
+                '<div class="cap">' + esc(x.c.name) + '</div><div class="cap2">' + esc(whenAdded(x.at)) + '</div></div>';
+            }, 12) + '</div></div></div>';
+        });
+        body += '<div class="footnote">' + T.footnoteRecs + '</div>';
+      }
+      screenEl.innerHTML = '<div class="home mylist"><div class="scroll" id="ml-scroll">' + body + '<div style="height:120px"></div></div>' + topbarHtml('mylist') + '</div>';
+      var homeEl = screenEl.firstChild, sc = document.getElementById('ml-scroll');
+      sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };
+      bindTopbar('mylist');
+      homeEl.onclick = function (ev) {
+        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec]'); if (!el) return;
+        if (el.hasAttribute('data-rec')) { Nav.remember('mylist'); go('rec', { id: el.dataset.rec, from: 'mylist' }); return; }
+        var x = items[heroId]; if (!x) return;
+        if (el.dataset.act === 'more') { Nav.remember('mylist'); go('rec', { id: x.c.id, from: 'mylist' }); return; }
+        if (el.dataset.act === 'remove') {
+          Recs.removeFromList(pid, x.c.id); toast(T.removedFromList.replace('{name}', x.c.name));
+          Nav.forget('mylist'); draw(); Nav.first();
+        }
+      };
+      if (list.length) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
+      if (heroId && items[heroId]) laterDetails(items[heroId].c, function (d) { if (document.getElementById('ml-hero') && heroId) setHero(heroId, d); });
+    }
+    draw();
+    // the list as the stick has it (another TV or the phone may have changed it)
+    Recs.load(pid).then(function () { if (stack[stack.length - 1] === here && !Player.isOpen()) whenQuiet(function () { if (stack[stack.length - 1] !== here || Player.isOpen()) return; Nav.remember('mylist'); draw(); Nav.restore('mylist'); updateListCount(); }); });
+  };
+
+  /* A suggestion's page ("Mai multe"): what TMDB/AniList know about it, and titles like it. */
+  SCREENS.rec = function (params) {
+    if (!profile) return back();
+    var pid = profile.profileId, c = Recs.find(pid, params.id), here = stack[stack.length - 1];
+    if (!c) return back();
+    function draw(d, failed) {
+      var x = d || c, inL = Recs.inList(pid, c.id), img = x.backdrop || x.poster, lines = [];
+      if (d && d.directors && d.directors.length) lines.push('<b>' + T.director + '</b>' + esc(d.directors.join(', ')));
+      if (d && d.creators && d.creators.length) lines.push('<b>' + T.createdBy + '</b>' + esc(d.creators.join(', ')));
+      if (d && d.studios && d.studios.length) lines.push('<b>' + T.studio + '</b>' + esc(d.studios.join(', ')));
+      if (d && d.cast && d.cast.length) lines.push('<b>' + T.starring + '</b>' + esc(d.cast.join(', ')));
+      if (d && d.collection) lines.push('<b>' + T.partOf + '</b>' + esc(d.collection));
+      var html = '<div class="detail rec-detail"><div class="scroll" id="rec-scroll"><div class="detail-bd">' + (img ? recImg(img) : '<div class="ph" style="background:linear-gradient(120deg,hsl(' + hue(c.id) + ',40%,22%),#000)"></div>') + '<div class="detail-fade"></div></div>' +
+        (x.poster && x.backdrop ? '<div class="rec-poster">' + recImg(x.poster) + '</div>' : '') +
+        '<div class="detail-head" style="position:relative"><span class="tag">' + T.notOnStick + '</span><h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d) + '</div>' + whyChips(c) +
+        '<div class="blurb">' + esc(x.overview || '') + '</div>' +
+        (lines.length ? '<div class="crew">' + lines.join('<br>') + '</div>' : !d ? '<div class="crew muted">' + (failed ? T.detailsFailed : T.loadingDetails) + '</div>' : '') +
+        '<div class="actions"><span class="btn play" data-f data-top data-first data-id="rc-list" id="rc-list">' + Icon.x(inL ? 'close' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>' +
+        '<span class="btn ghost" data-f data-top data-id="rc-nope" id="rc-nope">' + Icon.x('nope') + ' ' + T.notInterested + '</span></div></div>';
+      if (d && d.seasons && d.seasons.length) html += '<div class="rseasons">' + d.seasons.map(function (s) {
+        return '<div class="rseason"><b>' + T.season + ' ' + s.n + '</b>' + [s.year, s.eps + ' ' + T.epsShort, s.vote ? '★ ' + (LANG === 'en' ? s.vote.toFixed(1) : s.vote.toFixed(1).replace('.', ',')) : ''].filter(Boolean).join(' • ') + '</div>';
+      }).join('') + '</div>';
+      var sim = (d && d.similar) || [];
+      if (sim.length) {
+        var ex = Recs.excluder(pid); sim = sim.filter(function (s) { return !ex(s) && s.id !== c.id; });
+      }
+      if (sim.length) html += '<div class="rowname">' + T.similar + '</div><div class="row"><div class="row-track" data-grow="sim">' + growList('sim', 'rec', sim, function (s) { return 'sim:' + s.id; }, function (s) { return recCard(s, 'sim', pid); }, 12) + '</div></div>';
+      html += '<div class="attrib">' + T.footnoteRecs + '</div><div style="height:80px"></div></div></div>';
+      screenEl.innerHTML = html;
+      document.getElementById('rc-list').onclick = function () {
+        if (Recs.inList(pid, c.id)) { Recs.removeFromList(pid, c.id); toast(T.removedFromList.replace('{name}', c.name)); }
+        else { Recs.addToList(pid, c, c.because && c.because[0] ? T.becauseYouWatched.replace('{name}', c.because[0]) : params.parent ? T.likeTitle.replace('{name}', params.parent) : T.forYou); toast(T.addedToList.replace('{name}', c.name)); }
+        Nav.remember('rec'); draw(d, failed); Nav.restore('rec');
+      };
+      document.getElementById('rc-nope').onclick = function () { Recs.nope(pid, c); toast(T.nopeDone.replace('{name}', c.name)); back(); };
+      var track = screenEl.querySelector('[data-grow="sim"]');
+      if (track) track.onclick = function (ev) { var el = ev.target.closest && ev.target.closest('[data-rec]'); if (el) { Nav.remember('rec'); go('rec', { id: el.dataset.rec, from: 'similar', parent: c.name }); } };
+    }
+    draw(null);
+    Recs.details(c).then(function (d) {
+      if (stack[stack.length - 1] !== here || Player.isOpen()) return;
+      Nav.remember('rec'); draw(d); Nav.restore('rec');
+    }, function (e) {
+      Diag.log('warn', 'suggestion page: ' + e.message);
+      if (stack[stack.length - 1] === here && !Player.isOpen()) { Nav.remember('rec'); draw(null, true); Nav.restore('rec'); }
+    });
   };
 
   SCREENS.correct = function (params) {

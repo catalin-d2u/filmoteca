@@ -218,7 +218,7 @@
   function maintain(profileIds, busy) {
     if (!(settings.share && settings.share.host)) return Promise.resolve(0);
     var last = lsGet('hh.maint', {}), now = Date.now(), cols = [];
-    profileIds.forEach(function (id) { try { cols.push(HH.progress.collectionFor(id), HH.subtitles.prefCollection(id)); } catch (e) { /* not a valid id */ } });
+    profileIds.forEach(function (id) { try { cols.push(HH.progress.collectionFor(id), HH.subtitles.prefCollection(id), 'recs/' + id); } catch (e) { /* not a valid id */ } });   // recs/<id>: "Pentru tine", "Lista mea"
     cols.push('meta', 'ratings');   // every new lookup of a title and every weekly IMDb download is one more version
     cols = cols.filter(function (c) { return !(last[c] > now - MAINT_MS && last[c] <= now); });
     var removed = 0;
