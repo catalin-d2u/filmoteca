@@ -456,7 +456,7 @@ var META = {
   var bS = tmdbLog.length;
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="series"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'Seriale noi pe streaming'; }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'Seriale apărute de curând pe streaming'; }, null, { timeout: 15000 });
   await sleep(500);
   var sn = await page.evaluate(function () {
     var chips = Array.prototype.map.call(document.querySelectorAll('.dchip'), function (e) { return e.textContent; });
@@ -464,9 +464,9 @@ var META = {
     return { chips: chips, rows: rows };
   });
   console.log('   Seriale noi: ' + JSON.stringify(sn.rows));
-  check(sn.chips.indexOf('Seriale noi') === sn.chips.indexOf('SkyShowtime') + 1 && Object.keys(sn.rows).join('|') === 'Seriale noi pe streaming|Sezoane și episoade noi|Premiere din ultimele două luni' &&
-    sn.rows['Seriale noi pe streaming'].indexOf('1899') >= 0 && sn.rows['Premiere din ultimele două luni'].join() === 'Black Mirror' && sn.rows['Sezoane și episoade noi'].indexOf('Stranger Things') >= 0 && tmdbLog.length - bS <= 2,
-    '"Seriale noi" after SkyShowtime: new on streaming, new episodes, premieres elsewhere (' + (tmdbLog.length - bS) + ' new requests, the rest kept)');
+  check(sn.chips.indexOf('Seriale noi') === sn.chips.indexOf('SkyShowtime') + 1 && Object.keys(sn.rows).join('|') === 'Seriale apărute de curând pe streaming|Sezoane și episoade noi|Alte seriale noi, din ultimele două luni' &&
+    sn.rows['Seriale apărute de curând pe streaming'].indexOf('1899') >= 0 && sn.rows['Alte seriale noi, din ultimele două luni'].join() === 'Black Mirror' && sn.rows['Sezoane și episoade noi'].indexOf('Stranger Things') >= 0 && tmdbLog.length - bS <= 8,
+    '"Seriale noi" after SkyShowtime: just released on streaming, new episodes, other new series (' + (tmdbLog.length - bS) + ' new requests, the new-episode answers kept)');
   await shot('descopera-seriale-noi');
   // "În curând": by date, with the date on the card and the service or the cinema
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });

@@ -72,20 +72,41 @@ test('Apple TV+ (not sold in Romania, so TMDB has nothing for it here): asked in
 });
 
 test('"Seriale noi": new series on our services, older series with new episodes, then new series shown anywhere', function () {
-  var c = ctx(), reqs = D.plan('series', c), prem = reqs.filter(function (r) { return r.id === 'prem:tv'; })[0];
-  assert.strictEqual(reqs.length, 7, 'the six services (shared with "Nou pe streaming") and one call for premieres');
+  var c = ctx(), reqs = D.plan('series', c), prem = reqs.filter(function (r) { return r.id === 'prem:tv'; })[0], nfPrem = reqs.filter(function (r) { return r.id === 'prem:nf:tv'; })[0];
+  assert.strictEqual(reqs.length, 13, 'per service: first shown lately, and new episodes (shared with "Nou pe streaming"); one call for anywhere');
+  assert.ok(reqs.some(function (r) { return r.id === 'new:nf:tv'; }) && reqs.some(function (r) { return r.id === 'prem:at@US:tv' && r.query.watch_region === 'US'; }));
+  assert.deepStrictEqual([nfPrem.query.watch_region, nfPrem.query.with_watch_providers, nfPrem.query['first_air_date.gte'], nfPrem.query['first_air_date.lte']], ['RO', '8', '2026-09-28', TODAY]);
   assert.strictEqual(prem.query['first_air_date.gte'], '2026-09-28'); assert.strictEqual(prem.query['first_air_date.lte'], TODAY);
   assert.ok(!prem.query.watch_region && /10764/.test(prem.query.without_genres));
   var res = answers('series', c, {
+    // a whole season out on Netflix a month ago: no episode in the last three weeks, still a new series on Netflix
+    'prem:nf:tv': [show(2, 'Slow Burn', '2026-11-08', 90), show(6, 'Binge', '2026-10-28', 120)],
+    'prem:at@US:tv': [show(3, 'Pluribus', '2026-11-07', 250), show(7, 'Both', '2026-11-01', 60)],
+    'prem:hb:tv': [show(7, 'Both', '2026-11-01', 60)],
     'new:nf:tv': [show(1, 'The Night Agent', '2023-03-23', 300), show(2, 'Slow Burn', '2026-11-08', 90)],
-    'new:at@US:tv': [show(3, 'Pluribus', '2026-11-07', 250)],
-    'prem:tv': [show(2, 'Slow Burn', '2026-11-08', 90), show(4, 'Elsewhere', '2026-10-20', 70), show(5, 'Too old', '2026-08-01', 99)]
+    'prem:tv': [show(2, 'Slow Burn', '2026-11-08', 90), show(6, 'Binge', '2026-10-28', 120), show(4, 'Elsewhere', '2026-10-20', 70), show(5, 'Too old', '2026-08-01', 99)]
   });
   var out = D.rows('series', res, c);
-  assert.deepStrictEqual(out.rows.map(function (r) { return [r.name, r.ids]; }), [['premieresOn', ['tmt3', 'tmt2']], ['returning', ['tmt1']], ['premieres', ['tmt4']]]);
-  assert.deepStrictEqual([out.items.tmt3.prov, out.items.tmt3.note], ['at', 'newSeries']);
+  assert.deepStrictEqual(out.rows.map(function (r) { return [r.name, r.ids]; }), [['premieresOn', ['tmt3', 'tmt6', 'tmt2', 'tmt7']], ['returning', ['tmt1']], ['premieres', ['tmt4']]]);
+  assert.deepStrictEqual([out.items.tmt6.prov, out.items.tmt6.note], ['nf', 'newSeries'], 'the binge release keeps its service');
+  assert.strictEqual(out.items.tmt7.prov, 'hb', 'on HBO Max here and on Apple TV+ in the US: shown with the one from here');
   assert.deepStrictEqual(out.items.tmt4.dsrc, { t: 'premiere', date: '2026-10-20' });
   assert.strictEqual(out.items.tmt4.prov, undefined);
+  assert.strictEqual(out.items.tmt4.date, undefined, 'no date badge: it is for coming dates');
+});
+
+test('"În curând": the Romanian and the US series together, the most popular ten asked about', function () {
+  var c = ctx(), many = [];
+  for (var i = 0; i < 9; i++) many.push(show(100 + i, 'RO ' + i, '2020-01-01', 50 + i));
+  var res = answers('soon', c, { 'soon:tv': many.concat([show(200, 'On both', '2019-01-01', 10)]), 'soon:tv@US': [show(300, 'Apple only', '2021-01-01', 500), show(200, 'On both', '2019-01-01', 10)] });
+  var follow = D.followUps('soon', res, c);
+  assert.strictEqual(follow.length, 10);
+  assert.strictEqual(follow[0].path, '/tv/300', 'the US series by popularity, with the others');
+  assert.ok(!follow.some(function (f) { return f.path === '/tv/200'; }), 'the least popular is left out');
+  res['tvd:300'] = D.parseDetails({ next_episode_to_air: { air_date: '2026-12-05', season_number: 2, episode_number: 1 }, 'watch/providers': { results: { US: { flatrate: [{ provider_id: 350, provider_name: 'Apple TV' }] } } } }, c.ids);
+  var out = D.rows('soon', res, c);
+  assert.deepStrictEqual(out.rows[0].ids, ['tmt300']);
+  assert.deepStrictEqual([out.items.tmt300.prov, out.items.tmt300.date], ['at', '2026-12-05']);
 });
 
 test('"Nou pe streaming": series and films from every service, most popular first, each with its service, once', function () {

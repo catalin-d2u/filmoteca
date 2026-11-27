@@ -20,6 +20,8 @@
     { key: 'sk', name: 'SkyShowtime', color: '#11b3a6', re: /^skyshowtime$/i, ids: [1773] }
   ];
   var BY_KEY = {}; PROVIDERS.forEach(function (p) { BY_KEY[p.key] = p; });
+  /** Romania's services first: a title found on one of them and also abroad is shown with the one from here. */
+  var HERE_FIRST = PROVIDERS.filter(function (p) { return !p.region; }).concat(PROVIDERS.filter(function (p) { return !!p.region; }));
   var CINEMA = { key: 'cin', color: '#f5b544' };
   var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
   var NOT_SHOWS = '10763|10764|10766|10767';   // news, reality, soap, talk: not what "a new series on Netflix" means
@@ -79,6 +81,10 @@
       : { 'air_date.gte': addDays(ctx.today, -21), 'air_date.lte': ctx.today, without_genres: NOT_SHOWS };
     return req(cid('new', p, type), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
   }
+  /** Series first shown in the last two months that are on one service (a whole season out at once included). */
+  function premieresOn(p, ctx) {
+    return req(cid('prem', p, 'tv'), '/discover/tv', 'tv', onService(p, ctx, { 'first_air_date.gte': addDays(ctx.today, -PREMIERE_DAYS), 'first_air_date.lte': ctx.today, without_genres: NOT_SHOWS }), ctx.lang);
+  }
   function popularOn(p, type, ctx) {
     var x = type === 'movie' ? { 'vote_count.gte': 50 } : { 'vote_count.gte': 20, without_genres: NOT_SHOWS };
     return req(cid('pop', p, type), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
@@ -104,7 +110,10 @@
     if (BY_KEY[chip]) return [newOn(chip, 'tv', ctx), newOn(chip, 'movie', ctx), popularOn(chip, 'tv', ctx), popularOn(chip, 'movie', ctx)];
     if (chip === 'pop') return [req('trend:movie', '/trending/movie/week', 'movie', {}, ctx.lang), req('trend:tv', '/trending/tv/week', 'tv', {}, ctx.lang)];
     if (chip === 'cin') return [cinemaNow(ctx), cinemaSoon(ctx)];
-    if (chip === 'series') return PROVIDERS.map(function (p) { return newOn(p.key, 'tv', ctx); }).concat([premieres(ctx)]);
+    if (chip === 'series') {
+      var calls = PROVIDERS.map(function (p) { return premieresOn(p.key, ctx); });
+      return calls.concat(PROVIDERS.map(function (p) { return newOn(p.key, 'tv', ctx); }), [premieres(ctx)]);
+    }
     if (chip === 'soon') return [cinemaSoon(ctx)].concat(soonCalls(ctx), [cinemaNow(ctx)]);
     if (chip === 'top') return [req('top:movie', '/movie/top_rated', 'movie', {}, ctx.lang), req('top:tv', '/tv/top_rated', 'tv', {}, ctx.lang)];
     if (chip === 'gems') return [
@@ -153,8 +162,8 @@
 
   /**
    * The page of a category: {rows: [{name, p, ids}], items: {id: suggestion}}. Each suggestion also has
-   * dsrc ({t: newOn|on|popular|cinema|cinemaOn|episodeOn|top|gem, p, date, s, e}: what the big picture says about it),
-   * prov (its service, or "cin"), date (a coming date, for the badge) and note (newSeries|newEpisodes|film|{s}).
+   * dsrc ({t: newOn|on|popular|cinema|cinemaOn|episodeOn|top|gem|premiere, p, date, s, e}: what the big picture says
+   * about it), prov (its service, or "cin"), date (a coming date, for the badge) and note (newSeries|newEpisodes|film|{s}).
    * A title shows once on a page. res: {call id: parsed answer}.
    */
   function rows(chip, res, ctx) {
@@ -165,7 +174,7 @@
         if (!x || !x.e || items[x.e.c.id]) return;
         var c = copy(x.e.c); c.dsrc = x.src;
         if (x.src.p) c.prov = x.src.p;
-        if (x.src.date) c.date = x.src.date;
+        if (x.src.date && (x.src.t === 'cinemaOn' || x.src.t === 'episodeOn')) c.date = x.src.date;   // the badge is for coming dates
         c.note = x.note || null;
         items[c.id] = c; ids.push(c.id);
       });
@@ -191,16 +200,16 @@
         .sort(function (a, b) { return a.e.rel < b.e.rel ? -1 : a.e.rel > b.e.rel ? 1 : 0; });
     }
     if (chip === 'new') {
-      add('newShows', null, merged(PROVIDERS.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), function (p) { return { t: 'newOn', p: p }; }));
-      add('newMovies', null, merged(PROVIDERS.map(function (p) { return [cid('new', p.key, 'movie'), p.key, 'movie']; }), function (p) { return { t: 'newOn', p: p }; }));
+      add('newShows', null, merged(HERE_FIRST.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), function (p) { return { t: 'newOn', p: p }; }));
+      add('newMovies', null, merged(HERE_FIRST.map(function (p) { return [cid('new', p.key, 'movie'), p.key, 'movie']; }), function (p) { return { t: 'newOn', p: p }; }));
     } else if (BY_KEY[chip]) {
       add('newOn', chip, merged([[cid('new', chip, 'tv'), chip, 'tv'], [cid('new', chip, 'movie'), chip, 'movie']], function (p) { return { t: 'newOn', p: p }; }));
       add('popularOn', chip, merged([[cid('pop', chip, 'tv'), chip], [cid('pop', chip, 'movie'), chip]], function (p) { return { t: 'on', p: p }; }));
     } else if (chip === 'series') {
-      // first shown lately and on our services; then older series with new episodes; then new series anywhere else
-      var onOurs = merged(PROVIDERS.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), function (p) { return { t: 'newOn', p: p }; });
-      add('premieresOn', null, onOurs.filter(function (x) { return fresh(x.e); }));
-      add('returning', null, onOurs.filter(function (x) { return !fresh(x.e); }));
+      // first shown lately on our services; then older series with new episodes; then new series anywhere else
+      var newOnOurs = function (p) { return { t: 'newOn', p: p }; };
+      add('premieresOn', null, merged(HERE_FIRST.map(function (p) { return [cid('prem', p.key, 'tv'), p.key, 'tv']; }), newOnOurs).filter(function (x) { return fresh(x.e); }));
+      add('returning', null, merged(HERE_FIRST.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), newOnOurs).filter(function (x) { return !fresh(x.e); }));
       add('premieres', null, (res['prem:tv'] || []).filter(fresh).map(function (e) { return { e: e, src: { t: 'premiere', date: e.rel }, note: 'newSeries' }; }));
     } else if (chip === 'pop') {
       add('trendMovies', null, plain('trend:movie', function () { return { t: 'popular' }; }));
