@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.13_all.ipk`.
+`com.household.player_0.3.14_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.13_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.14_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.13_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.14_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.12 la 0.3.13): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.13 la 0.3.14): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -147,6 +147,17 @@ Dacă nu știe din niciuna, butonul nu apare. Marcajele puse de mână au fost s
 - **Lista mea** ține ce ți-a plăcut din recomandări, ca să le descarci mai târziu, cu numărul lor lângă nume în meniu. Când pui pe stick un titlu din listă, iese singur din ea și apare un mesaj „A apărut pe stick: …”.
 - Nu se calculează nimic la pornirea aplicației și nimic cât rulează un film. Recomandările se pregătesc doar când deschizi **Pentru tine** (prima dată vezi „Caut recomandări pentru tine…” câteva secunde), apoi se țin minte pe stick și se refac singure după o zi sau după ce te mai uiți la ceva.
 - Pentru filme și seriale e nevoie de cheia gratuită **TMDB** („API Key”, cea scurtă), pusă în fișierul `tmdb-key.txt` din folderul `HouseholdPlayer` de pe stick. Pentru anime nu trebuie nicio cheie (vin de la AniList). Pe internet pleacă doar numele titlurilor (ale celor văzute și ale celor recomandate), nu fișierele, progresul sau orele la care te uiți.
+
+### Descoperă (de la 0.3.14)
+
+- În meniu, între **Pentru tine** și **Lista mea**, e **Descoperă**: ce e nou sau popular pe platformele de streaming din România, în cinema și ce urmează să apară. Nu ține cont de profil, e la fel pentru toată lumea.
+- Sus sunt categoriile: **Nou pe streaming**, **Netflix**, **Prime Video**, **Disney+**, **Apple TV+**, **HBO Max**, **SkyShowtime**, **Populare**, **În cinema**, **În curând**, **Top** și **Perle ascunse**. Alegi una cu OK, sau stai o clipă cu selecția pe ea.
+- Pe fiecare copertă scrie platforma (sau „În cinema”) și, la ce urmează, data. Ce ai deja pe stick are semnul **✓ pe stick** și butonul **Deschide**. Restul le poți pune în **Lista mea** cu **Adaugă în listă**.
+- **Mai multe** arată și **Unde îl vezi** în România: cu abonament sau de cumpărat/închiriat (date de la JustWatch, prin TMDB).
+- „Nou pe Netflix” înseamnă titluri apărute recent care se găsesc acum pe Netflix în România. TMDB nu spune ziua exactă în care un titlu a intrat pe o platformă.
+- Se încarcă doar categoria pe care o deschizi și se ține minte 12 ore pe televizor. Nimic la pornire și nimic cât rulează un film. Pe internet pleacă doar categoria aleasă.
+- Folosește aceeași cheie TMDB din `tmdb-key.txt`.
+- În **Pentru tine**, **Lista mea** și **Descoperă**, titlurile și coperțile sunt în engleză, iar descrierile în română (când TMDB are traducerea; altfel în engleză).
 
 ---
 

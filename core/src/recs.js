@@ -356,15 +356,26 @@
     'id idMal type format isAdult title{romaji english} coverImage{large} bannerImage description(asHtml:false) genres averageScore popularity seasonYear startDate{year} episodes status}}}}}';
   /** TMDB paths the TV service may ask for (anything else is refused). */
   function tmdbPathOk(path) {
-    return /^\/(search\/(movie|tv)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/recommendations)?)$/.test(String(path || ''));
+    return /^\/(search\/(movie|tv)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/recommendations)?|discover\/(movie|tv)|trending\/(movie|tv)\/week|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers\/(movie|tv))$/.test(String(path || ''));
   }
+  /** A title's text in another language, from a details answer with "translations" appended: {name, overview}. */
+  function translationOf(d, lang) {
+    var list = (d && d.translations && d.translations.translations) || [], hit = null;
+    list.forEach(function (t) { if (!hit && t && t.iso_639_1 === lang && t.data) hit = t.data; });
+    return hit ? { name: hit.title || hit.name || null, overview: hit.overview ? String(hit.overview) : null } : null;
+  }
+  function episodeOf(x) { return x && /^\d{4}-\d{2}-\d{2}$/.test(x.air_date || '') ? { date: x.air_date, s: x.season_number || null, e: x.episode_number || null } : null; }
   /** Page of a title ("Mai multe") from a TMDB details answer (with credits and recommendations appended). */
   function tmdbDetails(d, type, lang) {
     if (!d || typeof d.id !== 'number') return null;
     var c = fromTmdb(d, type); if (!c) return null;
     var crew = (d.credits && d.credits.crew) || [], cast = ((d.credits && d.credits.cast) || (d.aggregate_credits && d.aggregate_credits.cast) || []);
     c.genres = genreKeys((d.genres || []).map(function (x) { return x.id; }));
-    c.genreNames = (d.genres || []).map(function (x) { return x.name; }).filter(Boolean);
+    // TMDB is asked in English (titles keep their English names); the text comes from its translations in the TV's
+    // language, English when there is none. Genre names come in English too, so the app names them itself.
+    var tr = lang && lang !== 'en' ? translationOf(d, lang) : null;
+    if (tr && tr.overview) c.overview = tr.overview;
+    c.genreNames = !lang || lang === 'en' ? (d.genres || []).map(function (x) { return x.name; }).filter(Boolean) : [];
     c.runtime = typeof d.runtime === 'number' ? d.runtime : (d.episode_run_time && d.episode_run_time[0]) || null;
     c.directors = crew.filter(function (x) { return x.job === 'Director'; }).map(function (x) { return x.name; }).slice(0, 2);
     c.creators = (d.created_by || []).map(function (x) { return x.name; }).slice(0, 2);
@@ -373,6 +384,7 @@
     if (type === 'tv') {
       c.endYear = yearOf(d.last_air_date); c.ended = d.status === 'Ended' || d.status === 'Canceled'; c.running = d.status === 'Returning Series' || d.in_production === true;
       c.seasonCount = d.number_of_seasons || null; c.episodeCount = d.number_of_episodes || null;
+      c.nextEp = episodeOf(d.next_episode_to_air); c.lastEp = episodeOf(d.last_episode_to_air);
       c.seasons = (d.seasons || []).filter(function (s) { return s.season_number > 0 && s.episode_count > 0; })
         .map(function (s) { return { n: s.season_number, year: yearOf(s.air_date), eps: s.episode_count, vote: typeof s.vote_average === 'number' && s.vote_average > 0 ? Math.round(s.vote_average * 10) / 10 : null }; });
     }

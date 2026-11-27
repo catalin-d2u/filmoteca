@@ -1,8 +1,11 @@
-/* "Pentru tine" and "Lista mea" on the TV app, against a fake TMDB and AniList (no internet, no stick):
+/* "Pentru tine", "Descoperă" and "Lista mea" on the TV app, against a fake TMDB and AniList (no internet, no stick):
  *   - nothing is asked when the app starts, only when the page is opened, and a video starting stops the work;
  *   - nothing on the stick, nothing watched (even a title whose files are gone) is suggested;
  *   - the list: add, the count in the menu, remove, a title put on the stick leaves it by itself;
- *   - "Nu mă interesează", "Mai multe" (film and series), a key TMDB refuses, no key at all.
+ *   - "Nu mă interesează", "Mai multe" (film and series), a key TMDB refuses, no key at all;
+ *   - titles in English, text in Romanian;
+ *   - "Descoperă": categories asked only when opened, services on the cards, what is on the stick, "În curând" by date,
+ *     "Unde îl vezi", answers kept, a video stopping the work.
  * Usage: node tools/dev/e2e-recs.js [outDir]   (screenshots of each step go to outDir) */
 'use strict';
 var fs = require('fs'), path = require('path'), http = require('http');
@@ -61,12 +64,22 @@ var REC = {
 };
 function byId(type, id) { return (type === 'movie' ? MOVIES : SHOWS).filter(function (x) { return x.id === id; })[0]; }
 function art(x) { return { poster_path: '/p-' + x.id + '.jpg', backdrop_path: '/b-' + x.id + '.jpg' }; }
-function result(x, en) { var r = Object.assign({}, x, art(x)); ['seasons', 'status', 'creators', 'cast', 'director', 'runtime', 'collection', 'en'].forEach(function (k) { delete r[k]; }); if (en) r.overview = x.en || x.overview; return r; }
-function details(type, x, lang) {
+// TMDB answers in the language asked: English names (and English text) for en-US, the Romanian ones for ro-RO
+function enText(x) { return x.en || 'In English: ' + (x.original_title || x.original_name) + '.'; }
+function result(x, en) {
+  var r = Object.assign({}, x, art(x), { popularity: Math.round(x.vote_average * 10 + (x.id % 37)) });
+  ['seasons', 'status', 'creators', 'cast', 'director', 'runtime', 'collection', 'en', 'next', 'where'].forEach(function (k) { delete r[k]; });
+  if (en) { r.overview = enText(x); if (r.title) r.title = x.original_title; if (r.name) r.name = x.original_name; }
+  return r;
+}
+function details(type, x, lang, append) {
   var r = result(x, lang === 'en-US');
+  if (/translations/.test(append || '')) r.translations = { translations: [{ iso_639_1: 'en', data: { overview: enText(x) } }, { iso_639_1: 'ro', iso_3166_1: 'RO', data: { title: x.title || '', name: x.name || '', overview: x.overview || '' } }] };
+  if (/watch\/providers/.test(append || '')) r['watch/providers'] = { results: { US: { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] }, RO: x.where || {} } };
+  if (x.next) r.next_episode_to_air = x.next;
   r.genres = x.genre_ids.map(function (g) { return { id: g, name: G[g] || 'Gen ' + g }; }); delete r.genre_ids;
   var recIds = REC[type + '/' + x.id] || (type === 'movie' ? MOVIES : SHOWS).filter(function (y) { return y.id !== x.id && y.genre_ids.some(function (g) { return x.genre_ids.indexOf(g) >= 0; }); }).map(function (y) { return y.id; });
-  r.recommendations = { results: recIds.map(function (id) { return result(byId(type, id)); }) };
+  r.recommendations = { results: recIds.map(function (id) { return result(byId(type, id), lang === 'en-US'); }) };
   if (type === 'movie') {
     r.runtime = x.runtime || 120; r.belongs_to_collection = x.collection ? { name: x.collection } : null;
     r.credits = { crew: x.director ? [{ job: 'Director', name: x.director }] : [], cast: (x.cast || []).map(function (n) { return { name: n }; }) };
@@ -80,6 +93,25 @@ function details(type, x, lang) {
   }
   return r;
 }
+// "Descoperă": which service has what in Romania, what comes next
+function day(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+var SERVICES = [{ provider_id: 8, provider_name: 'Netflix' }, { provider_id: 119, provider_name: 'Amazon Prime Video' }, { provider_id: 337, provider_name: 'Disney Plus' },
+  { provider_id: 350, provider_name: 'Apple TV Plus' }, { provider_id: 1899, provider_name: 'HBO Max' }, { provider_id: 1773, provider_name: 'SkyShowtime' }, { provider_id: 2, provider_name: 'Apple TV' }];
+var ON = { 8: { tv: [66732, 90669, 69740], movie: [45612] }, 119: { tv: [54344], movie: [59967] }, 337: { tv: [], movie: [329865] }, 350: { tv: [95396], movie: [] },
+  1899: { tv: [1398, 1438, 46648], movie: [693134] }, 1773: { tv: [60622], movie: [] } };
+function where(sub, buy) { return { flatrate: sub.map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }), buy: (buy || []).map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }) }; }
+Object.keys(ON).forEach(function (pid) { ['tv', 'movie'].forEach(function (t) { ON[pid][t].forEach(function (id) { var x = byId(t, id); x.where = where([+pid], t === 'movie' ? [2] : []); }); }); });
+byId('tv', 66732).next = { air_date: day(28), season_number: 5, episode_number: 5 };
+byId('tv', 95396).next = { air_date: day(10), season_number: 3, episode_number: 1 };
+var POP = { 8: { tv: [70523, 63351], movie: [11324] } };   // "Populare acum pe Netflix"
+var UPCOMING = [[335984, 20], [157336, 5], [1124, -6]];   // Blade Runner 2049 in 20 days, Interstellar in 5, The Prestige came out last week
+function discover(type, q) {
+  var ids = [];
+  if (q.get('air_date.gte') && q.get('air_date.gte') > day(0)) ids = type === 'tv' ? [66732, 95396, 42009] : [];
+  else if (q.get('with_watch_providers')) q.get('with_watch_providers').split('|').forEach(function (p) { (((q.get('vote_count.gte') ? POP : ON)[p] || {})[type] || []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); }); });
+  else if (q.get('sort_by') === 'vote_average.desc') ids = type === 'tv' ? [62560, 54344] : [77, 1124];
+  return ids.map(function (id) { return result(byId(type, id), q.get('language') === 'en-US'); });
+}
 var tmdbLog = [], aniLog = [], delayMs = 0;
 var tmdbServer = http.createServer(function (req, res) {
   var u = new URL(req.url, 'http://x'), p = u.pathname, q = u.searchParams;
@@ -89,8 +121,15 @@ var tmdbServer = http.createServer(function (req, res) {
   var m;
   if (p === '/find/tt0903747') return send(200, { movie_results: [], tv_results: [{ id: 1396, name: 'Breaking Bad', first_air_date: '2008-01-20', genre_ids: [18, 80] }] });
   if (p === '/find/tt1375666') return send(200, { movie_results: [{ id: 27205, title: 'Inception', release_date: '2010-07-15', genre_ids: [28, 878, 12] }], tv_results: [] });
-  if ((m = /^\/(movie|tv)\/(\d+)\/recommendations$/.exec(p))) return send(200, { page: 1, results: (REC[m[1] + '/' + m[2]] || []).map(function (id) { return result(byId(m[1], id)); }) });
-  if ((m = /^\/(movie|tv)\/(\d+)$/.exec(p))) { var x = byId(m[1], +m[2]); return x ? send(200, details(m[1], x, q.get('language'))) : send(404, { status_code: 34 }); }
+  if ((m = /^\/(movie|tv)\/(\d+)\/recommendations$/.exec(p))) return send(200, { page: 1, results: (REC[m[1] + '/' + m[2]] || []).map(function (id) { return result(byId(m[1], id), q.get('language') === 'en-US'); }) });
+  if ((m = /^\/(movie|tv)\/(\d+)$/.exec(p))) { var x = byId(m[1], +m[2]); return x ? send(200, details(m[1], x, q.get('language'), q.get('append_to_response'))) : send(404, { status_code: 34 }); }
+  var en = q.get('language') === 'en-US';
+  if (p === '/watch/providers/movie') return send(200, { results: SERVICES });
+  if ((m = /^\/discover\/(movie|tv)$/.exec(p))) return send(200, { page: 1, results: discover(m[1], q) });
+  if ((m = /^\/trending\/(movie|tv)\/week$/.exec(p))) return send(200, { results: (m[1] === 'movie' ? MOVIES : SHOWS).slice(0, 8).map(function (x) { return result(x, en); }) });
+  if ((m = /^\/(movie|tv)\/top_rated$/.exec(p))) return send(200, { results: (m[1] === 'movie' ? MOVIES : SHOWS).slice(4, 12).map(function (x) { return result(x, en); }) });
+  if (p === '/movie/now_playing') return send(200, { results: [577922, 137113].map(function (id) { return result(byId('movie', id), en); }) });
+  if (p === '/movie/upcoming') return send(200, { results: UPCOMING.map(function (u) { return Object.assign(result(byId('movie', u[0]), en), { release_date: day(u[1]) }); }) });
   if (/^\/search\//.test(p)) return send(200, { results: [] });
   send(404, { status_code: 34 });
 });
@@ -239,6 +278,8 @@ var META = {
     return { menuEnd: Math.round(a), rightStart: Math.round(b), rightEnd: Math.round(c) };
   });
   check(fit.menuEnd + 20 < fit.rightStart && fit.rightEnd <= 1920 - 90, 'the menu fits next to "Caut episoade noi…", a list count and a long name (' + JSON.stringify(fit) + ')');
+  var nameFits = await page.evaluate(function () { var n = document.querySelector('.tb-name'); return n.scrollWidth <= n.clientWidth + 1; });
+  check(nameFits, 'next to seven menu items the profile\'s name shows whole ("Cătălin"), rescan is its icon');
 
   // 2. the first time: the placeholder while the suggestions are worked out
   delayMs = 700;
@@ -255,6 +296,7 @@ var META = {
   check(calls <= 10, 'worked out with ' + calls + ' requests (at most 10 expected, details of the hero included)');
   var names = await cards(), bad = ['The Matrix', 'Inception', 'Breaking Bad', 'Dark', 'Desperate Housewives', 'Bleach', 'Fairy Tail'].filter(function (x) { return names.indexOf(x) >= 0; });
   check(names.length >= 20 && !bad.length, names.length + ' suggestions, none on the stick or watched' + (bad.length ? ' (shown: ' + bad.join(', ') + ')' : ''));
+  check(names.indexOf('Dune: Part Two') >= 0 && names.indexOf('Dune: Partea a doua') < 0, 'titles keep their English names (Dune: Part Two)');
   var rows = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.foryou .rowname'), function (e) { return e.textContent; }); });
   console.log('   rows: ' + rows.join(' | '));
   check(rows.some(function (r) { return /Pentru că ai văzut Breaking Bad/.test(r); }) && rows.some(function (r) { return /Pentru că ai văzut Dark/.test(r); }), 'rows "Pentru că ai văzut …", Dark too (watched, files gone)');
@@ -292,6 +334,8 @@ var META = {
   await page.waitForSelector('.rec-detail .rseason', { timeout: 10000 }).catch(function () {});
   await sleep(1500);
   var det = await page.evaluate(function () { return { h: document.querySelector('.rec-detail h1').textContent, seasons: document.querySelectorAll('.rseason').length, crew: (document.querySelector('.crew') || {}).textContent || '', sim: Array.prototype.map.call(document.querySelectorAll('.rec-detail .card .cap'), function (e) { return e.textContent; }) }; });
+  var blurb = await page.evaluate(function () { return document.querySelector('.rec-detail .blurb').textContent; });
+  check(/^Cu șase ani înainte/.test(blurb), 'the text is in Romanian (TMDB asked in English, the Romanian text from its translations): ' + blurb.slice(0, 40) + '…');
   check(det.h === 'Better Call Saul' && det.seasons === 6 && /Vince Gilligan/.test(det.crew) && det.sim.indexOf('Breaking Bad') < 0, '"Mai multe" (series): 6 seasons, creators, cast; "Asemănătoare" without watched titles (' + det.sim.join(', ') + ')');
   await shot('mai-multe-serial');
   await page.evaluate(function () { Nav.focus(document.getElementById('rc-list')); });
@@ -346,10 +390,103 @@ var META = {
   await sleep(800);
   var toast = await page.evaluate(function () { return document.getElementById('toast').textContent; });
   var left = await page.evaluate(function () { return Recs.list('demo').map(function (x) { return x.c.name; }); });
-  check(/A apărut pe stick: Dune: Partea a doua/.test(toast) && left.indexOf('Dune: Partea a doua') < 0, 'put on the stick: "' + toast + '" and it left the list (' + left.join(', ') + ')');
+  check(/A apărut pe stick: Dune: Part Two/.test(toast) && left.indexOf('Dune: Part Two') < 0, 'put on the stick: "' + toast + '" and it left the list (' + left.join(', ') + ')');
   await shot('a-aparut-pe-stick');
 
-  // 11. a key TMDB refuses, and no key at all
+  // 11. "Descoperă"
+  var dLog = function () { return tmdbLog.filter(function (x) { return /^\/(discover|trending|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers)/.test(x); }); };
+  check(dLog().length === 0, 'Descoperă: nothing asked before it is opened (' + dLog().length + ' requests)');
+  var menu2 = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.home .tb-item'), function (e) { return e.textContent.replace(/\d+$/, ''); }); });
+  check(menu2.join('|').indexOf('Pentru tine|Descoperă|Lista mea') >= 0, 'menu: ' + menu2.join(' · '));
+  delayMs = 500;
+  var b0 = tmdbLog.length;
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-menu="discover"]')); });
+  await key('Enter', 1, 300);
+  check(await page.evaluate(function () { return !!document.querySelector('.disc .sk-hero') && /Caut ce e nou/.test(document.body.textContent); }), 'first visit: the placeholder "Caut ce e nou…"');
+  await shot('descopera-se-incarca');
+  await page.waitForSelector('.disc .rec-hero', { timeout: 30000 });
+  delayMs = 0;
+  await sleep(1500);
+  var disc = await page.evaluate(function () {
+    function caps(sel) { return Array.prototype.map.call(document.querySelectorAll(sel), function (e) { return e.textContent; }); }
+    var cardsOf = {}; Array.prototype.forEach.call(document.querySelectorAll('.disc .card.rec'), function (c) { cardsOf[c.querySelector('.cap').textContent] = { prov: (c.querySelector('.prov') || {}).textContent || '', stick: !!c.querySelector('.onstick'), sub: c.querySelector('.cap2').textContent }; });
+    return { rows: caps('.disc .rowname'), focus: Nav.current() && Nav.current().getAttribute('data-chip'), chips: caps('.dchip'), cards: cardsOf, src: (document.querySelector('#dc-hero .src') || {}).textContent || '', blurb: (document.querySelector('#dc-hero .blurb') || {}).textContent || '' };
+  });
+  var asked = tmdbLog.length - b0;
+  console.log('   rows: ' + disc.rows.join(' | ') + '; ' + asked + ' requests; hero: ' + disc.src);
+  check(disc.rows.join('|') === 'Seriale noi pe streaming|Filme noi pe streaming' && disc.focus === 'new' && disc.chips.length === 12 && asked <= 14,
+    '"Nou pe streaming": series and films of every service (' + asked + ' requests, details of the big picture included), the focus on the category');
+  var st = disc.cards['Stranger Things'] || {}, dune = disc.cards['Dune: Part Two'] || {};
+  check(st.prov === 'Netflix' && dune.prov === 'HBO Max' && dune.stick && (disc.cards['Severance'] || {}).prov === 'Apple TV+', 'cards say their service; a title on the stick says "✓ pe stick" (Dune: Part Two)');
+  check(/^Nou pe /.test(disc.src) && !/In English/.test(disc.blurb), 'the big picture: "' + disc.src + '", text in Romanian or none yet');
+  await page.evaluate(function () { document.getElementById('toast').classList.add('hidden'); });
+  await shot('descopera-nou-pe-streaming');
+  // one service: the "new" answers are reused, only "Populare acum pe Netflix" is asked
+  var b1 = tmdbLog.length;
+  await key('ArrowRight', 1, 1400);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Netflix/.test(r.textContent); }, null, { timeout: 15000 });
+  await sleep(500);
+  var nf = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .rowname'), function (e) { return e.textContent; }), sel: document.querySelector('.dchip.sel').textContent }; });
+  var nfAsked = tmdbLog.slice(b1).filter(function (x) { return /^\/discover/.test(x); }).length;
+  check(nf.rows.join('|') === 'Nou pe Netflix|Populare acum pe Netflix' && nf.sel === 'Netflix' && nfAsked === 2, 'Netflix (the focus rested on it): "Nou pe Netflix", "Populare acum pe Netflix" (' + nfAsked + ' new requests, the rest kept)');
+  await shot('descopera-netflix');
+  // "În curând": by date, with the date on the card and the service or the cinema
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
+  await sleep(800);
+  var soon = await page.evaluate(function () {
+    return Array.prototype.map.call(document.querySelector('.disc .row-track[data-grow="d0"]').querySelectorAll('.card'), function (c) { return [c.querySelector('.cap').textContent, (c.querySelector('.date') || {}).textContent || '', (c.querySelector('.prov') || {}).textContent || '', c.querySelector('.cap2').textContent]; });
+  });
+  console.log('   În curând: ' + soon.map(function (x) { return x.join(' / '); }).join(' | '));
+  var order = soon.map(function (x) { return x[0]; });
+  check(order.join('|') === 'Interstellar|Severance|Blade Runner 2049|Stranger Things' && soon[1][2] === 'Apple TV+' && soon[1][3] === 'Sezonul 3' && soon[0][2] === 'În cinema' && !!soon[0][1],
+    '"În curând": by date (a film already out and a series without a date left out), dates on the cards, "Sezonul 3" for a new season');
+  await shot('descopera-in-curand');
+  // add to "Lista mea" from here: the card says so, the list says where it came from
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmt95396"]')); });
+  await sleep(900);
+  var hsrc = await page.evaluate(function () { return document.querySelector('#dc-hero .src').textContent; });
+  await page.evaluate(function () { Nav.focus(document.getElementById('dc-add')); });
+  var cnt0 = await page.evaluate(function () { return Recs.listCount('demo'); });
+  await key('Enter', 1, 600);
+  var added = await page.evaluate(function () { var x = Recs.list('demo').filter(function (i) { return i.c.id === 'tmt95396'; })[0]; return { n: Recs.listCount('demo'), from: x && x.from, badge: !!document.querySelector('.card[data-rec="tmt95396"] .inlist'), btn: document.getElementById('dc-add').textContent }; });
+  check(/^Sezonul 3 pe Apple TV\+, din /.test(hsrc) && added.n === cnt0 + 1 && added.from && added.from.t === 'disc' && added.from.name === 'În curând' && added.badge && /Scoate/.test(added.btn),
+    '"Adaugă în listă": in the list (from "Descoperă · În curând"), the card says "în listă" (big picture: ' + hsrc + ')');
+  // "Mai multe": where it can be watched
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="hb"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /HBO Max/.test(r.textContent); }, null, { timeout: 15000 });
+  await sleep(600);
+  await page.evaluate(function () { App.go('rec', { id: 'tmt1398', from: 'discover', via: 'Nou pe HBO Max' }); });
+  await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
+  await sleep(600);
+  var wh = await page.evaluate(function () { return { where: (document.querySelector('.rec-detail .where') || {}).textContent || '', attrib: document.querySelector('.rec-detail .attrib').textContent, h: document.querySelector('.rec-detail h1').textContent }; });
+  check(wh.h === 'The Sopranos' && /Cu abonament/.test(wh.where) && /HBO Max/.test(wh.where) && !/Hulu/.test(wh.where) && /JustWatch/.test(wh.attrib), '"Mai multe": "Unde îl vezi" in Romania (' + wh.where + '), JustWatch named');
+  await page.evaluate(function () { document.getElementById('toast').classList.add('hidden'); });
+  await shot('descopera-mai-multe');
+  await page.evaluate(function () { App.go('rec', { id: 'tmm693134', from: 'discover' }); });
+  await sleep(1200);
+  var onSt = await page.evaluate(function () { return { tag: document.querySelector('.rec-detail .tag').textContent, btn: (document.getElementById('rc-open') || {}).textContent || '', add: !!document.getElementById('rc-list') }; });
+  check(/pe stick/.test(onSt.tag) && /Deschide/.test(onSt.btn) && !onSt.add, 'a title already on the stick: "' + onSt.tag + '" and "Deschide" instead of "Adaugă în listă"');
+  await key('Escape', 1, 500); await key('Escape', 1, 900);
+  // back on the page: from what was kept, nothing asked; a video starting stops the work
+  var b2 = tmdbLog.length;
+  await page.evaluate(function () { App.go('discover'); });
+  await sleep(1000);
+  check(tmdbLog.length - b2 <= 1, 'opened again: shown at once from the kept answers (' + (tmdbLog.length - b2) + ' requests, the big picture\'s details at most)');
+  delayMs = 700;
+  await page.evaluate(function () { Disc.forget(); Nav.focus(document.querySelector('[data-chip="new"]')); });
+  await key('Enter', 1, 100);
+  await page.evaluate(function () { var e = Data.lib().byItem.f1_dh1; Player.open(e, { profileId: 'demo', name: 'Cătălin' }, { mode: 'resume', title: App.titleFor(e) }); });
+  var b3 = tmdbLog.length;
+  await sleep(3000);
+  check(tmdbLog.length - b3 <= 3, 'a video started while "Nou pe streaming" loaded again: the work stopped (' + (tmdbLog.length - b3) + ' requests already on their way, none after)');
+  await page.evaluate(function () { Player.close && Player.close(); });
+  delayMs = 0;
+  await sleep(800);
+
+  // 12. a key TMDB refuses, and no key at all
   await page.evaluate(function () { localStorage.setItem('hh.tmdbKey', JSON.stringify('wrongkey0123456789abcdef01234567')); var L = Recs.local('demo'); L.cache = null; App.go('foryou'); });
   await page.waitForSelector('.rec-hero, .rec-msg', { timeout: 20000 }); await sleep(1500);
   var msg = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.rec-msg'), function (e) { return e.textContent; }).join(' / '); });

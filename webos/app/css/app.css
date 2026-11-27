@@ -310,7 +310,7 @@ body.pointer [data-f] { cursor: pointer; }
 .ep-mark.on.focus { color: #0b0d12; }
 .ep-mark.focus::after { content: attr(data-tip); position: absolute; right: 100%; margin-right: 18px; top: 50%; transform: translateY(-50%); white-space: nowrap; font-size: 24px; font-weight: 600; color: #0b0d12; background: #fff; padding: 10px 18px; border-radius: 10px; }
 .tb-busy { display: inline-flex; align-items: center; gap: 10px; } .tb-busy .ico { width: 26px; height: 26px; fill: currentColor; }
-.tb-busy ~ .tb-btn .lbl { display: none; }   /* six menu items: while the label shows, rescan is only its icon */
+.tb-btn .lbl { display: none; } .tb-btn.focus .lbl { display: inline; }   /* seven menu items: rescan is only its icon until it has the focus, so the profile's name keeps its room */
 /* the menu never shrinks; what is at the right does (the label and a long profile name end in "…") */
 .tb-left { flex: none; } .tb-right { min-width: 0; margin-left: 24px; }
 .tb-busy, .tb-prof { min-width: 0; } .tb-busy .ico { flex: none; }
@@ -358,3 +358,31 @@ body.pointer [data-f] { cursor: pointer; }
 .rseasons { display: flex; gap: 16px; margin: 0 96px 10px; flex-wrap: wrap; position: relative; z-index: 1; }
 .rseason { background: rgba(27,32,48,.92); border-radius: 14px; padding: 10px 20px; font-size: 20px; color: #cfd5e0; min-width: 220px; white-space: nowrap; }
 .rseason b { display: block; color: #fff; font-size: 23px; }
+
+/* ---------- "Descoperă" ---------- */
+.dchips { margin-top: 112px; position: relative; z-index: 3; }
+.dchips .row-track { gap: 12px; padding: 10px 96px 6px; }
+.dchip { flex: none; display: inline-flex; align-items: center; gap: 10px; padding: 9px 22px; border-radius: 26px; background: rgba(255,255,255,.1); color: #cfd5e0; font-size: 24px; font-weight: 600; border: 3px solid transparent; white-space: nowrap; }
+.dchip.sel { background: #fff; color: #0b0d12; }
+.dchip.focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(245,181,68,.25); }
+.dchip.sep { margin-left: 18px; }
+.dchip i, .src i, .card .prov i, .where .w span i { display: inline-block; flex: none; border-radius: 50%; }
+.dchip i { width: 12px; height: 12px; }
+.home.disc .hero { margin-top: 14px; height: 500px; }
+.home.disc .hero h1 { font-size: 66px; }
+.src { display: inline-flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 600; color: #e6e9ef; background: rgba(0,0,0,.45); border-radius: 10px; padding: 5px 14px; margin-bottom: 14px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src i { width: 12px; height: 12px; }
+.src.soon { background: rgba(94,179,255,.16); color: var(--accent2); }
+.src.stick { background: rgba(76,195,138,.16); color: var(--ok); }
+.card .prov { position: absolute; top: 10px; left: 10px; z-index: 1; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); background: rgba(0,0,0,.72); color: #fff; font-size: 17px; font-weight: 700; border-radius: 8px; padding: 3px 9px; white-space: nowrap; overflow: hidden; }
+.card .prov i { width: 9px; height: 9px; }
+.card .date { position: absolute; right: 10px; top: 10px; z-index: 1; background: rgba(94,179,255,.92); color: #06121f; font-size: 17px; font-weight: 800; border-radius: 7px; padding: 2px 9px; }
+.card .prov + .date { top: 44px; }
+.card .onstick { position: absolute; left: 10px; bottom: 10px; z-index: 1; background: var(--ok); color: #04140b; font-size: 17px; font-weight: 800; border-radius: 7px; padding: 2px 9px; }
+.tag.ok { border-style: solid; border-color: var(--ok); color: var(--ok); }
+.where { margin: 6px 0 24px; max-width: 1150px; display: flex; gap: 14px; flex-wrap: wrap; }
+.where .w { background: rgba(27,32,48,.92); border-radius: 14px; padding: 12px 20px; font-size: 22px; color: #cfd5e0; }
+.where .w b { display: block; font-size: 18px; margin-bottom: 4px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 700; }
+.where .w span { display: inline-flex; align-items: center; gap: 8px; margin-right: 16px; color: #fff; font-weight: 600; }
+.where .w span:last-child { margin-right: 0; }
+.where .w span i { width: 11px; height: 11px; }

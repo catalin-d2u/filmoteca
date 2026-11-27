@@ -1,0 +1,145 @@
+/* "Descoperă": what is asked of TMDB for each category, and how the answers become rows. */
+var test = require('node:test'), assert = require('assert');
+var D = require('../src/discover.js');
+
+var TODAY = '2026-11-27';
+function ctx(extra) { return Object.assign({ today: TODAY, lang: 'ro-RO', ids: D.providerIds(null) }, extra || {}); }
+function movie(id, title, date, pop, extra) { return Object.assign({ id: id, title: title, original_title: title, release_date: date, popularity: pop, genre_ids: [18], vote_average: 7.5, vote_count: 900, poster_path: '/p' + id + '.jpg', backdrop_path: '/b' + id + '.jpg', overview: 'x' }, extra || {}); }
+function show(id, name, date, pop, extra) { return Object.assign({ id: id, name: name, original_name: name, first_air_date: date, popularity: pop, genre_ids: [18], vote_average: 8, vote_count: 500, poster_path: '/p' + id + '.jpg', backdrop_path: null, overview: 'y', origin_country: ['US'] }, extra || {}); }
+function answers(chip, c, byId) {
+  var res = {};
+  D.plan(chip, c).forEach(function (r) { res[r.id] = D.parse(r, { results: byId[r.id] || [] }); });
+  return res;
+}
+
+test('categories: every chip has a plan, and only TMDB paths the service lets through', function () {
+  var recs = require('../src/recs.js');
+  assert.deepStrictEqual(D.CHIPS, ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'pop', 'cin', 'soon', 'top', 'gems']);
+  D.CHIPS.forEach(function (k) {
+    var reqs = D.plan(k, ctx());
+    assert.ok(reqs.length >= 2, k);
+    reqs.forEach(function (r) {
+      assert.ok(recs.tmdbPathOk(r.path), k + ' ' + r.path);
+      assert.ok(r.type === 'movie' || r.type === 'tv', r.id);
+      Object.keys(r.query).forEach(function (f) { assert.ok(D.QUERY_FIELDS.test(f), r.id + ' sends ' + f); });
+    });
+  });
+  assert.strictEqual(D.plan('new', ctx()).length, 12, 'six services, films and series');
+  assert.strictEqual(D.plan('nope', ctx()).length, 0);
+});
+
+test('"new on" a service: films of the last half year and series with episodes in the last three weeks, in Romania', function () {
+  var reqs = D.plan('nf', ctx()), m = reqs.filter(function (r) { return r.id === 'new:nf:movie'; })[0], t = reqs.filter(function (r) { return r.id === 'new:nf:tv'; })[0];
+  assert.strictEqual(m.path, '/discover/movie');
+  assert.strictEqual(m.query.watch_region, 'RO');
+  assert.strictEqual(m.query.with_watch_providers, '8');
+  assert.strictEqual(m.query.with_watch_monetization_types, 'flatrate');
+  assert.strictEqual(m.query['primary_release_date.gte'], '2026-05-31');
+  assert.strictEqual(m.query['primary_release_date.lte'], TODAY);
+  assert.strictEqual(t.query['air_date.gte'], '2026-11-06');
+  assert.strictEqual(t.query['air_date.lte'], TODAY);
+  assert.ok(/10767/.test(t.query.without_genres), 'no talk shows');
+  assert.strictEqual(m.query.language, 'ro-RO');
+  // the provider list for Romania adds the ids it names (a service renamed on TMDB keeps working)
+  var ids = D.providerIds([{ provider_id: 1899, provider_name: 'Max' }, { provider_id: 9999, provider_name: 'HBO Max' }, { provider_id: 2, provider_name: 'Apple TV' }, { provider_id: 350, provider_name: 'Apple TV Plus' }]);
+  assert.deepStrictEqual(ids.hb.sort(function (a, b) { return a - b; }), [384, 1899, 9999]);
+  assert.deepStrictEqual(ids.at, [350], 'the Apple TV store is not the Apple TV+ service');
+  assert.strictEqual(D.plan('hb', ctx({ ids: ids }))[0].query.with_watch_providers, ids.hb.join('|'));
+  assert.deepStrictEqual(D.keepProviders([{ provider_id: 8, provider_name: 'Netflix', logo_path: '/x' }, { provider_id: 3, provider_name: 'Google Play Movies' }]), [{ provider_id: 8, provider_name: 'Netflix' }]);
+});
+
+test('"Nou pe streaming": series and films from every service, most popular first, each with its service, once', function () {
+  var c = ctx(), res = answers('new', c, {
+    'new:nf:tv': [show(1, 'The Night Agent', '2023-03-23', 300), show(2, 'Slow Burn', '2026-11-08', 90)],
+    'new:at:tv': [show(3, 'Slow Horses', '2022-04-01', 200), show(1, 'The Night Agent', '2023-03-23', 300)],
+    'new:pv:movie': [movie(10, 'Wicked', '2026-09-01', 150), movie(11, 'No Poster', '2026-09-01', 999, { poster_path: null })],
+    'new:hb:movie': [movie(12, 'Dune: Part Two', '2026-07-01', 400)]
+  });
+  var out = D.rows('new', res, c);
+  assert.deepStrictEqual(out.rows.map(function (r) { return r.name; }), ['newShows', 'newMovies']);
+  assert.deepStrictEqual(out.rows[0].ids, ['tmt1', 'tmt3', 'tmt2']);
+  assert.deepStrictEqual(out.rows[1].ids, ['tmm12', 'tmm10'], 'a title without a poster is left out');
+  assert.strictEqual(out.items.tmt1.prov, 'nf');
+  assert.strictEqual(out.items.tmt3.prov, 'at');
+  assert.deepStrictEqual(out.items.tmt1.dsrc, { t: 'newOn', p: 'nf' });
+  assert.strictEqual(out.items.tmt2.note, 'newSeries');
+  assert.strictEqual(out.items.tmt1.note, 'newEpisodes');
+  assert.strictEqual(out.items.tmm10.note, 'film');
+});
+
+test('one service: "Nou pe" and "Populare acum pe", a title only once on the page', function () {
+  var c = ctx(), res = answers('nf', c, {
+    'new:nf:tv': [show(1, 'Wednesday', '2022-11-23', 100)], 'new:nf:movie': [movie(20, 'Frankenstein', '2026-11-07', 120)],
+    'pop:nf:tv': [show(5, 'Squid Game', '2021-09-17', 500), show(1, 'Wednesday', '2022-11-23', 100)], 'pop:nf:movie': [movie(21, 'Adolescence', '2025-03-13', 50)]
+  });
+  var out = D.rows('nf', res, c);
+  assert.deepStrictEqual(out.rows.map(function (r) { return [r.name, r.p, r.ids]; }), [['newOn', 'nf', ['tmm20', 'tmt1']], ['popularOn', 'nf', ['tmt5', 'tmm21']]]);
+  assert.deepStrictEqual(out.items.tmt5.dsrc, { t: 'on', p: 'nf' });
+});
+
+test('"În curând": films coming to cinemas and series with a new episode on a service, by date', function () {
+  var c = ctx(), res = answers('soon', c, {
+    'cin:soon': [movie(30, 'Avatar: Fire and Ash', '2026-12-19', 300), movie(31, 'Already out', '2026-11-20', 400), movie(32, 'The Bride!', '2027-03-06', 80)],
+    'soon:tv': [show(40, 'Stranger Things', '2016-07-15', 500), show(41, 'The Rookie', '2018-10-16', 90), show(42, 'Nothing known', '2020-01-01', 10)],
+    'cin:now': [movie(50, 'Zootopia 2', '2026-11-26', 200)]
+  });
+  var follow = D.followUps('soon', res, c);
+  assert.deepStrictEqual(follow.map(function (f) { return f.path; }), ['/tv/40', '/tv/41', '/tv/42']);
+  assert.strictEqual(follow[0].query.append_to_response, 'watch/providers');
+  var ids = c.ids;
+  res[follow[0].id] = D.parseDetails({ next_episode_to_air: { air_date: '2026-12-25', season_number: 5, episode_number: 5 }, 'watch/providers': { results: { RO: { flatrate: [{ provider_id: 8, provider_name: 'Netflix' }] } } } }, ids);
+  res[follow[1].id] = D.parseDetails({ next_episode_to_air: { air_date: '2027-01-07', season_number: 8, episode_number: 1 }, 'watch/providers': { results: { RO: { flatrate: [{ provider_id: 1899, provider_name: 'HBO Max' }, { provider_id: 337, provider_name: 'Disney Plus' }] } } } }, ids);
+  res[follow[2].id] = D.parseDetails({ next_episode_to_air: null }, ids);
+  var out = D.rows('soon', res, c);
+  assert.deepStrictEqual(out.rows.map(function (r) { return r.name; }), ['soon', 'inCinema']);
+  assert.deepStrictEqual(out.rows[0].ids, ['tmm30', 'tmt40', 'tmt41', 'tmm32'], 'by date; past films and series without a date are left out');
+  assert.strictEqual(out.items.tmm30.date, '2026-12-19');
+  assert.strictEqual(out.items.tmm30.prov, 'cin');
+  assert.deepStrictEqual(out.items.tmt40.dsrc, { t: 'episodeOn', p: 'nf', date: '2026-12-25', s: 5, e: 5 });
+  assert.strictEqual(out.items.tmt41.prov, 'hb');
+  assert.deepStrictEqual(out.items.tmt41.note, { s: 8 }, 'first episode of a season: "Sezonul 8"');
+  assert.strictEqual(out.items.tmt40.note, 'newEpisodes');
+});
+
+test('the other categories: popular this week, in cinemas, top rated, hidden gems', function () {
+  var c = ctx();
+  var pop = D.rows('pop', answers('pop', c, { 'trend:movie': [movie(1, 'A', '2026-01-01', 1)], 'trend:tv': [show(2, 'B', '2026-01-01', 1)] }), c);
+  assert.deepStrictEqual(pop.rows.map(function (r) { return r.name; }), ['trendMovies', 'trendShows']);
+  assert.strictEqual(pop.items.tmm1.dsrc.t, 'popular');
+  var cin = D.rows('cin', answers('cin', c, { 'cin:now': [movie(3, 'C', '2026-11-20', 5)], 'cin:soon': [movie(4, 'D', '2026-12-05', 5)] }), c);
+  assert.deepStrictEqual(cin.rows.map(function (r) { return r.name; }), ['inCinema', 'cinemaSoon']);
+  assert.deepStrictEqual(cin.items.tmm4.dsrc, { t: 'cinemaOn', p: 'cin', date: '2026-12-05' });
+  var top = D.rows('top', answers('top', c, { 'top:movie': [movie(5, 'E', '1994-01-01', 5)], 'top:tv': [show(6, 'F', '2008-01-01', 5)] }), c);
+  assert.deepStrictEqual(top.rows.map(function (r) { return r.name; }), ['topMovies', 'topShows']);
+  var gems = D.plan('gems', c);
+  assert.ok(+gems[0].query['vote_count.lte'] > +gems[0].query['vote_count.gte']);
+  assert.strictEqual(D.rows('gems', {}, c).rows.length, 0, 'nothing answered: no rows');
+});
+
+test('anime from TMDB lists are kept as anime; adult titles never', function () {
+  var c = ctx(), res = answers('pop', c, { 'trend:tv': [show(7, 'Frieren', '2023-09-29', 50, { genre_ids: [16, 18], original_language: 'ja', origin_country: ['JP'] }), show(8, 'X', '2020-01-01', 99, { adult: true })] });
+  var out = D.rows('pop', res, c);
+  assert.strictEqual(out.items.tmt7.kind, 'anime');
+  assert.ok(!out.items.tmt8);
+});
+
+test('where to watch in Romania: subscription, then buy or rent, with the services\' usual names', function () {
+  var w = D.where({ results: { US: { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] }, RO: {
+    flatrate: [{ provider_id: 350, provider_name: 'Apple TV Plus', display_priority: 3 }, { provider_id: 8, provider_name: 'Netflix', display_priority: 1 }],
+    buy: [{ provider_id: 2, provider_name: 'Apple TV', display_priority: 2 }, { provider_id: 3, provider_name: 'Google Play Movies', display_priority: 4 }],
+    rent: [{ provider_id: 2, provider_name: 'Apple TV', display_priority: 2 }]
+  } } }, D.providerIds(null));
+  assert.deepStrictEqual(w.sub.map(function (x) { return [x.name, x.key]; }), [['Netflix', 'nf'], ['Apple TV+', 'at']]);
+  assert.deepStrictEqual(w.buy.map(function (x) { return x.name; }), ['Apple TV', 'Google Play']);
+  assert.strictEqual(D.where({ results: { US: {} } }, D.providerIds(null)), null);
+  assert.strictEqual(D.where(null), null);
+});
+
+test('dates on the badges, in the TV\'s language', function () {
+  assert.strictEqual(D.dayMonth('2026-12-19', 'ro'), '19 dec');
+  assert.strictEqual(D.dayMonth('2026-12-19', 'ro', true), '19 decembrie');
+  assert.strictEqual(D.dayMonth('2027-01-07', 'en'), 'Jan 7');
+  assert.strictEqual(D.dayMonth('2027-01-07', 'en', true), 'January 7');
+  assert.strictEqual(D.dayMonth('nope', 'ro'), '');
+  assert.strictEqual(D.addDays('2026-12-31', 1), '2027-01-01');
+});

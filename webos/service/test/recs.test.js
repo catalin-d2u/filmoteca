@@ -22,23 +22,37 @@ test('tmdb: listed paths and fields only, short key as api_key, long token as Be
   var f = await fake(function () { return [200, { results: [{ id: 1 }] }]; });
   process.env.HH_TMDB_URL = f.url;
   try {
-    var r = await H.tmdb({ key: KEY, path: '/movie/27205/recommendations', query: { language: 'ro-RO', page: 1, api_key: 'other', sort_by: 'x', include_adult: false, append_to_response: 'account_states' } });
+    var r = await H.tmdb({ key: KEY, path: '/movie/27205/recommendations', query: { language: 'ro-RO', page: 1, api_key: 'other', with_cast: 'x', include_adult: true, append_to_response: 'account_states' } });
     assert.deepStrictEqual(r.data, { results: [{ id: 1 }] });
     var u = new URL(f.seen[0].url, 'http://x');
     assert.strictEqual(u.pathname, '/movie/27205/recommendations');
     assert.strictEqual(u.searchParams.get('api_key'), KEY, 'the household key, not one passed in the query');
     assert.strictEqual(u.searchParams.getAll('api_key').length, 1);
-    assert.strictEqual(u.searchParams.get('sort_by'), null, 'fields outside the list are not sent');
+    assert.strictEqual(u.searchParams.get('with_cast'), null, 'fields outside the list are not sent');
+    assert.strictEqual(u.searchParams.get('include_adult'), null, 'the app cannot ask for adult titles');
     assert.strictEqual(u.searchParams.get('append_to_response'), null, 'only credits and recommendations may be appended');
-    await H.tmdb({ key: KEY, path: '/tv/1396', query: { append_to_response: 'aggregate_credits,recommendations' } });
-    assert.strictEqual(new URL(f.seen[f.seen.length - 1].url, 'http://x').searchParams.get('append_to_response'), 'aggregate_credits,recommendations');
+    await H.tmdb({ key: KEY, path: '/tv/1396', query: { append_to_response: 'aggregate_credits,recommendations,watch/providers' } });
+    assert.strictEqual(new URL(f.seen[f.seen.length - 1].url, 'http://x').searchParams.get('append_to_response'), 'aggregate_credits,recommendations,watch/providers');
+    var before = f.seen.length;
+    await H.tmdb({ key: KEY, path: '/discover/tv', query: { watch_region: 'RO', with_watch_providers: '8|119', 'air_date.gte': '2026-11-06', sort_by: 'popularity.desc', include_adult: true, with_people: '1' } });
+    var dq = new URL(f.seen[before].url, 'http://x').searchParams;
+    assert.strictEqual(dq.get('with_watch_providers'), '8|119'); assert.strictEqual(dq.get('air_date.gte'), '2026-11-06'); assert.strictEqual(dq.get('sort_by'), 'popularity.desc');
+    assert.deepStrictEqual(dq.getAll('include_adult'), ['false'], 'Descoperă never asks for adult titles');
+    assert.strictEqual(dq.get('with_people'), null);
+    // the TMDB calls of "Descoperă" all go through
+    var D = require('../../../core/src/discover.js'), ctx = { today: '2026-11-27', lang: 'ro-RO', ids: D.providerIds(null) };
+    for (var chip of D.CHIPS) for (var rq of D.plan(chip, ctx)) {
+      var n = f.seen.length; await H.tmdb({ key: KEY, path: rq.path, query: rq.query });
+      var sent = new URL(f.seen[n].url, 'http://x').searchParams;
+      Object.keys(rq.query).forEach(function (k) { assert.strictEqual(sent.get(k), String(rq.query[k]), chip + ' ' + rq.id + ' ' + k); });
+    }
     assert.strictEqual(u.searchParams.get('language'), 'ro-RO');
     var token = 'eyJhbGciOiJIUzI1NiJ9.' + 'a'.repeat(120) + '.sig_part-1';
     await H.tmdb({ key: token, path: '/search/tv', query: { query: 'Breaking Bad', first_air_date_year: 2008 } });
-    assert.strictEqual(f.seen[2].auth, 'Bearer ' + token);
-    assert.ok(!/api_key/.test(f.seen[2].url));
+    assert.strictEqual(f.seen[f.seen.length - 1].auth, 'Bearer ' + token);
+    assert.ok(!/api_key/.test(f.seen[f.seen.length - 1].url));
     await H.tmdb({ key: KEY + '\n', path: '/find/tt0903747', query: { external_source: 'imdb_id' } });
-    assert.ok(/external_source=imdb_id/.test(f.seen[3].url), 'a key read from a file with a line end still works');
+    assert.ok(/external_source=imdb_id/.test(f.seen[f.seen.length - 1].url), 'a key read from a file with a line end still works');
   } finally { f.close(); delete process.env.HH_TMDB_URL; }
 });
 
@@ -46,7 +60,7 @@ test('tmdb: refused paths and keys never reach the network', async function () {
   var f = await fake(function () { return [200, {}]; });
   process.env.HH_TMDB_URL = f.url;
   try {
-    for (var p of ['/account', '/movie/1/account_states', '/movie/1/../../account', '/discover/movie', 'movie/1', '/movie/abc', '/find/nm0000123', '']) {
+    for (var p of ['/account', '/movie/1/account_states', '/movie/1/../../account', '/discover/person', 'movie/1', '/movie/abc', '/find/nm0000123', '/trending/person/week', '']) {
       await assert.rejects(Promise.resolve().then(function () { return H.tmdb({ key: KEY, path: p }); }), /not allowed/, p);
     }
     for (var k of ['', 'short', 'x'.repeat(700), 'abc$def0123456789abcdef0123', 'abc/def0123456789abcdef0123?x=1']) {

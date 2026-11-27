@@ -32,7 +32,9 @@
   function saveLocal(pid) { var L = mem[pid]; Data.lsSet(lsKey(pid), { seen: L.seen, list: L.list, nope: L.nope }); }
   function saveCache(pid) { Data.lsSet(lsKey(pid) + '.cache', mem[pid].cache); }
   function metaOf(k) { return Meta.get(k); }
-  function lang() { return window.LANG === 'en' ? 'en-US' : 'ro-RO'; }
+  /** TMDB is asked in English, so titles keep their English names (the household's wish: translated titles read worse);
+   *  a title's page takes its Romanian text from TMDB's translations. */
+  var NAMES_LANG = 'en-US';
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
 
   // ---------- the stick ----------
@@ -175,11 +177,11 @@
       return each(need, 3, function (s) {
         if (badKey || failures >= 4) return null;
         var e = s.entry, type = e.kind === 'movie' ? 'movie' : 'tv';
-        var ask = e.imdbId ? tmdb(k, '/find/' + e.imdbId, { external_source: 'imdb_id', language: lang() })
-          : tmdb(k, '/search/' + type, type === 'movie' ? { query: e.name, year: e.year || '', language: lang() } : { query: e.name, first_air_date_year: e.year || '', language: lang() });
+        var ask = e.imdbId ? tmdb(k, '/find/' + e.imdbId, { external_source: 'imdb_id', language: NAMES_LANG })
+          : tmdb(k, '/search/' + type, type === 'movie' ? { query: e.name, year: e.year || '', language: NAMES_LANG } : { query: e.name, first_air_date_year: e.year || '', language: NAMES_LANG });
         return ask.then(function (ans) {
           var found = R.pickTmdb(ans, type, e.year);
-          if (!found && e.imdbId) return tmdb(k, '/search/' + type, { query: e.name, language: lang() }).then(function (a2) { return R.pickTmdb(a2, type, e.year); });
+          if (!found && e.imdbId) return tmdb(k, '/search/' + type, { query: e.name, language: NAMES_LANG }).then(function (a2) { return R.pickTmdb(a2, type, e.year); });
           return found;
         }).then(function (found) {
           e.tmdb = found ? { type: found.type, id: found.id, genres: found.genres } : { none: true, at: now }; seenChanged = true;
@@ -199,7 +201,7 @@
             }, noteFail);
           }
           var t = s.entry.tmdb; if (!k || badKey || !t || t.none) return null;
-          return tmdb(k, '/' + t.type + '/' + t.id + '/recommendations', { language: lang(), page: 1 }).then(function (ans) {
+          return tmdb(k, '/' + t.type + '/' + t.id + '/recommendations', { language: NAMES_LANG, page: 1 }).then(function (ans) {
             var items = ((ans && ans.results) || []).map(function (x) { return R.fromTmdb(x, t.type); }).filter(Boolean);
             results.push({ seed: s, genres: t.genres || [], items: items });
           }, noteFail);
@@ -217,7 +219,7 @@
       function finish(L2, results, sd, changed) {
         seenChanged = changed;
         var ex = R.excluder({ lib: Data.lib(), metaOf: metaOf, seen: L2.seen.items, list: L2.list, nope: L2.nope });
-        var ranked = R.rank(results, ex), cache = { at: now, basis: R.basis(sd), lang: window.LANG, items: ranked.map(R.slim), rows: R.rows(ranked, sd), problems: problems };
+        var ranked = R.rank(results, ex), cache = { at: now, basis: R.basis(sd), lang: window.LANG, names: 'en', items: ranked.map(R.slim), rows: R.rows(ranked, sd), problems: problems };
         if (problems.noKey || problems.badKey || problems.offline || problems.keyUnread) cache.at = now - R.STALE_MS + 30 * 60000;   // asked again in half an hour, not a day
         L2.cache = cache; saveLocal(pid); saveCache(pid);
         saveSeen(); if (results.length) put(pid, 'cache', function () { return cache; });   // in the background: the page shows at once
@@ -230,7 +232,7 @@
     var L = local(pid), c = L.cache;
     if (!c) return { cache: null, stale: true };
     var seen = R.mergeSeen(L.seen.items, R.history(progress, Data.lib(), metaOf)).items;
-    return { cache: c, stale: R.stale(c, R.seeds(seen, Date.now()), Date.now()) || c.lang !== window.LANG };
+    return { cache: c, stale: R.stale(c, R.seeds(seen, Date.now()), Date.now()) || c.lang !== window.LANG || c.names !== 'en' };
   }
   /** Suggestions of the kept result still to show: not on the stick now, not in the list, not turned down. */
   /** The rule for what is never suggested to the profile: on the stick, watched, in the list, turned down. */
@@ -277,12 +279,10 @@
     if (c.src === 'anilist') p = anilist(c.anilistId, 'details').then(function (m) { return R.anilistDetails(m); });
     else p = key().then(function (k) {
       if (!k) { var e = new Error('no TMDB key'); e.code = 'HH_TMDB_KEY'; throw e; }
-      var extra = c.type === 'movie' ? 'credits,recommendations' : 'aggregate_credits,recommendations';
-      return tmdb(k, '/' + c.type + '/' + c.tmdbId, { language: lang(), append_to_response: extra }).then(function (d) {
-        var full = R.tmdbDetails(d, c.type, window.LANG);
-        if (full && !full.overview && window.LANG !== 'en') {   // no Romanian text on TMDB: the English one
-          return tmdb(k, '/' + c.type + '/' + c.tmdbId, { language: 'en-US' }).then(function (en) { if (en && en.overview) full.overview = en.overview; return full; }, function () { return full; });
-        }
+      var extra = (c.type === 'movie' ? 'credits,recommendations' : 'aggregate_credits,recommendations') + ',watch/providers' + (window.LANG === 'en' ? '' : ',translations');
+      return tmdb(k, '/' + c.type + '/' + c.tmdbId, { language: NAMES_LANG, append_to_response: extra }).then(function (d) {
+        var full = R.tmdbDetails(d, c.type, window.LANG);   // English names; the text in the TV's language when TMDB has it
+        if (full && window.HH.discover) { full.where = HH.discover.where(d['watch/providers'], window.Disc ? Disc.providerIds() : null); full.whereAsked = true; }
         return full;
       });
     });
@@ -298,10 +298,22 @@
     return c ? (known[id] = c) : null;
   }
 
+  /** One TMDB call with the household's key ("Descoperă"). Rejects HH_NO_KEY (no key file), HH_KEY_UNREAD (the stick did
+   *  not answer) or HH_TMDB_KEY (TMDB refused the key). */
+  function tmdbGet(path, query) {
+    return key().then(function (k) {
+      if (!k) { var e = new Error(k === false ? 'the TMDB key could not be read now' : 'no TMDB key'); e.code = k === false ? 'HH_KEY_UNREAD' : 'HH_NO_KEY'; throw e; }
+      return tmdb(k, path, query);
+    });
+  }
+  /** A function telling whether a title is on the stick (the library's title, or null); the index is built once. */
+  function stickCheck() { var lib = Data.lib(), idx = R.stickIndex(lib, metaOf); return function (c) { return R.onStick(c, lib, metaOf, idx); }; }
+
   window.Recs = {
     load: load, remember: remember, rememberNow: rememberNow, compute: compute, cached: cached, visible: visible,
     cancel: function () { gen++; busyFor = null; },
     list: listOf, inList: inList, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived,
-    details: detailsOf, find: find, local: local, excluder: excluder
+    details: detailsOf, find: find, local: local, excluder: excluder,
+    tmdbGet: tmdbGet, stickCheck: stickCheck, know: function (c) { if (c && c.id) known[c.id] = c; }
   };
 })();

@@ -181,8 +181,17 @@ test('TMDB details: director, creators, cast, seasons, similar; only safe paths 
     genres: [{ id: 80, name: 'Crimă' }, { id: 18, name: 'Dramă' }], created_by: [{ name: 'Noah Hawley' }], episode_run_time: [53],
     aggregate_credits: { cast: [{ name: 'Billy Bob Thornton' }, { name: 'Martin Freeman' }] },
     seasons: [{ season_number: 0, episode_count: 3 }, { season_number: 1, episode_count: 10, air_date: '2014-04-15', vote_average: 8.1 }, { season_number: 2, episode_count: 10, air_date: '2015-10-12', vote_average: 0 }],
-    recommendations: { results: [{ id: 1405, name: 'Dexter', first_air_date: '2006-10-01', genre_ids: [80] }] } };
+    recommendations: { results: [{ id: 1405, name: 'Dexter', first_air_date: '2006-10-01', genre_ids: [80] }] },
+    last_episode_to_air: { air_date: '2024-01-16', season_number: 5, episode_number: 10 }, next_episode_to_air: null };
   var c = R.tmdbDetails(d, 'tv', 'ro');
+  assert.deepStrictEqual(c.lastEp, { date: '2024-01-16', s: 5, e: 10 }); assert.strictEqual(c.nextEp, null);
+  // asked in English: the name stays English, the text comes from the Romanian translation, genres are named by the app
+  var en = R.tmdbDetails({ id: 66732, name: 'Stranger Things', first_air_date: '2016-07-15', overview: 'When a young boy vanishes…', genres: [{ id: 18, name: 'Drama' }],
+    translations: { translations: [{ iso_639_1: 'de', data: { name: 'Stranger Things', overview: 'Als ein Junge…' } }, { iso_639_1: 'ro', data: { name: 'Lucruri ciudate', overview: 'Când un băiat dispare…' } }] } }, 'tv', 'ro');
+  assert.strictEqual(en.name, 'Stranger Things'); assert.strictEqual(en.overview, 'Când un băiat dispare…'); assert.deepStrictEqual(en.genreNames, []);
+  var noRo = R.tmdbDetails({ id: 1, title: 'Source Code', overview: 'A soldier wakes up…', genres: [{ id: 53, name: 'Thriller' }], translations: { translations: [{ iso_639_1: 'ro', data: { title: '', overview: '' } }] } }, 'movie', 'ro');
+  assert.strictEqual(noRo.overview, 'A soldier wakes up…', 'no Romanian text: the English one');
+  assert.deepStrictEqual(R.tmdbDetails({ id: 1, title: 'X', genres: [{ id: 53, name: 'Thriller' }] }, 'movie', 'en').genreNames, ['Thriller']);
   assert.strictEqual(c.seasonCount, 5); assert.strictEqual(c.ended, true); assert.strictEqual(c.endYear, 2024); assert.deepStrictEqual(c.creators, ['Noah Hawley']);
   assert.deepStrictEqual(c.cast, ['Billy Bob Thornton', 'Martin Freeman']); assert.strictEqual(c.runtime, 53);
   assert.deepStrictEqual(c.seasons, [{ n: 1, year: 2014, eps: 10, vote: 8.1 }, { n: 2, year: 2015, eps: 10, vote: null }]);
@@ -190,8 +199,10 @@ test('TMDB details: director, creators, cast, seasons, similar; only safe paths 
   var f = R.tmdbDetails({ id: 438631, title: 'Dune', release_date: '2021-09-15', runtime: 155, genres: [{ id: 878, name: 'SF' }], belongs_to_collection: { name: 'Dune - Colecția' },
     credits: { crew: [{ job: 'Director', name: 'Denis Villeneuve' }, { job: 'Writer', name: 'X' }], cast: [{ name: 'Timothée Chalamet' }] } }, 'movie');
   assert.deepStrictEqual(f.directors, ['Denis Villeneuve']); assert.strictEqual(f.runtime, 155); assert.strictEqual(f.collection, 'Dune - Colecția');
-  ['/search/movie', '/search/tv', '/find/tt1375666', '/movie/27205', '/tv/1396/recommendations'].forEach(function (p) { assert.ok(R.tmdbPathOk(p), p); });
-  ['/account', '/movie/1/account_states', '/search/movie/../x', 'https://evil', '/movie/abc', '/find/123'].forEach(function (p) { assert.ok(!R.tmdbPathOk(p), p); });
+  ['/search/movie', '/search/tv', '/find/tt1375666', '/movie/27205', '/tv/1396/recommendations', '/discover/tv', '/trending/movie/week', '/movie/now_playing',
+    '/movie/upcoming', '/movie/top_rated', '/tv/top_rated', '/watch/providers/movie'].forEach(function (p) { assert.ok(R.tmdbPathOk(p), p); });
+  ['/account', '/movie/1/account_states', '/search/movie/../x', 'https://evil', '/movie/abc', '/find/123', '/discover/person', '/trending/person/week', '/movie/latest',
+    '/watch/providers/regions', '/tv/1/watch/providers'].forEach(function (p) { assert.ok(!R.tmdbPathOk(p), p); });
   var an = R.anilistDetails({ id: 5, type: 'ANIME', title: { romaji: 'A' }, status: 'FINISHED', endDate: { year: 2010 }, studios: { nodes: [{ name: 'Pierrot' }] }, recommendations: { nodes: [{ mediaRecommendation: { id: 6, type: 'ANIME', title: { romaji: 'B' } } }, { mediaRecommendation: null }] } });
   assert.deepStrictEqual(an.studios, ['Pierrot']); assert.strictEqual(an.similar.length, 1); assert.strictEqual(an.ended, true);
 });
