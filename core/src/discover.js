@@ -10,9 +10,10 @@
 
   /** The services with a chip. ids: TMDB's ids when this was written; the provider list TMDB gives for Romania adds the
    *  ids it names under the same name, so a service TMDB renames or numbers anew still answers. region: a service not
-   *  sold in Romania is asked about in that country's catalogue instead (Apple TV+, Hulu: TMDB has nothing for them here). */
+   *  sold in Romania is asked about in that country's catalogue instead (Apple TV+, Hulu: TMDB has nothing for them here);
+   *  Netflix too, by the household's choice: they know what Netflix has here, the US catalogue is what they want to see. */
   var PROVIDERS = [
-    { key: 'nf', name: 'Netflix', color: '#e50914', re: /^netflix$/i, ids: [8] },
+    { key: 'nf', name: 'Netflix', color: '#e50914', re: /^netflix$/i, ids: [8], region: 'US' },
     { key: 'pv', name: 'Prime Video', color: '#1ea4ff', re: /^(amazon )?prime video$/i, ids: [119] },
     { key: 'dp', name: 'Disney+', color: '#3b5bdb', re: /^disney( plus|\+)$/i, ids: [337] },
     { key: 'at', name: 'Apple TV+', color: '#c9ced6', re: /^apple tv( plus|\+)$/i, ids: [350], region: 'US' },
@@ -244,7 +245,8 @@
   function cleanName(n) { n = String(n || '').trim(); for (var i = 0; i < NAMES.length; i++) if (NAMES[i][0].test(n)) return NAMES[i][1]; return n; }
   /** Where a title can be watched in Romania (TMDB's "watch/providers", from JustWatch): {sub: [{name, key, region}],
    *  free: [...], buy: [...]} (with a subscription, free, to buy or rent), or null when nothing is listed. One of our
-   *  services asked about in another country is added to sub with that country (region: 'US') when it has the title. */
+   *  services asked about in another country is added to sub with that country (region: 'US') when it has the title and
+   *  is not listed here already (Netflix here stays plain "Netflix"). */
   function where(wp, ids) {
     var all = (wp && wp.results) || {}, r = all[REGION] || {};
     function names(lists, max) {

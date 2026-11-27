@@ -368,6 +368,7 @@ body.pointer [data-f] { cursor: pointer; }
 .dchip.sep { margin-left: 18px; }
 .dchip i, .src i, .card .prov i, .where .w span i { display: inline-block; flex: none; border-radius: 50%; }
 .dchip i { width: 12px; height: 12px; }
+.dchip.sel i { box-shadow: 0 0 0 1px rgba(11,13,18,.45); }   /* a light dot (Apple TV+) still shows on the white chip */
 .home.disc .hero { margin-top: 14px; height: 500px; }
 .home.disc .hero h1 { font-size: 66px; }
 .src { display: inline-flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 600; color: #e6e9ef; background: rgba(0,0,0,.45); border-radius: 10px; padding: 5px 14px; margin-bottom: 14px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

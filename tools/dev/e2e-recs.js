@@ -99,13 +99,14 @@ function day(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.getFu
 var SERVICES = [{ provider_id: 8, provider_name: 'Netflix' }, { provider_id: 119, provider_name: 'Amazon Prime Video' }, { provider_id: 337, provider_name: 'Disney Plus' },
   { provider_id: 350, provider_name: 'Apple TV Plus' }, { provider_id: 1899, provider_name: 'HBO Max' }, { provider_id: 1773, provider_name: 'SkyShowtime' }, { provider_id: 2, provider_name: 'Apple TV' },
   { provider_id: 283, provider_name: 'Crunchyroll' }, { provider_id: 15, provider_name: 'Hulu' }];
-var ON = { 8: { tv: [66732, 90669, 69740], movie: [45612] }, 119: { tv: [54344], movie: [59967] }, 337: { tv: [], movie: [329865] }, 350: { tv: [95396], movie: [] },
+var ON = { 8: { tv: [66732, 90669, 69740], movie: [45612, 137113] }, 119: { tv: [54344], movie: [59967] }, 337: { tv: [], movie: [329865] }, 350: { tv: [95396], movie: [] },
   1899: { tv: [1398, 1438, 46648], movie: [693134] }, 1773: { tv: [60622], movie: [] }, 283: { tv: [31910], movie: [] }, 15: { tv: [60574], movie: [] } };
 function where(sub, buy) { return { flatrate: sub.map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }), buy: (buy || []).map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }) }; }
-var REGION_OF = { 350: 'US', 15: 'US' };   // Apple TV+ and Hulu are not sold in Romania: TMDB has them only in other countries' catalogues
+var REGION_OF = { 8: 'US', 350: 'US', 15: 'US' };   // Apple TV+ and Hulu are not sold in Romania; Netflix is asked in the US catalogue by choice
+var ALSO_HERE = { 8: [66732, 90669, 69740, 45612] };   // on Netflix in Romania too (Edge of Tomorrow only in the US)
 Object.keys(ON).forEach(function (pid) { ['tv', 'movie'].forEach(function (t) { ON[pid][t].forEach(function (id) {
   var x = byId(t, id), w = where([+pid], t === 'movie' ? [2] : []);
-  if (REGION_OF[pid]) { x.whereUS = w; x.where = {}; } else x.where = w;
+  if (REGION_OF[pid]) { x.whereUS = w; x.where = (ALSO_HERE[pid] || []).indexOf(id) >= 0 ? w : {}; } else x.where = w;
 }); }); });
 var RECENT = { 90669: day(-30), 42009: day(-20) };   // 1899 (on Netflix) and Black Mirror (on none of ours) first shown lately
 byId('tv', 66732).next = { air_date: day(28), season_number: 5, episode_number: 5 };
@@ -377,7 +378,9 @@ var META = {
   await key('Enter', 1, 1500);
   var list = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.mylist .rowname'), function (e) { return e.textContent; }), hero: (document.querySelector('.list-hero h1') || {}).textContent, from: (document.querySelector('.list-hero .chip') || {}).textContent || '', count: (document.querySelector('[data-menu="mylist"] .tb-count') || {}).textContent }; });
   console.log('   list: ' + JSON.stringify(list));
-  check(list.count === '3' && list.rows.length === 2 && /L-ai adăugat din/.test(list.from), '"Lista mea": 3 titles in rows by kind, "L-ai adăugat din: …"');
+  // the first title added is the one the big picture showed first: a film or an anime, by which answer came first
+  var inRows = list.rows.reduce(function (n, r) { var m = /^(Filme|Seriale|Anime) (\d+)$/.exec(r); return m ? n + +m[2] : NaN; }, 0);
+  check(list.count === '3' && inRows === 3 && list.rows.length >= 2 && /L-ai adăugat din/.test(list.from), '"Lista mea": 3 titles in rows by kind (' + list.rows.join(', ') + '), "L-ai adăugat din: …"');
   await shot('lista-mea');
 
   // 9. a video starting stops the work at once
@@ -440,7 +443,9 @@ var META = {
   await sleep(500);
   var nf = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .rowname'), function (e) { return e.textContent; }), sel: document.querySelector('.dchip.sel').textContent }; });
   var nfAsked = tmdbLog.slice(b1).filter(function (x) { return /^\/discover/.test(x); }).length;
-  check(nf.rows.join('|') === 'Nou pe Netflix|Populare acum pe Netflix' && nf.sel === 'Netflix' && nfAsked === 2, 'Netflix (the focus rested on it): "Nou pe Netflix", "Populare acum pe Netflix" (' + nfAsked + ' new requests, the rest kept)');
+  var nfCalls = tmdbUrls.filter(function (u) { return /with_watch_providers=8(&|$)/.test(u); });
+  check(nf.rows.join('|') === 'Nou pe Netflix (SUA)|Populare acum pe Netflix (SUA)' && nf.sel === 'Netflix' && nfAsked === 2 && nfCalls.length >= 4 && nfCalls.every(function (u) { return /watch_region=US/.test(u); }),
+    'Netflix (the focus rested on it): "Nou pe Netflix (SUA)", "Populare acum pe Netflix (SUA)", every Netflix call in the US catalogue (' + nfAsked + ' new requests, the rest kept)');
   await shot('descopera-netflix');
   // Apple TV+: from the US catalogue (TMDB has nothing for it in Romania), and it says so
   var bA = tmdbUrls.length;
@@ -529,6 +534,16 @@ var META = {
   await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
   var whA = await page.evaluate(function () { return (document.querySelector('.rec-detail .where') || {}).textContent || ''; });
   check(/Cu abonamentApple TV\+ \(SUA\)/.test(whA) && !/Peacock/.test(whA), '"Unde îl vezi" for an Apple TV+ series: "Apple TV+ (SUA)" (' + whA + ')');
+  await key('Escape', 1, 500);
+  await page.evaluate(function () { App.go('rec', { id: 'tmm137113', from: 'discover' }); });
+  await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
+  var whN = await page.evaluate(function () { return (document.querySelector('.rec-detail .where') || {}).textContent || ''; });
+  await key('Escape', 1, 500);
+  await page.evaluate(function () { App.go('rec', { id: 'tmt66732', from: 'discover' }); });
+  await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
+  var whS = await page.evaluate(function () { return (document.querySelector('.rec-detail .where') || {}).textContent || ''; });
+  check(/Cu abonamentNetflix \(SUA\)/.test(whN) && /Cu abonamentNetflix/.test(whS) && !/SUA/.test(whS),
+    '"Unde îl vezi": "Netflix (SUA)" for a film only on Netflix in the US (' + whN + '), plain "Netflix" for a series on Netflix here too (' + whS + ')');
   await key('Escape', 1, 500);
   await page.evaluate(function () { App.go('rec', { id: 'tmm693134', from: 'discover' }); });
   await sleep(1200);
