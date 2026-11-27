@@ -554,7 +554,10 @@
     if (!d) return '';
     var parts = [], w = d.where, now = Date.now();
     function spans(list) {
-      return list.map(function (x) { var p = x.key && HH.discover.provider(x.key); return '<span><i style="background:' + (p ? p.color : '#9aa3b5') + '"></i>' + esc(x.name) + '</span>'; }).join('');
+      return list.map(function (x) {
+        var p = x.key && HH.discover.provider(x.key), there = x.region && T['dcIn_' + x.region] ? ' (' + T['dcIn_' + x.region] + ')' : '';
+        return '<span><i style="background:' + (p ? p.color : '#9aa3b5') + '"></i>' + esc(x.name + there) + '</span>';
+      }).join('');
     }
     if (w && w.sub.length) parts.push('<div class="w"><b>' + T.whereSub + '</b>' + spans(w.sub) + '</div>');
     if (w && w.free && w.free.length) parts.push('<div class="w"><b>' + T.whereFree + '</b>' + spans(w.free) + '</div>');
@@ -689,20 +692,22 @@
     discNow = me;
     function onScreen() { return discNow === me && stack[stack.length - 1] === here && !Player.isOpen(); }
     function provName(k) { return k === 'cin' ? T.dcCinema : (D.provider(k) || {}).name || ''; }
+    /** The service with its country when it is not Romania's catalogue: "Apple TV+ (SUA)" (row names, the big picture). */
+    function provFull(k) { var r = D.regionOf(k); return provName(k) + (r !== D.REGION && T['dcIn_' + r] ? ' (' + T['dcIn_' + r] + ')' : ''); }
     function provDot(k) { var p = D.provider(k); return p ? '<i style="background:' + p.color + '"></i>' : ''; }
     function chipLabel(k) { var p = D.provider(k); return p && p.name ? p.name : T['dc_' + k]; }
     function chipsHtml() {
       return '<div class="row dchips" data-entry><div class="row-track">' + D.CHIPS.map(function (k) {
-        return '<span class="dchip' + (k === chip ? ' sel' : '') + (k === 'pop' ? ' sep' : '') + '" data-f data-top data-onfocus="1"' + (k === chip ? ' data-first' : '') +
+        return '<span class="dchip' + (k === chip ? ' sel' : '') + (k === 'series' ? ' sep' : '') + '" data-f data-top data-onfocus="1"' + (k === chip ? ' data-first' : '') +
           ' data-id="dc-' + k + '" data-chip="' + k + '">' + (D.provider(k) && k !== 'cin' ? provDot(k) : '') + esc(chipLabel(k)) + '</span>';
       }).join('') + '</div></div>';
     }
-    function rowName(r) { return (T['dcRow_' + r.name] || '').replace('{p}', r.p ? provName(r.p) : ''); }
+    function rowName(r) { return (T['dcRow_' + r.name] || '').replace('{p}', r.p ? provFull(r.p) : ''); }
     function viaOf(id) { for (var i = 0; i < rowsOf.length; i++) if (rowsOf[i].ids.indexOf(id) >= 0) return rowName(rowsOf[i]); return T.discoverTab; }
     /** What the big picture says about the title: "Nou pe Netflix", "Apare în cinema pe 19 decembrie", "Îl ai deja pe stick"… */
     function srcLine(c, d) {
       if (stickOf(c)) return '<span class="src stick">' + Icon.x('check') + ' ' + esc(T.dcSrc_stick) + '</span>';
-      var s = c.dsrc || {}, p = s.p ? provName(s.p) : '', date = s.date ? D.dayMonth(s.date, LANG, true) : '', text = '', soon = false, last = d && d.lastEp;
+      var s = c.dsrc || {}, p = s.p ? provFull(s.p) : '', date = s.date ? D.dayMonth(s.date, LANG, true) : '', text = '', soon = false, last = d && d.lastEp;
       if (s.t === 'newOn') {
         text = T.dcSrc_newOn.replace('{p}', p);
         if (last && last.s && Date.parse(last.date) <= Date.now() && Date.now() - Date.parse(last.date) < 45 * 864e5) text += ' · ' + T.dcSeasonDate.replace('{s}', last.s).replace('{date}', D.dayMonth(last.date, LANG, true));
@@ -715,6 +720,7 @@
         text = (s.e === 1 && s.s ? (p ? T.dcSrc_seasonOn : T.dcSrc_season) : (p ? T.dcSrc_episodeOn : T.dcSrc_episode)).replace('{s}', s.s).replace('{p}', p).replace('{date}', date);
       } else if (s.t === 'top') text = T.dcSrc_top;
       else if (s.t === 'gem') text = T.dcSrc_gem;
+      else if (s.t === 'premiere') text = T.dcSrc_premiere.replace('{date}', date);
       return text ? '<span class="src' + (soon ? ' soon' : '') + '">' + (s.p ? provDot(s.p) : '') + esc(text) + '</span>' : '';
     }
     function subText(c) {

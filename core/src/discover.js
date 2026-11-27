@@ -9,34 +9,42 @@
   var REGION = 'RO';
 
   /** The services with a chip. ids: TMDB's ids when this was written; the provider list TMDB gives for Romania adds the
-   *  ids it names under the same name, so a service TMDB renames or numbers anew still answers. */
+   *  ids it names under the same name, so a service TMDB renames or numbers anew still answers. region: a service not
+   *  sold in Romania is asked about in that country's catalogue instead (Apple TV+: TMDB has nothing for it here). */
   var PROVIDERS = [
     { key: 'nf', name: 'Netflix', color: '#e50914', re: /^netflix$/i, ids: [8] },
     { key: 'pv', name: 'Prime Video', color: '#1ea4ff', re: /^(amazon )?prime video$/i, ids: [119] },
     { key: 'dp', name: 'Disney+', color: '#3b5bdb', re: /^disney( plus|\+)$/i, ids: [337] },
-    { key: 'at', name: 'Apple TV+', color: '#c9ced6', re: /^apple tv( plus|\+)$/i, ids: [350] },
+    { key: 'at', name: 'Apple TV+', color: '#c9ced6', re: /^apple tv( plus|\+)$/i, ids: [350], region: 'US' },
     { key: 'hb', name: 'HBO Max', color: '#7b3ff2', re: /^(hbo max|max)$/i, ids: [1899, 384] },
     { key: 'sk', name: 'SkyShowtime', color: '#11b3a6', re: /^skyshowtime$/i, ids: [1773] }
   ];
   var BY_KEY = {}; PROVIDERS.forEach(function (p) { BY_KEY[p.key] = p; });
   var CINEMA = { key: 'cin', color: '#f5b544' };
-  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'pop', 'cin', 'soon', 'top', 'gems'];
+  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
   var NOT_SHOWS = '10763|10764|10766|10767';   // news, reality, soap, talk: not what "a new series on Netflix" means
   var SOON_DETAILS = 10;                         // series in "În curând" whose next episode date is asked (one call each)
+  var PREMIERE_DAYS = 60;                        // a series first shown this many days ago or less is a new series
   /** Query fields any TMDB call of the app may carry (the service lets only these through). */
   var QUERY_FIELDS = /^(query|year|first_air_date_year|language|page|append_to_response|external_source|include_adult|region|watch_region|with_watch_providers|with_watch_monetization_types|sort_by|without_genres|primary_release_date\.(gte|lte)|first_air_date\.(gte|lte)|air_date\.(gte|lte)|vote_count\.(gte|lte)|vote_average\.gte)$/;
 
   function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
   function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
   function provider(key) { return BY_KEY[key] || (key === 'cin' ? CINEMA : null); }
+  function regionOf(key) { return (BY_KEY[key] && BY_KEY[key].region) || REGION; }
+  /** Countries asked about besides Romania (for the services not sold here). */
+  var ABROAD = []; PROVIDERS.forEach(function (p) { if (p.region && ABROAD.indexOf(p.region) < 0) ABROAD.push(p.region); });
+  /** A call's id: "new:nf:tv"; a service asked about in another country's catalogue says so ("new:at@US:tv"). */
+  function cid(kind, key, type) { var r = regionOf(key); return kind + ':' + key + (r === REGION ? '' : '@' + r) + ':' + type; }
 
   // ---------- which services ----------
-  /** {nf: [8], …}: the ids to ask for each service. list: TMDB's provider list for Romania (or null). */
+  /** {nf: [8], …}: the ids to ask for each service. list: TMDB's provider list for Romania (or null), which says nothing
+   *  about a service asked about in another country. */
   function providerIds(list) {
     var out = {};
     PROVIDERS.forEach(function (p) {
       var ids = p.ids.slice();
-      (list || []).forEach(function (x) {
+      if (!p.region) (list || []).forEach(function (x) {
         if (x && typeof x.provider_id === 'number' && p.re.test(String(x.provider_name || '').trim()) && ids.indexOf(x.provider_id) < 0) ids.push(x.provider_id);
       });
       out[p.key] = ids;
@@ -62,25 +70,32 @@
     return { id: id, path: path, type: type, query: q };
   }
   function onService(p, ctx, extra) {
-    var q = { watch_region: REGION, with_watch_providers: ((ctx.ids && ctx.ids[p]) || BY_KEY[p].ids).join('|'), with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc' };
+    var q = { watch_region: regionOf(p), with_watch_providers: ((ctx.ids && ctx.ids[p]) || BY_KEY[p].ids).join('|'), with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc' };
     for (var k in extra) q[k] = extra[k];
     return q;
   }
   function newOn(p, type, ctx) {
     var x = type === 'movie' ? { 'primary_release_date.gte': addDays(ctx.today, -180), 'primary_release_date.lte': ctx.today }
       : { 'air_date.gte': addDays(ctx.today, -21), 'air_date.lte': ctx.today, without_genres: NOT_SHOWS };
-    return req('new:' + p + ':' + type, '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
+    return req(cid('new', p, type), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
   }
   function popularOn(p, type, ctx) {
     var x = type === 'movie' ? { 'vote_count.gte': 50 } : { 'vote_count.gte': 20, without_genres: NOT_SHOWS };
-    return req('pop:' + p + ':' + type, '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
+    return req(cid('pop', p, type), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
   }
   function cinemaNow(ctx) { return req('cin:now', '/movie/now_playing', 'movie', { region: REGION }, ctx.lang); }
   function cinemaSoon(ctx) { return req('cin:soon', '/movie/upcoming', 'movie', { region: REGION }, ctx.lang); }
-  function seriesSoon(ctx) {
-    var all = []; PROVIDERS.forEach(function (p) { ((ctx.ids && ctx.ids[p.key]) || p.ids).forEach(function (id) { all.push(id); }); });
-    return req('soon:tv', '/discover/tv', 'tv', { watch_region: REGION, with_watch_providers: all.join('|'), with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc',
+  /** Series of our services with an episode in the next two months: one call for Romania, one per other country. */
+  function seriesSoon(ctx, region) {
+    var all = []; PROVIDERS.forEach(function (p) { if ((p.region || REGION) === region) ((ctx.ids && ctx.ids[p.key]) || p.ids).forEach(function (id) { all.push(id); }); });
+    return req(region === REGION ? 'soon:tv' : 'soon:tv@' + region, '/discover/tv', 'tv', { watch_region: region, with_watch_providers: all.join('|'), with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc',
       'air_date.gte': addDays(ctx.today, 1), 'air_date.lte': addDays(ctx.today, 60), without_genres: NOT_SHOWS }, ctx.lang);
+  }
+  function soonCalls(ctx) { return [seriesSoon(ctx, REGION)].concat(ABROAD.map(function (r) { return seriesSoon(ctx, r); })); }
+  /** Series first shown in the last two months, wherever they are (not only on our services). */
+  function premieres(ctx) {
+    return req('prem:tv', '/discover/tv', 'tv', { sort_by: 'popularity.desc', 'first_air_date.gte': addDays(ctx.today, -PREMIERE_DAYS), 'first_air_date.lte': ctx.today,
+      'vote_count.gte': 10, without_genres: NOT_SHOWS }, ctx.lang);
   }
   /** The calls a category needs: [{id, path, type, query}]. Ids are shared between categories ("Nou pe Netflix" is part
    *  of "Nou pe streaming"), so an answer kept for one serves the other. ctx: {today: 'YYYY-MM-DD', lang, ids}. */
@@ -89,7 +104,8 @@
     if (BY_KEY[chip]) return [newOn(chip, 'tv', ctx), newOn(chip, 'movie', ctx), popularOn(chip, 'tv', ctx), popularOn(chip, 'movie', ctx)];
     if (chip === 'pop') return [req('trend:movie', '/trending/movie/week', 'movie', {}, ctx.lang), req('trend:tv', '/trending/tv/week', 'tv', {}, ctx.lang)];
     if (chip === 'cin') return [cinemaNow(ctx), cinemaSoon(ctx)];
-    if (chip === 'soon') return [cinemaSoon(ctx), seriesSoon(ctx), cinemaNow(ctx)];
+    if (chip === 'series') return PROVIDERS.map(function (p) { return newOn(p.key, 'tv', ctx); }).concat([premieres(ctx)]);
+    if (chip === 'soon') return [cinemaSoon(ctx)].concat(soonCalls(ctx), [cinemaNow(ctx)]);
     if (chip === 'top') return [req('top:movie', '/movie/top_rated', 'movie', {}, ctx.lang), req('top:tv', '/tv/top_rated', 'tv', {}, ctx.lang)];
     if (chip === 'gems') return [
       req('gems:movie', '/discover/movie', 'movie', { sort_by: 'vote_average.desc', 'vote_count.gte': 300, 'vote_count.lte': 3000, 'vote_average.gte': 7.4 }, ctx.lang),
@@ -97,10 +113,18 @@
     ];
     return [];
   }
+  /** The series of "În curând" (Romania's and the other countries' answers together), most popular first. */
+  function soonSeries(res) {
+    var seen = {}, all = [];
+    ['soon:tv'].concat(ABROAD.map(function (r) { return 'soon:tv@' + r; })).forEach(function (id) {
+      (res[id] || []).forEach(function (e) { if (!seen[e.c.id]) { seen[e.c.id] = 1; all.push(e); } });
+    });
+    return all.sort(function (a, b) { return b.pop - a.pop; });
+  }
   /** Calls that need the first answers: the next episode (and service) of the series in "În curând". */
   function followUps(chip, res, ctx) {
     if (chip !== 'soon') return [];
-    return (res['soon:tv'] || []).slice(0, SOON_DETAILS).map(function (e) {
+    return soonSeries(res).slice(0, SOON_DETAILS).map(function (e) {
       return { id: 'tvd:' + e.c.tmdbId, path: '/tv/' + e.c.tmdbId, type: 'tv', details: true, query: { language: ctx.lang || 'ro-RO', append_to_response: 'watch/providers' } };
     });
   }
@@ -115,10 +139,14 @@
     }).filter(Boolean).slice(0, 20);
   }
   function episode(x) { return x && isDate(x.air_date) ? { date: x.air_date, s: x.season_number || null, e: x.episode_number || null } : null; }
-  /** A series' details answer, as "În curând" needs it: {next: {date, s, e}, prov: our service that has it in Romania}. */
+  /** A series' details answer, as "În curând" needs it: {next: {date, s, e}, prov: our service that has it in Romania,
+   *  or one of ours asked about in another country that has it there}. */
   function parseDetails(d, ids) {
-    var ro = d && d['watch/providers'] && d['watch/providers'].results && d['watch/providers'].results[REGION], prov = null;
-    ((ro && ro.flatrate) || []).some(function (x) { prov = keyOf(ids, x.provider_id, x.provider_name); return !!prov; });
+    var all = (d && d['watch/providers'] && d['watch/providers'].results) || {}, prov = null;
+    ((all[REGION] && all[REGION].flatrate) || []).some(function (x) { var k = keyOf(ids, x.provider_id, x.provider_name); if (k && !BY_KEY[k].region) prov = k; return !!prov; });
+    if (!prov) PROVIDERS.some(function (p) {
+      return p.region && ((all[p.region] && all[p.region].flatrate) || []).some(function (x) { if (p.ids.indexOf(x.provider_id) >= 0) prov = p.key; return !!prov; });
+    });
     return { next: episode(d && d.next_episode_to_air), prov: prov };
   }
   function copy(c) { var o = {}; for (var k in c) o[k] = c[k]; return o; }
@@ -143,7 +171,8 @@
       });
       if (ids.length) out.push({ name: name, p: p || null, ids: ids });
     }
-    function seriesNote(e) { return e.rel && e.rel >= addDays(ctx.today, -60) ? 'newSeries' : 'newEpisodes'; }
+    function fresh(e) { return !!e.rel && e.rel >= addDays(ctx.today, -PREMIERE_DAYS); }
+    function seriesNote(e) { return fresh(e) ? 'newSeries' : 'newEpisodes'; }
     /** Answers of several calls, most popular first; a title found twice keeps the first service it was found on. */
     function merged(calls, src) {
       var all = [], seen = {};
@@ -162,11 +191,17 @@
         .sort(function (a, b) { return a.e.rel < b.e.rel ? -1 : a.e.rel > b.e.rel ? 1 : 0; });
     }
     if (chip === 'new') {
-      add('newShows', null, merged(PROVIDERS.map(function (p) { return ['new:' + p.key + ':tv', p.key, 'tv']; }), function (p) { return { t: 'newOn', p: p }; }));
-      add('newMovies', null, merged(PROVIDERS.map(function (p) { return ['new:' + p.key + ':movie', p.key, 'movie']; }), function (p) { return { t: 'newOn', p: p }; }));
+      add('newShows', null, merged(PROVIDERS.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), function (p) { return { t: 'newOn', p: p }; }));
+      add('newMovies', null, merged(PROVIDERS.map(function (p) { return [cid('new', p.key, 'movie'), p.key, 'movie']; }), function (p) { return { t: 'newOn', p: p }; }));
     } else if (BY_KEY[chip]) {
-      add('newOn', chip, merged([['new:' + chip + ':tv', chip, 'tv'], ['new:' + chip + ':movie', chip, 'movie']], function (p) { return { t: 'newOn', p: p }; }));
-      add('popularOn', chip, merged([['pop:' + chip + ':tv', chip], ['pop:' + chip + ':movie', chip]], function (p) { return { t: 'on', p: p }; }));
+      add('newOn', chip, merged([[cid('new', chip, 'tv'), chip, 'tv'], [cid('new', chip, 'movie'), chip, 'movie']], function (p) { return { t: 'newOn', p: p }; }));
+      add('popularOn', chip, merged([[cid('pop', chip, 'tv'), chip], [cid('pop', chip, 'movie'), chip]], function (p) { return { t: 'on', p: p }; }));
+    } else if (chip === 'series') {
+      // first shown lately and on our services; then older series with new episodes; then new series anywhere else
+      var onOurs = merged(PROVIDERS.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), function (p) { return { t: 'newOn', p: p }; });
+      add('premieresOn', null, onOurs.filter(function (x) { return fresh(x.e); }));
+      add('returning', null, onOurs.filter(function (x) { return !fresh(x.e); }));
+      add('premieres', null, (res['prem:tv'] || []).filter(fresh).map(function (e) { return { e: e, src: { t: 'premiere', date: e.rel }, note: 'newSeries' }; }));
     } else if (chip === 'pop') {
       add('trendMovies', null, plain('trend:movie', function () { return { t: 'popular' }; }));
       add('trendShows', null, plain('trend:tv', function () { return { t: 'popular' }; }));
@@ -174,7 +209,7 @@
       add('inCinema', null, plain('cin:now', function () { return { t: 'cinema', p: 'cin' }; }));
       add('cinemaSoon', null, comingToCinemas());
     } else if (chip === 'soon') {
-      var series = (res['soon:tv'] || []).map(function (e) {
+      var series = soonSeries(res).map(function (e) {
         var d = res['tvd:' + e.c.tmdbId], n = d && d.next;
         if (!n || !(n.date > ctx.today)) return null;
         var src = { t: 'episodeOn', date: n.date, s: n.s, e: n.e }; if (d.prov) src.p = d.prov;
@@ -196,10 +231,11 @@
   var NAMES = [[/^amazon prime video$/i, 'Prime Video'], [/^disney plus$/i, 'Disney+'], [/^apple tv plus$/i, 'Apple TV+'], [/^max$/i, 'HBO Max'],
     [/^amazon video$/i, 'Amazon'], [/^google play movies$/i, 'Google Play']];
   function cleanName(n) { n = String(n || '').trim(); for (var i = 0; i < NAMES.length; i++) if (NAMES[i][0].test(n)) return NAMES[i][1]; return n; }
-  /** Where a title can be watched in Romania (TMDB's "watch/providers", from JustWatch): {sub: [{name, key}], buy: [...]}
-   *  (subscription or free; to buy or rent), or null when nothing is listed. */
+  /** Where a title can be watched in Romania (TMDB's "watch/providers", from JustWatch): {sub: [{name, key, region}],
+   *  free: [...], buy: [...]} (with a subscription, free, to buy or rent), or null when nothing is listed. One of our
+   *  services asked about in another country is added to sub with that country (region: 'US') when it has the title. */
   function where(wp, ids) {
-    var r = wp && wp.results && wp.results[REGION]; if (!r) return null;
+    var all = (wp && wp.results) || {}, r = all[REGION] || {};
     function names(lists, max) {
       var seen = {}, out = [];
       lists.forEach(function (l) {
@@ -211,6 +247,11 @@
       return out.slice(0, max);
     }
     var sub = names([r.flatrate], 5), free = names([r.free, r.ads], 3), buy = names([r.buy, r.rent], 4);
+    PROVIDERS.forEach(function (p) {
+      if (!p.region || sub.some(function (x) { return x.key === p.key; })) return;
+      var there = (all[p.region] && all[p.region].flatrate) || [];
+      if (there.some(function (x) { return p.ids.indexOf(x.provider_id) >= 0; })) sub.push({ name: p.name, key: p.key, region: p.region });
+    });
     return sub.length || free.length || buy.length ? { sub: sub, free: free, buy: buy } : null;
   }
 
@@ -228,6 +269,6 @@
   }
 
   var api = { CHIPS: CHIPS, PROVIDERS: PROVIDERS, QUERY_FIELDS: QUERY_FIELDS, REGION: REGION, provider: provider, providerIds: providerIds, keepProviders: keepProviders,
-    plan: plan, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays };
+    plan: plan, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.discover = api; }
 })(this);

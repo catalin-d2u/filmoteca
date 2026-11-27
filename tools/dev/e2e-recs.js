@@ -75,7 +75,7 @@ function result(x, en) {
 function details(type, x, lang, append) {
   var r = result(x, lang === 'en-US');
   if (/translations/.test(append || '')) r.translations = { translations: [{ iso_639_1: 'en', data: { overview: enText(x) } }, { iso_639_1: 'ro', iso_3166_1: 'RO', data: { title: x.title || '', name: x.name || '', overview: x.overview || '' } }] };
-  if (/watch\/providers/.test(append || '')) r['watch/providers'] = { results: { US: { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] }, RO: x.where || {} } };
+  if (/watch\/providers/.test(append || '')) r['watch/providers'] = { results: { US: x.whereUS || { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] }, RO: x.where || {} } };
   if (x.next) r.next_episode_to_air = x.next;
   r.genres = x.genre_ids.map(function (g) { return { id: g, name: G[g] || 'Gen ' + g }; }); delete r.genre_ids;
   var recIds = REC[type + '/' + x.id] || (type === 'movie' ? MOVIES : SHOWS).filter(function (y) { return y.id !== x.id && y.genre_ids.some(function (g) { return x.genre_ids.indexOf(g) >= 0; }); }).map(function (y) { return y.id; });
@@ -100,7 +100,12 @@ var SERVICES = [{ provider_id: 8, provider_name: 'Netflix' }, { provider_id: 119
 var ON = { 8: { tv: [66732, 90669, 69740], movie: [45612] }, 119: { tv: [54344], movie: [59967] }, 337: { tv: [], movie: [329865] }, 350: { tv: [95396], movie: [] },
   1899: { tv: [1398, 1438, 46648], movie: [693134] }, 1773: { tv: [60622], movie: [] } };
 function where(sub, buy) { return { flatrate: sub.map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }), buy: (buy || []).map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }) }; }
-Object.keys(ON).forEach(function (pid) { ['tv', 'movie'].forEach(function (t) { ON[pid][t].forEach(function (id) { var x = byId(t, id); x.where = where([+pid], t === 'movie' ? [2] : []); }); }); });
+var REGION_OF = { 350: 'US' };   // Apple TV+ is not sold in Romania: TMDB has it only in other countries' catalogues
+Object.keys(ON).forEach(function (pid) { ['tv', 'movie'].forEach(function (t) { ON[pid][t].forEach(function (id) {
+  var x = byId(t, id), w = where([+pid], t === 'movie' ? [2] : []);
+  if (REGION_OF[pid]) { x.whereUS = w; x.where = {}; } else x.where = w;
+}); }); });
+var RECENT = { 90669: day(-30), 42009: day(-20) };   // 1899 (on Netflix) and Black Mirror (on none of ours) first shown lately
 byId('tv', 66732).next = { air_date: day(28), season_number: 5, episode_number: 5 };
 byId('tv', 95396).next = { air_date: day(10), season_number: 3, episode_number: 1 };
 var POP = { 8: { tv: [70523, 63351], movie: [11324] } };   // "Populare acum pe Netflix"
@@ -108,14 +113,18 @@ var UPCOMING = [[335984, 20], [157336, 5], [1124, -6]];   // Blade Runner 2049 i
 function discover(type, q) {
   var ids = [];
   if (q.get('air_date.gte') && q.get('air_date.gte') > day(0)) ids = type === 'tv' ? [66732, 95396, 42009] : [];
-  else if (q.get('with_watch_providers')) q.get('with_watch_providers').split('|').forEach(function (p) { (((q.get('vote_count.gte') ? POP : ON)[p] || {})[type] || []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); }); });
+  else if (q.get('with_watch_providers')) q.get('with_watch_providers').split('|').forEach(function (p) {
+    if ((REGION_OF[p] || 'RO') !== q.get('watch_region')) return;   // a service answers only in its own country
+    (((q.get('vote_count.gte') ? POP : ON)[p] || {})[type] || []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+  });
+  else if (q.get('first_air_date.gte')) ids = type === 'tv' ? [90669, 42009] : [];
   else if (q.get('sort_by') === 'vote_average.desc') ids = type === 'tv' ? [62560, 54344] : [77, 1124];
-  return ids.map(function (id) { return result(byId(type, id), q.get('language') === 'en-US'); });
+  return ids.map(function (id) { return Object.assign(result(byId(type, id), q.get('language') === 'en-US'), RECENT[id] ? { first_air_date: RECENT[id] } : {}); });
 }
-var tmdbLog = [], aniLog = [], delayMs = 0, offline = false;
+var tmdbLog = [], tmdbUrls = [], aniLog = [], delayMs = 0, offline = false;
 var tmdbServer = http.createServer(function (req, res) {
   var u = new URL(req.url, 'http://x'), p = u.pathname, q = u.searchParams;
-  tmdbLog.push(p + (q.get('append_to_response') ? '+details' : ''));
+  tmdbLog.push(p + (q.get('append_to_response') ? '+details' : '')); tmdbUrls.push(req.url);
   function send(code, body) { setTimeout(function () { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); }, delayMs); }
   if (offline) return send(503, { status_code: 0 });   // the router is up, the internet is not
   if (q.get('api_key') !== KEY) return send(401, { status_code: 7, status_message: 'Invalid API key' });
@@ -415,7 +424,7 @@ var META = {
   });
   var asked = tmdbLog.length - b0;
   console.log('   rows: ' + disc.rows.join(' | ') + '; ' + asked + ' requests; hero: ' + disc.src);
-  check(disc.rows.join('|') === 'Seriale noi pe streaming|Filme noi pe streaming' && disc.focus === 'new' && disc.chips.length === 12 && asked <= 14,
+  check(disc.rows.join('|') === 'Seriale noi pe streaming|Filme noi pe streaming' && disc.focus === 'new' && disc.chips.length === 13 && asked <= 14,
     '"Nou pe streaming": series and films of every service (' + asked + ' requests, details of the big picture included), the focus on the category');
   var st = disc.cards['Stranger Things'] || {}, dune = disc.cards['Dune: Part Two'] || {};
   check(st.prov === 'Netflix' && dune.prov === 'HBO Max' && dune.stick && (disc.cards['Severance'] || {}).prov === 'Apple TV+', 'cards say their service; a title on the stick says "✓ pe stick" (Dune: Part Two)');
@@ -431,6 +440,34 @@ var META = {
   var nfAsked = tmdbLog.slice(b1).filter(function (x) { return /^\/discover/.test(x); }).length;
   check(nf.rows.join('|') === 'Nou pe Netflix|Populare acum pe Netflix' && nf.sel === 'Netflix' && nfAsked === 2, 'Netflix (the focus rested on it): "Nou pe Netflix", "Populare acum pe Netflix" (' + nfAsked + ' new requests, the rest kept)');
   await shot('descopera-netflix');
+  // Apple TV+: from the US catalogue (TMDB has nothing for it in Romania), and it says so
+  var bA = tmdbUrls.length;
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="at"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Apple TV\+/.test(r.textContent); }, null, { timeout: 15000 });
+  await sleep(500);
+  var ap = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .rowname'), function (e) { return e.textContent; }), cards: Array.prototype.map.call(document.querySelectorAll('.disc .card.rec .cap'), function (e) { return e.textContent; }), src: (document.querySelector('#dc-hero .src') || {}).textContent || '' }; });
+  var apple = tmdbUrls.filter(function (u) { return /with_watch_providers=350\b/.test(u); });
+  console.log('   Apple TV+: ' + ap.rows.join(' | ') + ' · ' + ap.cards.join(', ') + ' · ' + ap.src);
+  check(ap.rows[0] === 'Nou pe Apple TV+ (SUA)' && ap.cards.indexOf('Severance') >= 0 && /\(SUA\)/.test(ap.src) && apple.length >= 2 && apple.every(function (u) { return /watch_region=US/.test(u); }) && tmdbUrls.length - bA <= 3,
+    'Apple TV+: "Nou pe Apple TV+ (SUA)" with Severance, every Apple TV+ call in the US catalogue (' + (tmdbUrls.length - bA) + ' new requests, the big picture\'s details included)');
+  await shot('descopera-apple-tv-sua');
+  // "Seriale noi", right after SkyShowtime: new series on our services, new episodes, new series anywhere
+  var bS = tmdbLog.length;
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="series"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'Seriale noi pe streaming'; }, null, { timeout: 15000 });
+  await sleep(500);
+  var sn = await page.evaluate(function () {
+    var chips = Array.prototype.map.call(document.querySelectorAll('.dchip'), function (e) { return e.textContent; });
+    var rows = {}; Array.prototype.forEach.call(document.querySelectorAll('.disc .row-block'), function (b) { rows[b.querySelector('.rowname').textContent] = Array.prototype.map.call(b.querySelectorAll('.card .cap'), function (e) { return e.textContent; }); });
+    return { chips: chips, rows: rows };
+  });
+  console.log('   Seriale noi: ' + JSON.stringify(sn.rows));
+  check(sn.chips.indexOf('Seriale noi') === sn.chips.indexOf('SkyShowtime') + 1 && Object.keys(sn.rows).join('|') === 'Seriale noi pe streaming|Sezoane și episoade noi|Premiere din ultimele două luni' &&
+    sn.rows['Seriale noi pe streaming'].indexOf('1899') >= 0 && sn.rows['Premiere din ultimele două luni'].join() === 'Black Mirror' && sn.rows['Sezoane și episoade noi'].indexOf('Stranger Things') >= 0 && tmdbLog.length - bS <= 2,
+    '"Seriale noi" after SkyShowtime: new on streaming, new episodes, premieres elsewhere (' + (tmdbLog.length - bS) + ' new requests, the rest kept)');
+  await shot('descopera-seriale-noi');
   // "În curând": by date, with the date on the card and the service or the cinema
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);
@@ -452,7 +489,7 @@ var META = {
   var cnt0 = await page.evaluate(function () { return Recs.listCount('demo'); });
   await key('Enter', 1, 600);
   var added = await page.evaluate(function () { var x = Recs.list('demo').filter(function (i) { return i.c.id === 'tmt95396'; })[0]; return { n: Recs.listCount('demo'), from: x && x.from, badge: !!document.querySelector('.card[data-rec="tmt95396"] .inlist'), btn: document.getElementById('dc-add').textContent }; });
-  check(/^Sezonul 3 pe Apple TV\+, din /.test(hsrc) && added.n === cnt0 + 1 && added.from && added.from.t === 'disc' && added.from.name === 'În curând' && added.badge && /Scoate/.test(added.btn),
+  check(/^Sezonul 3 pe Apple TV\+ \(SUA\), din /.test(hsrc) && added.n === cnt0 + 1 && added.from && added.from.t === 'disc' && added.from.name === 'În curând' && added.badge && /Scoate/.test(added.btn),
     '"Adaugă în listă": in the list (from "Descoperă · În curând"), the card says "în listă" (big picture: ' + hsrc + ')');
   // "Mai multe": where it can be watched
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="hb"]')); });
@@ -466,6 +503,11 @@ var META = {
   check(wh.h === 'The Sopranos' && /Cu abonament/.test(wh.where) && /HBO Max/.test(wh.where) && !/Hulu/.test(wh.where) && /JustWatch/.test(wh.attrib), '"Mai multe": "Unde îl vezi" in Romania (' + wh.where + '), JustWatch named');
   await page.evaluate(function () { document.getElementById('toast').classList.add('hidden'); });
   await shot('descopera-mai-multe');
+  await page.evaluate(function () { App.go('rec', { id: 'tmt95396', from: 'discover' }); });
+  await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
+  var whA = await page.evaluate(function () { return (document.querySelector('.rec-detail .where') || {}).textContent || ''; });
+  check(/Cu abonamentApple TV\+ \(SUA\)/.test(whA) && !/Hulu/.test(whA), '"Unde îl vezi" for an Apple TV+ series: "Apple TV+ (SUA)" (' + whA + ')');
+  await key('Escape', 1, 500);
   await page.evaluate(function () { App.go('rec', { id: 'tmm693134', from: 'discover' }); });
   await sleep(1200);
   var onSt = await page.evaluate(function () { return { tag: document.querySelector('.rec-detail .tag').textContent, btn: (document.getElementById('rc-open') || {}).textContent || '', add: !!document.getElementById('rc-list') }; });
