@@ -707,7 +707,7 @@
     /** What the big picture says about the title: "Nou pe Netflix", "Apare în cinema pe 19 decembrie", "Îl ai deja pe stick"… */
     function srcLine(c, d) {
       if (stickOf(c)) return '<span class="src stick">' + Icon.x('check') + ' ' + esc(T.dcSrc_stick) + '</span>';
-      var s = c.dsrc || {}, p = s.p ? provFull(s.p) : '', date = s.date ? D.dayMonth(s.date, LANG, true) : '', text = '', soon = false, last = d && d.lastEp;
+      var s = c.dsrc || {}, p = s.p ? (s.here ? provName(s.p) : provFull(s.p)) : '', date = s.date ? D.dayMonth(s.date, LANG, true) : '', text = '', soon = false, last = d && d.lastEp;
       if (s.t === 'newOn') {
         text = T.dcSrc_newOn.replace('{p}', p);
         if (last && last.s && Date.parse(last.date) <= Date.now() && Date.now() - Date.parse(last.date) < 45 * 864e5) text += ' · ' + T.dcSeasonDate.replace('{s}', last.s).replace('{date}', D.dayMonth(last.date, LANG, true));

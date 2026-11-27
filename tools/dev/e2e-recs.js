@@ -508,6 +508,10 @@ var META = {
   check(order.join('|') === 'Interstellar|Severance|Blade Runner 2049|Stranger Things' && soon[1][2] === 'Apple TV+' && soon[1][3] === 'Sezonul 3' && soon[0][2] === 'În cinema' && !!soon[0][1],
     '"În curând": by date (a film already out and a series without a date left out), dates on the cards, "Sezonul 3" for a new season');
   await shot('descopera-in-curand');
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmt66732"]')); });
+  await sleep(900);
+  var stSrc = await page.evaluate(function () { return document.querySelector('#dc-hero .src').textContent; });
+  check(/pe Netflix/.test(stSrc) && !/SUA/.test(stSrc), '"În curând": a series on Netflix here says plain "Netflix" (' + stSrc + ')');
   // add to "Lista mea" from here: the card says so, the list says where it came from
   await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmt95396"]')); });
   await sleep(900);

@@ -150,14 +150,14 @@ Dacă nu știe din niciuna, butonul nu apare. Marcajele puse de mână au fost s
 
 ### Descoperă (de la 0.3.14)
 
-- În meniu, între **Pentru tine** și **Lista mea**, e **Descoperă**: ce e nou sau popular pe platformele de streaming din România, în cinema și ce urmează să apară. Nu ține cont de profil, e la fel pentru toată lumea.
+- În meniu, între **Pentru tine** și **Lista mea**, e **Descoperă**: ce e nou sau popular pe platformele de streaming (din România, iar Netflix, Apple TV+ și Hulu din SUA), în cinema și ce urmează să apară. Nu ține cont de profil, e la fel pentru toată lumea.
 - Sus sunt categoriile: **Nou pe streaming**, **Netflix**, **Prime Video**, **Disney+**, **Apple TV+**, **HBO Max**, **SkyShowtime**, **Crunchyroll** și **Hulu** (de la 0.3.16), **Seriale noi** (de la 0.3.15), **Populare**, **În cinema**, **În curând**, **Top** și **Perle ascunse**. Alegi una cu OK, sau stai o clipă cu selecția pe ea.
 - **Apple TV+** și **Hulu** nu se vând în România, așa că TMDB nu are titluri pentru ele aici. Pentru ele se folosește catalogul din SUA (Apple TV+ de la 0.3.15, Hulu de la 0.3.16). În numele rândurilor, în imaginea mare și la **Unde îl vezi** scrie „(SUA)” după nume. **Crunchyroll** se vinde în România și folosește catalogul de aici.
-- **Netflix** arată, de la 0.3.16, catalogul din SUA, la cererea familiei: pe cel din România îl știți deja din abonament. Rândurile scriu „Nou pe Netflix (SUA)”. La **Unde îl vezi** scrie simplu „Netflix” când titlul e și pe Netflix în România, și „Netflix (SUA)” când e doar acolo.
+- **Netflix** arată, de la 0.3.16, catalogul din SUA, la cererea familiei: pe cel din România îl știți deja din abonament. Rândurile scriu „Nou pe Netflix (SUA)”. La **Unde îl vezi** și la **În curând** scrie simplu „Netflix” când titlul e și pe Netflix în România, și „Netflix (SUA)” când e doar acolo. Catalogul din SUA e folosit și în **Nou pe streaming**, **Seriale noi** și **În curând**.
 - **Seriale noi** are trei rânduri: seriale apărute în ultimele două luni pe platformele de mai sus (și cele lansate cu tot sezonul deodată), seriale mai vechi cu sezoane sau episoade noi, și alte seriale noi din ultimele două luni, care nu sunt pe platformele de mai sus.
 - Pe fiecare copertă scrie platforma (sau „În cinema”) și, la ce urmează, data. Ce ai deja pe stick are semnul **✓ pe stick** și butonul **Deschide**. Restul le poți pune în **Lista mea** cu **Adaugă în listă**.
 - **Mai multe** arată și **Unde îl vezi** în România: cu abonament, gratuit sau de cumpărat/închiriat (date de la JustWatch, prin TMDB).
-- „Nou pe Netflix (SUA)” înseamnă titluri apărute recent care se găsesc acum pe Netflix în SUA (la celelalte platforme, în România). TMDB nu spune ziua exactă în care un titlu a intrat pe o platformă.
+- „Nou pe Netflix (SUA)” înseamnă titluri apărute recent care se găsesc acum pe Netflix în SUA (la fel Apple TV+ și Hulu; celelalte platforme, în România). TMDB nu spune ziua exactă în care un titlu a intrat pe o platformă.
 - Se încarcă doar categoria pe care o deschizi și se ține minte 12 ore pe televizor. Nimic la pornire și nimic cât rulează un film. Pe internet pleacă doar categoria aleasă.
 - Fără internet vezi ce s-a găsit ultima dată, cu un mesaj care spune asta. Dacă apare o problemă, apasă OK pe categorie ca să încerce din nou.
 - Folosește aceeași cheie TMDB din `tmdb-key.txt`.

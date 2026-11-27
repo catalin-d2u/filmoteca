@@ -94,10 +94,12 @@
   }
   function cinemaNow(ctx) { return req('cin:now', '/movie/now_playing', 'movie', { region: REGION }, ctx.lang); }
   function cinemaSoon(ctx) { return req('cin:soon', '/movie/upcoming', 'movie', { region: REGION }, ctx.lang); }
-  /** Series of our services with an episode in the next two months: one call for Romania, one per other country. */
+  /** Series of our services with an episode in the next two months: one call for Romania, one per other country.
+   *  "soon2": the services of each call changed in 0.3.16 (Netflix went to the US one), so answers kept before are not used. */
+  var SOON = 'soon2:tv';
   function seriesSoon(ctx, region) {
     var all = []; PROVIDERS.forEach(function (p) { if ((p.region || REGION) === region) ((ctx.ids && ctx.ids[p.key]) || p.ids).forEach(function (id) { all.push(id); }); });
-    return req(region === REGION ? 'soon:tv' : 'soon:tv@' + region, '/discover/tv', 'tv', { watch_region: region, with_watch_providers: all.join('|'), with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc',
+    return req(region === REGION ? SOON : SOON + '@' + region, '/discover/tv', 'tv', { watch_region: region, with_watch_providers: all.join('|'), with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc',
       'air_date.gte': addDays(ctx.today, 1), 'air_date.lte': addDays(ctx.today, 60), without_genres: NOT_SHOWS }, ctx.lang);
   }
   function soonCalls(ctx) { return [seriesSoon(ctx, REGION)].concat(ABROAD.map(function (r) { return seriesSoon(ctx, r); })); }
@@ -128,7 +130,7 @@
   /** The series of "În curând" (Romania's and the other countries' answers together), most popular first. */
   function soonSeries(res) {
     var seen = {}, all = [];
-    ['soon:tv'].concat(ABROAD.map(function (r) { return 'soon:tv@' + r; })).forEach(function (id) {
+    [SOON].concat(ABROAD.map(function (r) { return SOON + '@' + r; })).forEach(function (id) {
       (res[id] || []).forEach(function (e) { if (!seen[e.c.id]) { seen[e.c.id] = 1; all.push(e); } });
     });
     return all.sort(function (a, b) { return b.pop - a.pop; });
@@ -152,20 +154,26 @@
   }
   function episode(x) { return x && isDate(x.air_date) ? { date: x.air_date, s: x.season_number || null, e: x.episode_number || null } : null; }
   /** A series' details answer, as "În curând" needs it: {next: {date, s, e}, prov: our service that has it in Romania,
-   *  or one of ours asked about in another country that has it there}. */
+   *  or one of ours asked about in another country that has it there, here: 1 when prov has it in Romania (Netflix,
+   *  asked about in the US, then says plain "Netflix")}. A service sold here comes before Netflix here, then abroad. */
   function parseDetails(d, ids) {
-    var all = (d && d['watch/providers'] && d['watch/providers'].results) || {}, prov = null;
-    ((all[REGION] && all[REGION].flatrate) || []).some(function (x) { var k = keyOf(ids, x.provider_id, x.provider_name); if (k && !BY_KEY[k].region) prov = k; return !!prov; });
-    if (!prov) PROVIDERS.some(function (p) {
+    var all = (d && d['watch/providers'] && d['watch/providers'].results) || {}, prov = null, here = null;
+    var ro = ((all[REGION] && all[REGION].flatrate) || []).map(function (x) { return keyOf(ids, x.provider_id, x.provider_name); }).filter(Boolean);
+    ro.some(function (k) { if (!BY_KEY[k].region) prov = k; return !!prov; });
+    if (!prov && ro.length) prov = ro[0];
+    if (prov) here = 1;
+    else PROVIDERS.some(function (p) {
       return p.region && ((all[p.region] && all[p.region].flatrate) || []).some(function (x) { if (p.ids.indexOf(x.provider_id) >= 0) prov = p.key; return !!prov; });
     });
-    return { next: episode(d && d.next_episode_to_air), prov: prov };
+    var out = { next: episode(d && d.next_episode_to_air), prov: prov };
+    if (here && BY_KEY[prov].region) out.here = 1;
+    return out;
   }
   function copy(c) { var o = {}; for (var k in c) o[k] = c[k]; return o; }
 
   /**
    * The page of a category: {rows: [{name, p, ids}], items: {id: suggestion}}. Each suggestion also has
-   * dsrc ({t: newOn|on|popular|cinema|cinemaOn|episodeOn|top|gem|premiere, p, date, s, e}: what the big picture says
+   * dsrc ({t: newOn|on|popular|cinema|cinemaOn|episodeOn|top|gem|premiere, p, here, date, s, e}: what the big picture says
    * about it), prov (its service, or "cin"), date (a coming date, for the badge) and note (newSeries|newEpisodes|film|{s}).
    * A title shows once on a page. res: {call id: parsed answer}.
    */
@@ -224,7 +232,7 @@
       var series = soonSeries(res).map(function (e) {
         var d = res['tvd:' + e.c.tmdbId], n = d && d.next;
         if (!n || !(n.date > ctx.today)) return null;
-        var src = { t: 'episodeOn', date: n.date, s: n.s, e: n.e }; if (d.prov) src.p = d.prov;
+        var src = { t: 'episodeOn', date: n.date, s: n.s, e: n.e }; if (d.prov) src.p = d.prov; if (d.here) src.here = 1;
         return { e: e, src: src, note: n.e === 1 && n.s ? { s: n.s } : 'newEpisodes' };
       }).filter(Boolean);
       add('soon', null, comingToCinemas().concat(series).sort(function (a, b) { return a.src.date < b.src.date ? -1 : a.src.date > b.src.date ? 1 : b.e.pop - a.e.pop; }));
@@ -261,7 +269,7 @@
     }
     var sub = names([r.flatrate], 5), free = names([r.free, r.ads], 3), buy = names([r.buy, r.rent], 4);
     PROVIDERS.forEach(function (p) {
-      if (!p.region || sub.some(function (x) { return x.key === p.key; })) return;
+      if (!p.region || (r.flatrate || []).some(function (x) { return keyOf(ids, x.provider_id, x.provider_name) === p.key; })) return;
       var there = (all[p.region] && all[p.region].flatrate) || [];
       if (there.some(function (x) { return p.ids.indexOf(x.provider_id) >= 0; })) sub.push({ name: p.name, key: p.key, region: p.region });
     });

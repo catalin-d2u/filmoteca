@@ -67,13 +67,16 @@ test('Apple TV+ (not sold in Romania, so TMDB has nothing for it here): asked in
   var nw = D.plan('new', ctx()).filter(function (r) { return /^new:at/.test(r.id); });
   assert.deepStrictEqual(nw.map(function (r) { return r.query.watch_region; }), ['US', 'US']);
   // "În curând": a second call for the US catalogue; the service of a series found there
-  var soon = D.plan('soon', ctx()), us = soon.filter(function (r) { return r.id === 'soon:tv@US'; })[0], ro = soon.filter(function (r) { return r.id === 'soon:tv'; })[0];
+  var soon = D.plan('soon', ctx()), us = soon.filter(function (r) { return r.id === 'soon2:tv@US'; })[0], ro = soon.filter(function (r) { return r.id === 'soon2:tv'; })[0];
   assert.strictEqual(us.query.watch_region, 'US'); assert.strictEqual(us.query.with_watch_providers, '8|350|15', 'Netflix, Apple TV+ and Hulu');
   assert.ok(ro.query.with_watch_providers.split('|').indexOf('350') < 0 && ro.query.with_watch_providers.split('|').indexOf('8') < 0 && ro.query.watch_region === 'RO');
   var ids = D.providerIds(null);
   assert.strictEqual(D.parseDetails({ 'watch/providers': { results: { RO: {}, US: { flatrate: [{ provider_id: 350, provider_name: 'Apple TV' }] } } } }, ids).prov, 'at');
   assert.strictEqual(D.parseDetails({ 'watch/providers': { results: { RO: { flatrate: [{ provider_id: 1899, provider_name: 'HBO Max' }] }, US: { flatrate: [{ provider_id: 350, provider_name: 'Apple TV' }] } } } }, ids).prov, 'hb', 'Romania first');
-  assert.strictEqual(D.parseDetails({ 'watch/providers': { results: { US: { flatrate: [{ provider_id: 8, provider_name: 'Netflix' }] } } } }, ids).prov, 'nf', 'Netflix: the US catalogue');
+  assert.deepStrictEqual(D.parseDetails({ 'watch/providers': { results: { US: { flatrate: [{ provider_id: 8, provider_name: 'Netflix' }] } } } }, ids), { next: null, prov: 'nf' }, 'Netflix: the US catalogue');
+  var nfHere = { provider_id: 8, provider_name: 'Netflix' }, huUS = { provider_id: 15, provider_name: 'Hulu' };
+  assert.deepStrictEqual(D.parseDetails({ 'watch/providers': { results: { RO: { flatrate: [nfHere] }, US: { flatrate: [huUS] } } } }, ids), { next: null, prov: 'nf', here: 1 }, 'on Netflix here: Netflix, not Hulu in the US');
+  assert.strictEqual(D.parseDetails({ 'watch/providers': { results: { RO: { flatrate: [nfHere, { provider_id: 1899, provider_name: 'HBO Max' }] } } } }, ids).prov, 'hb', 'a service sold here first');
   // "Unde îl vezi": Apple TV+ with the country
   var w = D.where({ results: { RO: { buy: [{ provider_id: 2, provider_name: 'Apple TV' }] }, US: { flatrate: [{ provider_id: 350, provider_name: 'Apple TV' }, { provider_id: 386, provider_name: 'Peacock' }] } } }, ids);
   assert.deepStrictEqual(w.sub, [{ name: 'Apple TV+', key: 'at', region: 'US' }]);
@@ -109,7 +112,7 @@ test('"Seriale noi": new series on our services, older series with new episodes,
 test('"În curând": the Romanian and the US series together, the most popular ten asked about', function () {
   var c = ctx(), many = [];
   for (var i = 0; i < 9; i++) many.push(show(100 + i, 'RO ' + i, '2020-01-01', 50 + i));
-  var res = answers('soon', c, { 'soon:tv': many.concat([show(200, 'On both', '2019-01-01', 10)]), 'soon:tv@US': [show(300, 'Apple only', '2021-01-01', 500), show(200, 'On both', '2019-01-01', 10)] });
+  var res = answers('soon', c, { 'soon2:tv': many.concat([show(200, 'On both', '2019-01-01', 10)]), 'soon2:tv@US': [show(300, 'Apple only', '2021-01-01', 500), show(200, 'On both', '2019-01-01', 10)] });
   var follow = D.followUps('soon', res, c);
   assert.strictEqual(follow.length, 10);
   assert.strictEqual(follow[0].path, '/tv/300', 'the US series by popularity, with the others');
@@ -152,7 +155,7 @@ test('one service: "Nou pe" and "Populare acum pe", a title only once on the pag
 test('"În curând": films coming to cinemas and series with a new episode on a service, by date', function () {
   var c = ctx(), res = answers('soon', c, {
     'cin:soon': [movie(30, 'Avatar: Fire and Ash', '2026-12-19', 300), movie(31, 'Already out', '2026-11-20', 400), movie(32, 'The Bride!', '2027-03-06', 80)],
-    'soon:tv': [show(40, 'Stranger Things', '2016-07-15', 500), show(41, 'The Rookie', '2018-10-16', 90), show(42, 'Nothing known', '2020-01-01', 10)],
+    'soon2:tv@US': [show(40, 'Stranger Things', '2016-07-15', 500)], 'soon2:tv': [show(41, 'The Rookie', '2018-10-16', 90), show(42, 'Nothing known', '2020-01-01', 10)],
     'cin:now': [movie(50, 'Zootopia 2', '2026-11-26', 200)]
   });
   var follow = D.followUps('soon', res, c);
@@ -167,7 +170,7 @@ test('"În curând": films coming to cinemas and series with a new episode on a 
   assert.deepStrictEqual(out.rows[0].ids, ['tmm30', 'tmt40', 'tmt41', 'tmm32'], 'by date; past films and series without a date are left out');
   assert.strictEqual(out.items.tmm30.date, '2026-12-19');
   assert.strictEqual(out.items.tmm30.prov, 'cin');
-  assert.deepStrictEqual(out.items.tmt40.dsrc, { t: 'episodeOn', p: 'nf', date: '2026-12-25', s: 5, e: 5 });
+  assert.deepStrictEqual(out.items.tmt40.dsrc, { t: 'episodeOn', p: 'nf', here: 1, date: '2026-12-25', s: 5, e: 5 }, 'on Netflix here: plain "Netflix"');
   assert.strictEqual(out.items.tmt41.prov, 'hb');
   assert.deepStrictEqual(out.items.tmt41.note, { s: 8 }, 'first episode of a season: "Sezonul 8"');
   assert.strictEqual(out.items.tmt40.note, 'newEpisodes');
@@ -229,4 +232,15 @@ test('Netflix: the US catalogue (the household knows the Romanian one); "Unde î
   assert.deepStrictEqual(D.where({ results: { US: { flatrate: [nf] } } }, ids).sub, [{ name: 'Netflix', key: 'nf', region: 'US' }], 'only in the US: "Netflix (SUA)"');
   assert.deepStrictEqual(D.where({ results: { RO: { flatrate: [nf] }, US: { flatrate: [nf] } } }, ids).sub, [{ name: 'Netflix', key: 'nf' }], 'on Netflix here: plain "Netflix", once');
   assert.deepStrictEqual(D.where({ results: { RO: { flatrate: [nf] } } }, ids).sub, [{ name: 'Netflix', key: 'nf' }]);
+});
+
+test('Netflix from the US in the mixed rows and "Unde îl vezi": a service from here wins, Netflix here is never "(SUA)"', function () {
+  var c = ctx(), res = answers('new', c, { 'new:nf@US:tv': [show(1, 'Both', '2024-01-01', 300), show(2, 'US only', '2024-01-01', 100)], 'new:pv:tv': [show(1, 'Both', '2024-01-01', 300)] });
+  var out = D.rows('new', res, c);
+  assert.deepStrictEqual([out.items.tmt1.prov, out.items.tmt2.prov], ['pv', 'nf']);
+  // Netflix sixth of the Romanian services (only five are shown): still not added again as "Netflix (SUA)"
+  var ro = [119, 337, 1899, 1773, 283].map(function (id, i) { return { provider_id: id, provider_name: 'S' + id, display_priority: i }; }).concat([{ provider_id: 8, provider_name: 'Netflix', display_priority: 9 }]);
+  var w = D.where({ results: { RO: { flatrate: ro }, US: { flatrate: [{ provider_id: 8, provider_name: 'Netflix' }] } } }, D.providerIds(null));
+  assert.strictEqual(w.sub.length, 5);
+  assert.ok(!w.sub.some(function (x) { return x.region; }));
 });
