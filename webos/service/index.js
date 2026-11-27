@@ -8,7 +8,7 @@ var httpx = require('./lib/http');
 var zlib = require('zlib');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.12';
+var VERSION = '0.3.13';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -120,15 +120,18 @@ var handlers = {
   },
 
   /** TMDB, for "Pentru tine": what is like a title the profile watched, and the page of a suggestion. The household's
-   *  own key (HouseholdPlayer/tmdb-key.txt on the stick) comes from the app; only titles and ids go out, never media or
-   *  what anyone watched. Paths outside a short list are refused. Answers {data} (null when TMDB does not know it). */
+   *  own key (HouseholdPlayer/tmdb-key.txt on the stick) comes from the app. Only title names and ids go out (those of
+   *  watched titles too), never media, progress or times. Paths and fields outside a short list are refused.
+   *  Answers {data} (null when TMDB does not know it). */
   tmdb: function (p) {
     var path = String(p.path || ''), key = String(p.key || '').replace(/\s+/g, '');
     if (!core.recs.tmdbPathOk(path)) throw new Error('TMDB path not allowed');
     if (!/^[A-Za-z0-9._-]{20,600}$/.test(key)) { var bad = new Error('no usable TMDB key'); bad.code = 'HH_TMDB_KEY'; throw bad; }
     var q = p.query || {}, parts = [];
     Object.keys(q).forEach(function (k) {
-      if (/^(query|year|first_air_date_year|language|page|append_to_response|external_source|include_adult)$/.test(k) && q[k] !== null && q[k] !== undefined && q[k] !== '') parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(q[k])));
+      if (!/^(query|year|first_air_date_year|language|page|append_to_response|external_source|include_adult)$/.test(k) || q[k] === null || q[k] === undefined || q[k] === '') return;
+      if (k === 'append_to_response' && !/^(credits|aggregate_credits|recommendations)(,(credits|aggregate_credits|recommendations))*$/.test(String(q[k]))) return;
+      parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(q[k])));
     });
     var bearer = key.length > 40;   // the long "API Read Access Token" works as well as the short "API Key"
     if (!bearer) parts.push('api_key=' + encodeURIComponent(key));
@@ -144,7 +147,7 @@ var handlers = {
   },
   /** AniList (no key): the fans' suggestions for one anime (query "recs") or one anime's page (query "details"). */
   anilist: function (p) {
-    var id = num(p.id, 0); if (!(id > 0)) throw new Error('id required');
+    var id = num(p.id, 0); if (!(id > 0) || id % 1 !== 0) throw new Error('id required');
     var query = p.query === 'details' ? core.recs.ANILIST_DETAILS : core.recs.ANILIST_RECS;
     return getJson(process.env.HH_ANILIST_URL || 'https://graphql.anilist.co', JSON.stringify({ query: query, variables: { id: id } }))
       .then(function (o) { return { media: (o && o.data && o.data.Media) || null }; });

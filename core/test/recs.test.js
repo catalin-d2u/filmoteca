@@ -64,7 +64,7 @@ test('seeds: finished and recent titles count most; one episode long ago does no
   var names = s.map(function (x) { return x.name; });
   assert.deepStrictEqual(names.slice(0, 2).sort(), ['Anime', 'Finished film']);
   assert.ok(names.indexOf('Barely started') < 0, 'a film stopped after a few minutes says nothing');
-  assert.ok(names.indexOf('Half film') < names.indexOf('Long series') || names.indexOf('Long series') < 0 || true);
+  assert.ok(names.indexOf('Long series') > 0 && names.indexOf('Half film') < names.indexOf('Long series'), 'a series finished a year ago weighs less than a film half seen this week');
   assert.ok(s.filter(function (x) { return x.name === 'One episode long ago'; })[0].weight < 0.1);
   assert.strictEqual(s.filter(function (x) { return x.name === 'Anime'; })[0].src, 'anilist');
   assert.strictEqual(s.filter(function (x) { return x.name === 'Finished film'; })[0].src, 'tmdb');
@@ -152,7 +152,7 @@ test('stale: after a day, or when what was watched changed', function () {
 
 test('Lista mea: newest change of each title wins on every device; titles that reach the stick leave the list', function () {
   var a = R.listAdd(null, { id: 'tmm1', name: 'Dune', year: 2021, overview: 'x' }, 'Inception', 10);
-  var b = R.listAdd(a, { id: 'tmm2', name: 'The Matrix', year: 1999 }, null, 20);
+  var b = R.listAdd(a, { id: 'tmm2', name: 'The Matrix', year: 1999, type: 'movie' }, null, 20);
   var tv2 = R.listRemove(b, 'tmm1', 'user', 30);              // removed on the other TV
   var phone = R.listAdd(b, { id: 'tmt3', name: 'Fargo', year: 2014 }, null, 25);   // added on the phone meanwhile
   var m = R.mergeItems(tv2, phone);
@@ -160,9 +160,20 @@ test('Lista mea: newest change of each title wins on every device; titles that r
   assert.deepStrictEqual(R.listItems(R.mergeItems(phone, tv2)).map(function (x) { return x.c.name; }), ['Fargo', 'The Matrix'], 'same in either order');
   assert.strictEqual(R.listItems(R.listAdd(m, { id: 'tmm1', name: 'Dune', year: 2021 }, null, 40)).length, 3, 'added again later');
   assert.deepStrictEqual(R.arrived(m, LIB, metaOf).map(function (x) { return x.c.name; }), ['The Matrix'], 'The Matrix (1999) is on the stick now');
-  assert.strictEqual(R.onStick({ name: 'Inception', year: 2010 }, LIB, metaOf).title, 'Inception');
-  assert.strictEqual(R.onStick({ name: 'Bleach', original: 'BLEACH', year: 2004 }, LIB, metaOf).key, LIB.byItem.f1_e.titleKey);
-  assert.strictEqual(R.onStick({ name: 'Dune', year: 2021 }, LIB, metaOf), null);
+  assert.strictEqual(R.onStick({ name: 'Inception', year: 2010, type: 'movie' }, LIB, metaOf).title, 'Inception');
+  assert.strictEqual(R.onStick({ name: 'Inception', year: 2010, type: 'tv' }, LIB, metaOf), null, 'a series of the same name is not the film');
+  assert.strictEqual(R.onStick({ name: 'Bleach', original: 'BLEACH', year: 2004, type: 'anime' }, LIB, metaOf).key, LIB.byItem.f1_e.titleKey);
+  assert.strictEqual(R.onStick({ name: 'Bleach', year: 2004, type: 'anime', format: 'MOVIE' }, LIB, metaOf), null, 'an anime film is not the series on the stick');
+  assert.strictEqual(R.onStick({ name: 'Dune', year: 2021, type: 'movie' }, LIB, metaOf), null);
+  var idx = R.stickIndex(LIB, metaOf);
+  assert.strictEqual(R.onStick({ name: 'The Matrix', year: 1999, type: 'movie' }, null, null, idx).title, 'The Matrix', 'one index for many lookups');
+  // a removed title keeps only a short note; a device whose clock is behind still changes it
+  assert.strictEqual(tv2.items.tmm1.c.overview, undefined); assert.strictEqual(tv2.items.tmm1.c.name, 'Dune');
+  var late = R.listAdd(tv2, { id: 'tmm1', name: 'Dune', year: 2021 }, { t: 'because', name: 'Inception' }, 5);
+  assert.ok(late.items.tmm1.at > 30 && !late.items.tmm1.removed, 'added again with a clock 25 ms behind');
+  assert.deepStrictEqual(late.items.tmm1.from, { t: 'because', name: 'Inception' });
+  var n1 = R.nopeAdd(null, { id: 'tmm9', name: 'Nine' }, 50), n2 = R.nopeAdd(n1, { id: 'tmm9', name: 'Nine' }, 10);
+  assert.strictEqual(n2.items.tmm9.at, 51);
 });
 
 test('TMDB details: director, creators, cast, seasons, similar; only safe paths asked', function () {

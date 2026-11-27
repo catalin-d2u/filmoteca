@@ -110,7 +110,8 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       return { menu: c && c.dataset.menu || null, id: c && c.dataset.id, row: g ? g.dataset.grow : null, on: on && on.dataset.menu, top: sc ? Nav.offset(sc, 'y') : null, home: !!sc }; }); };
     await page.evaluate(function () { Nav.focus(document.getElementById('h-play')); });
     await page.keyboard.press('ArrowUp'); var mUp = await cur();
-    var kinds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-menu]'), function (e) { return e.dataset.menu; }); });
+    var kinds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-menu]'), function (e) { return e.dataset.menu; }); })
+      .then(function (k) { return k.filter(function (m) { return m !== 'foryou' && m !== 'mylist'; }); });   // pages of their own, not rows of the home (see e2e-recs.js)
     var last = kinds[kinds.length - 1];
     for (var mi = 0; mi < 6 && (await cur()).menu !== last; mi++) await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Enter'); await sleep(500); var mRow = await cur();

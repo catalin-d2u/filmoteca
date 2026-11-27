@@ -19,15 +19,18 @@
   function hasShare() { return !!(Data.settings.share && Data.settings.share.host); }
   function coll(pid) { return 'recs/' + pid; }
   function lsKey(pid) { return 'hh.recs.' + pid; }
-  /** Everything kept for a profile on this TV: {seen, list, nope, cache}. */
+  /** Everything kept for a profile on this TV: {seen, list, nope, cache}. The worked-out page (the big part) has its own
+   *  key, so a click on "Adaugă în listă" does not write it again. */
   function local(pid) {
     if (!mem[pid]) {
-      var v = Data.lsGet(lsKey(pid), {});
-      mem[pid] = { seen: v.seen || { items: {} }, list: v.list || { items: {} }, nope: v.nope || { items: {} }, cache: v.cache || null };
+      var v = Data.lsGet(lsKey(pid), {}), c = Data.lsGet(lsKey(pid) + '.cache', null);
+      mem[pid] = { seen: v.seen || { items: {} }, list: v.list || { items: {} }, nope: v.nope || { items: {} }, cache: c || v.cache || null };
+      if (v.cache) { saveLocal(pid); saveCache(pid); }   // kept together before
     }
     return mem[pid];
   }
-  function saveLocal(pid) { Data.lsSet(lsKey(pid), local(pid)); }
+  function saveLocal(pid) { var L = mem[pid]; Data.lsSet(lsKey(pid), { seen: L.seen, list: L.list, nope: L.nope }); }
+  function saveCache(pid) { Data.lsSet(lsKey(pid) + '.cache', mem[pid].cache); }
   function metaOf(k) { return Meta.get(k); }
   function lang() { return window.LANG === 'en' ? 'en-US' : 'ro-RO'; }
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
@@ -42,23 +45,54 @@
     return Data.store.getAll(coll(pid)).then(function (all) {
       loadedFor[pid] = Date.now();
       if (all.seen && all.seen.items) L.seen = { items: R.mergeSeen(all.seen.items, L.seen.items).items };
-      if (all.list) L.list = R.mergeItems(L.list, all.list);
-      if (all.nope) L.nope = R.mergeItems(L.nope, all.nope);
-      if (all.cache && all.cache.at && (!L.cache || all.cache.at > L.cache.at)) L.cache = all.cache;
+      ['list', 'nope'].forEach(function (k) {
+        var mineAhead = ahead(L[k], all[k]);
+        if (all[k]) L[k] = R.mergeItems(L[k], all[k]);
+        // a change of this TV the stick does not have (another TV saved at the same moment): saved again, quietly
+        if (mineAhead) put(pid, k, joinItems(pid, k));
+      });
+      if (all.cache && all.cache.at && (!L.cache || all.cache.at > L.cache.at)) { L.cache = all.cache; saveCache(pid); }
       saveLocal(pid);
       return L;
     }, function (e) { log('warn', 'recommendations: the stick did not answer (' + e.message + ')'); return L; });
   }
-  /** Saves one record: read what is on the stick, join, write (two devices changing the list at once both count). */
-  function put(pid, key, join) {
-    var L = local(pid); saveLocal(pid);
-    if (!hasShare()) return Promise.resolve();
-    return Data.store.get(coll(pid), key).then(function (cur) {
-      var body = join(cur);
-      if (key !== 'cache' && body.items) { L[key] = { items: body.items }; saveLocal(pid); }
-      return Data.store.put(coll(pid), key, body);
-    }).catch(function (e) { log('warn', 'recommendations: ' + key + ' not saved on the stick (' + e.message + ')'); });
+  /** True when this TV's copy holds a change the stick's record does not have. */
+  function ahead(mine, stick) {
+    var a = (mine && mine.items) || {}, b = (stick && stick.items) || {};
+    return Object.keys(a).some(function (id) { return !b[id] || (a[id].at || 0) > (b[id].at || 0); });
   }
+  /** This TV's copy of a record with what was just written to the stick laid over it (nothing changed meanwhile is lost). */
+  function joinLocal(key, mine, written) {
+    if (key === 'seen') return { items: R.mergeSeen(mine && mine.items, written.items).items };
+    return R.mergeItems(mine, written);
+  }
+  var chains = {};
+  /**
+   * Saves one record on the stick: what is there joined with this TV's whole copy (join(cur) builds it when the save
+   * runs). Saves of one record go one at a time, so quick presses on one TV and another TV saving at the same moment
+   * all count: the join is per item, newer change wins. Writes wait while a video plays.
+   */
+  function put(pid, key, join) {
+    var L = local(pid); if (key !== 'cache') saveLocal(pid);
+    if (!hasShare()) return Promise.resolve();
+    var id = pid + '/' + key, p;
+    p = (chains[id] || Promise.resolve()).then(function () { return afterPlayback(); }).then(function () {
+      return Data.store.get(coll(pid), key).then(function (cur) {
+        var body = join(cur);
+        if (key !== 'cache') { L[key] = joinLocal(key, L[key], body); saveLocal(pid); }
+        return Data.store.put(coll(pid), key, body);
+      });
+    }).catch(function (e) { log('warn', 'recommendations: ' + key + ' not saved on the stick (' + e.message + ')'); })
+      .then(function () { if (chains[id] === p) delete chains[id]; });
+    chains[id] = p;
+    return p;
+  }
+  /** Resolves when no video plays (checked every 20 s): the stick is left to the player. */
+  function afterPlayback() {
+    return new Promise(function (resolve) { (function wait() { if (!Player.isOpen()) resolve(); else setTimeout(wait, 20000); })(); });
+  }
+  function joinSeen(pid) { return function (cur) { return { items: R.mergeSeen(cur && cur.items, local(pid).seen.items).items }; }; }
+  function joinItems(pid, key) { return function (cur) { return R.mergeItems(cur, local(pid)[key]); }; }
 
   // ---------- what the profile watched ----------
   var rememberTimer = null;
@@ -75,12 +109,13 @@
     var L = local(pid), fresh = R.history(progress, Data.lib(), metaOf), m = R.mergeSeen(L.seen.items, fresh);
     L.seen = { items: m.items };
     if (!m.changed) return Promise.resolve(false);
-    return put(pid, 'seen', function (cur) { return { items: R.mergeSeen(cur && cur.items, L.seen.items).items }; }).then(function () { return true; });
+    return put(pid, 'seen', joinSeen(pid)).then(function () { return true; });
   }
 
   // ---------- network ----------
   function cancelled() { var e = new Error('cancelled'); e.code = 'HH_CANCELLED'; return e; }
-  /** The TMDB key from the stick (read again each time the page is worked out, so a new file counts at once). */
+  /** The TMDB key from the stick (read again after 5 minutes, so a new file counts soon). Resolves the key, null when
+   *  there is no key file, or false when the stick did not answer. */
   function key() {
     var dev = Data.lsGet('hh.tmdbKey', '');   // tests and demos without a stick
     if (dev) return Promise.resolve(dev);
@@ -89,8 +124,9 @@
     return Luna.svc('shareRead', { cfg: Data.settings.share, path: KEY_FILE, encoding: 'utf8' }, 20000).then(function (r) {
       keyCache = String(r.text || '').replace(/^﻿/, '').replace(/\s+/g, ''); keyReadAt = Date.now(); return keyCache || null;
     }, function (e) {
-      keyReadAt = Date.now(); keyCache = /NOT_FOUND|ENOENT|no such|not exist|550/i.test((e.code || '') + ' ' + e.message) ? '' : keyCache || '';
-      return keyCache || null;
+      if (/NOT_FOUND|ENOENT|no such|not exist|550/i.test((e.code || '') + ' ' + e.message)) { keyCache = ''; keyReadAt = Date.now(); return null; }   // no key file
+      log('warn', 'recommendations: tmdb-key.txt not readable now (' + e.message + ')');
+      return keyCache || false;   // the stick did not answer: the key read before, or "try later" (not "no key")
     });
   }
   function tmdb(k, path, query) { return Luna.svc('tmdb', { key: k, path: path, query: query || {} }, 30000).then(function (r) { return r.data; }); }
@@ -129,7 +165,7 @@
       var L = r[0], k = r[1];
       var m = R.mergeSeen(L.seen.items, R.history(progress, Data.lib(), metaOf)); L.seen = { items: m.items };
       var seenChanged = m.changed, seeds = R.seeds(L.seen.items, now);
-      if (!k) problems.noKey = true;
+      if (k === false) problems.keyUnread = true; else if (!k) problems.noKey = true;
       if (!seeds.length) { problems.noHistory = true; return finish(L, [], seeds, seenChanged); }
       if (onStage) onStage('seeds');
       var badKey = false;
@@ -172,19 +208,20 @@
           // the same order whatever answered first
           results.sort(function (a, b) { return seeds.indexOf(a.seed) - seeds.indexOf(b.seed); });
           if (!results.length && L.cache && L.cache.items && L.cache.items.length) {   // nothing new: the last result stays
-            var keep = {}; for (var f in L.cache) keep[f] = L.cache[f]; keep.problems = problems; return saveSeen().then(function () { return keep; });
+            var keep = {}; for (var f in L.cache) keep[f] = L.cache[f]; keep.problems = problems; saveSeen(); return keep;
           }
           return finish(L, results, seeds, seenChanged);
         });
       });
-      function saveSeen() { return seenChanged ? put(pid, 'seen', function (cur) { return { items: R.mergeSeen(cur && cur.items, L.seen.items).items }; }) : Promise.resolve(); }
+      function saveSeen() { return seenChanged ? put(pid, 'seen', joinSeen(pid)) : Promise.resolve(); }
       function finish(L2, results, sd, changed) {
         seenChanged = changed;
         var ex = R.excluder({ lib: Data.lib(), metaOf: metaOf, seen: L2.seen.items, list: L2.list, nope: L2.nope });
         var ranked = R.rank(results, ex), cache = { at: now, basis: R.basis(sd), lang: window.LANG, items: ranked.map(R.slim), rows: R.rows(ranked, sd), problems: problems };
-        if (problems.noKey || problems.badKey || problems.offline) cache.at = now - R.STALE_MS + 30 * 60000;   // asked again in half an hour, not a day
-        L2.cache = cache; saveLocal(pid);
-        return saveSeen().then(function () { if (results.length) return put(pid, 'cache', function () { return cache; }); }).then(function () { return cache; });
+        if (problems.noKey || problems.badKey || problems.offline || problems.keyUnread) cache.at = now - R.STALE_MS + 30 * 60000;   // asked again in half an hour, not a day
+        L2.cache = cache; saveLocal(pid); saveCache(pid);
+        saveSeen(); if (results.length) put(pid, 'cache', function () { return cache; });   // in the background: the page shows at once
+        return cache;
       }
     }).then(function (c) { if (busyFor === pid) busyFor = null; return c; }, function (e) { if (busyFor === pid) busyFor = null; throw e; });
   }
@@ -214,19 +251,16 @@
   function addToList(pid, c, from) {
     var L = local(pid), now = Date.now(); known[c.id] = c;
     L.list = R.listAdd(L.list, c, from, now);
-    var mine = L.list.items[c.id];
-    return put(pid, 'list', function (cur) { var x = {}; x[c.id] = mine; return R.mergeItems(cur, { items: x }); });
+    return put(pid, 'list', joinItems(pid, 'list'));
   }
   function removeFromList(pid, id, why) {
     var L = local(pid); L.list = R.listRemove(L.list, id, why || 'user', Date.now());
-    var mine = L.list.items[id];
-    return put(pid, 'list', function (cur) { var x = {}; x[id] = mine; return R.mergeItems(cur, { items: x }); });
+    return put(pid, 'list', joinItems(pid, 'list'));
   }
   function nope(pid, c) {
     var L = local(pid); L.nope = R.nopeAdd(L.nope, c, Date.now());
-    var mine = L.nope.items[c.id];
     if (inList(pid, c.id)) removeFromList(pid, c.id, 'nope');
-    return put(pid, 'nope', function (cur) { var x = {}; x[c.id] = mine; return R.mergeItems(cur, { items: x }); });
+    return put(pid, 'nope', joinItems(pid, 'nope'));
   }
   /** Titles of the list that are on the stick now leave it; answers their names (for "A apărut pe stick"). */
   function arrived(pid) {
@@ -266,7 +300,7 @@
 
   window.Recs = {
     load: load, remember: remember, rememberNow: rememberNow, compute: compute, cached: cached, visible: visible,
-    busy: function (pid) { return busyFor === pid; }, cancel: function () { gen++; busyFor = null; },
+    cancel: function () { gen++; busyFor = null; },
     list: listOf, inList: inList, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived,
     details: detailsOf, find: find, local: local, excluder: excluder
   };

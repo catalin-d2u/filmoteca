@@ -130,6 +130,6 @@
     attribution: function (key) { var a = M.attribution(M.usable(byKey[key]), window.LANG), r = window.Meta.rating(key); return a + (r ? (a ? ' · ' : '') + T.imdbNote + M.IMDB_NOTICE : ''); },
     refreshRatings: refreshRatings,
     ensure: ensure, busy: function () { return busy; }, ratingsBusy: function () { return ratingsBusy; }, onChange: function (fn) { listeners.push(fn); },
-    img: img, fallback: fallback, shown: shown
+    img: img, fallback: fallback, shown: shown, isLoaded: function (url) { return !!loaded[url]; }
   };
 })();

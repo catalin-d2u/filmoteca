@@ -22,20 +22,23 @@ test('tmdb: listed paths and fields only, short key as api_key, long token as Be
   var f = await fake(function () { return [200, { results: [{ id: 1 }] }]; });
   process.env.HH_TMDB_URL = f.url;
   try {
-    var r = await H.tmdb({ key: KEY, path: '/movie/27205/recommendations', query: { language: 'ro-RO', page: 1, api_key: 'other', sort_by: 'x', include_adult: false } });
+    var r = await H.tmdb({ key: KEY, path: '/movie/27205/recommendations', query: { language: 'ro-RO', page: 1, api_key: 'other', sort_by: 'x', include_adult: false, append_to_response: 'account_states' } });
     assert.deepStrictEqual(r.data, { results: [{ id: 1 }] });
     var u = new URL(f.seen[0].url, 'http://x');
     assert.strictEqual(u.pathname, '/movie/27205/recommendations');
     assert.strictEqual(u.searchParams.get('api_key'), KEY, 'the household key, not one passed in the query');
     assert.strictEqual(u.searchParams.getAll('api_key').length, 1);
     assert.strictEqual(u.searchParams.get('sort_by'), null, 'fields outside the list are not sent');
+    assert.strictEqual(u.searchParams.get('append_to_response'), null, 'only credits and recommendations may be appended');
+    await H.tmdb({ key: KEY, path: '/tv/1396', query: { append_to_response: 'aggregate_credits,recommendations' } });
+    assert.strictEqual(new URL(f.seen[f.seen.length - 1].url, 'http://x').searchParams.get('append_to_response'), 'aggregate_credits,recommendations');
     assert.strictEqual(u.searchParams.get('language'), 'ro-RO');
     var token = 'eyJhbGciOiJIUzI1NiJ9.' + 'a'.repeat(120) + '.sig_part-1';
     await H.tmdb({ key: token, path: '/search/tv', query: { query: 'Breaking Bad', first_air_date_year: 2008 } });
-    assert.strictEqual(f.seen[1].auth, 'Bearer ' + token);
-    assert.ok(!/api_key/.test(f.seen[1].url));
+    assert.strictEqual(f.seen[2].auth, 'Bearer ' + token);
+    assert.ok(!/api_key/.test(f.seen[2].url));
     await H.tmdb({ key: KEY + '\n', path: '/find/tt0903747', query: { external_source: 'imdb_id' } });
-    assert.ok(/external_source=imdb_id/.test(f.seen[2].url), 'a key read from a file with a line end still works');
+    assert.ok(/external_source=imdb_id/.test(f.seen[3].url), 'a key read from a file with a line end still works');
   } finally { f.close(); delete process.env.HH_TMDB_URL; }
 });
 
@@ -65,8 +68,7 @@ test('tmdb: 401 is a refused key, 404 is "not known", other failures say HTTP wi
     code = 503; r = await respond('tmdb', { key: KEY, path: '/tv/1396' });
     assert.strictEqual(r.returnValue, false); assert.ok(/HTTP 503/.test(r.errorText)); assert.ok(r.errorText.indexOf(KEY) < 0);
   } finally { f.close(); delete process.env.HH_TMDB_URL; }
-  r = await respond('tmdb', { key: KEY, path: '/tv/1396' });   // nobody listening: the key is not in the message either
-  process.env.HH_TMDB_URL = 'http://127.0.0.1:9';
+  process.env.HH_TMDB_URL = 'http://127.0.0.1:9';   // nobody listening: the key is not in the message either
   try { r = await respond('tmdb', { key: KEY, path: '/tv/1396' }); } finally { delete process.env.HH_TMDB_URL; }
   assert.strictEqual(r.returnValue, false); assert.ok(r.errorText.indexOf(KEY) < 0, r.errorText);
 });
@@ -79,6 +81,7 @@ test('anilist: the fans\' suggestions or one anime\'s page, by id only', async f
     assert.deepStrictEqual((await H.anilist({ id: '269', query: 'details' })).media, { id: 269, q: 'details' });
     assert.strictEqual(f.seen[0].method, 'POST');
     await assert.rejects(Promise.resolve().then(function () { return H.anilist({ id: 'x' }); }), /id required/);
+    await assert.rejects(Promise.resolve().then(function () { return H.anilist({ id: 1.5 }); }), /id required/);
     assert.strictEqual(f.seen.length, 2);
   } finally { f.close(); delete process.env.HH_ANILIST_URL; }
 });

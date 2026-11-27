@@ -70,6 +70,10 @@ test('records are tamper-evident (crc)', function () {
   var t = core.store.encode({ a: 1, key: 'k', hlc: 'x' });
   assert.ok(core.store.decode(t));
   assert.strictEqual(core.store.decode(t.replace('"a":1', '"a":2')), null);
+  // a field left undefined is not in the file, and the record still reads back (it used to be taken for a damaged one)
+  var u = core.store.encode({ a: 1, b: undefined, c: [1, undefined], d: { e: undefined, f: 2 }, key: 'k', hlc: 'x' });
+  assert.deepStrictEqual(core.store.decode(u), JSON.parse(u));
+  assert.ok(!/"b"|"e"/.test(u));
 });
 test('profile isolation: progress collections are per profile', function () {
   var share = new MemShare(), v = share.view('x'), st = new core.store.Store(v, '/HP', new core.store.Hlc('tv'));

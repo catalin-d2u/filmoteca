@@ -216,15 +216,25 @@
       });
     };
   }
-  /** Library titles that match a wanted title (for "A apărut pe stick"). */
-  function onStick(c, lib, metaOf) {
-    if (!c || !lib || !lib.titles) return null;
-    var want = [norm(c.name), norm(c.original)].filter(Boolean);
-    var keys = Object.keys(lib.titles);
-    for (var i = 0; i < keys.length; i++) {
-      var t = lib.titles[keys[i]], m = metaOf ? metaOf(t.key) : null, y = (m && m.year) || t.year;
-      var names = [norm(t.title), m && m.name ? norm(m.name) : ''];
-      if (names.some(function (n) { return n && want.indexOf(n) >= 0; }) && (!y || !c.year || Math.abs(y - c.year) <= 1)) return t;
+  /** Films are told apart from series: a film and a series may share a name (an anime film counts as a film). */
+  function isFilm(c) { return c.type === 'movie' || c.format === 'MOVIE'; }
+  /** The library's titles by comparable name, built once for many lookups (the home checks the whole list). */
+  function stickIndex(lib, metaOf) {
+    var idx = {};
+    Object.keys((lib && lib.titles) || {}).forEach(function (k) {
+      var t = lib.titles[k], m = metaOf ? metaOf(t.key) : null, e = { t: t, y: (m && m.year) || t.year || null, film: t.kind === 'movie' };
+      [t.title, m && m.name].forEach(function (n) { var key = norm(n); if (key && (idx[key] = idx[key] || []).indexOf(e) < 0) idx[key].push(e); });
+    });
+    return idx;
+  }
+  /** The library title that is this wanted title (for "A apărut pe stick"), or null. index: from stickIndex (optional). */
+  function onStick(c, lib, metaOf, index) {
+    if (!c) return null;
+    index = index || stickIndex(lib, metaOf);
+    var want = [norm(c.name), norm(c.original)], film = isFilm(c);
+    for (var i = 0; i < want.length; i++) {
+      var hits = want[i] ? index[want[i]] || [] : [];
+      for (var j = 0; j < hits.length; j++) if (hits[j].film === film && (!hits[j].y || !c.year || Math.abs(hits[j].y - c.year) <= 1)) return hits[j].t;
     }
     return null;
   }
@@ -311,11 +321,15 @@
     for (k in ib) if (!items[k] || (ib[k].at || 0) > (items[k].at || 0)) items[k] = ib[k];
     return { items: items };
   }
-  function listAdd(rec, c, from, now) { var it = {}; it[c.id] = { c: slim(c), at: now || Date.now(), from: from || null }; return mergeItems(rec, { items: it }); }
+  /** A change's time: now, but always after the item's last change (a device whose clock is behind still wins). */
+  function nextAt(rec, id, now) { var cur = rec && rec.items && rec.items[id]; return Math.max(now || Date.now(), cur ? (cur.at || 0) + 1 : 0); }
+  /** from: where it was added from, e.g. {t: 'because', name: 'Breaking Bad'} (shown in the app's language). */
+  function listAdd(rec, c, from, now) { var it = {}; it[c.id] = { c: slim(c), at: nextAt(rec, c.id, now), from: from || null }; return mergeItems(rec, { items: it }); }
+  /** Removed items stay as a short note (so another device does not bring them back), without the whole suggestion. */
   function listRemove(rec, id, why, now) {
     var cur = rec && rec.items && rec.items[id]; if (!cur) return rec || { items: {} };
-    var it = {}, x = {}; for (var k in cur) x[k] = cur[k];
-    x.removed = why || 'user'; x.at = Math.max(now || Date.now(), (cur.at || 0) + 1); it[id] = x;
+    var it = {};
+    it[id] = { c: cur.c ? slim({ id: cur.c.id, name: cur.c.name, kind: cur.c.kind }) : null, at: nextAt(rec, id, now), removed: why || 'user' };
     return mergeItems(rec, { items: it });
   }
   /** What the list shows: not removed, newest first. */
@@ -326,9 +340,11 @@
   }
   /** Items that are on the stick now: they leave the list by themselves ("A apărut pe stick"). */
   function arrived(rec, lib, metaOf) {
-    return listItems(rec).filter(function (x) { return !!onStick(x.c, lib, metaOf); });
+    var items = listItems(rec); if (!items.length) return [];
+    var idx = stickIndex(lib, metaOf);
+    return items.filter(function (x) { return !!onStick(x.c, lib, metaOf, idx); });
   }
-  function nopeAdd(rec, c, now) { var it = {}; it[c.id] = { at: now || Date.now(), name: c.name }; return mergeItems(rec, { items: it }); }
+  function nopeAdd(rec, c, now) { var it = {}; it[c.id] = { at: nextAt(rec, c.id, now), name: c.name }; return mergeItems(rec, { items: it }); }
 
   // ---------- queries ----------
   /** AniList: the fans' suggestions for one anime (no key needed). */
@@ -375,7 +391,7 @@
 
   var api = { norm: norm, genreKeys: genreKeys, genreLabel: genreLabel, history: history, mergeSeen: mergeSeen, interest: interest, seeds: seeds,
     needsTmdbLookup: needsTmdbLookup, basis: basis, stale: stale, fromTmdb: fromTmdb, fromAnilist: fromAnilist, pickTmdb: pickTmdb, excluder: excluder,
-    onStick: onStick, rank: rank, rows: rows, slim: slim, mergeItems: mergeItems, listAdd: listAdd, listRemove: listRemove, listItems: listItems,
+    onStick: onStick, stickIndex: stickIndex, rank: rank, rows: rows, slim: slim, mergeItems: mergeItems, listAdd: listAdd, listRemove: listRemove, listItems: listItems,
     arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails,
     ANILIST_RECS: ANILIST_RECS, ANILIST_DETAILS: ANILIST_DETAILS, STALE_MS: STALE_MS, MAX_SEEDS: MAX_SEEDS };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.recs = api; }

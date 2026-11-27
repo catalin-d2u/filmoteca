@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var HH = window.HH, S = Data.settings, screenEl = document.getElementById('screen');
+  var afterPlay = false;   // a video just closed: what was watched is kept for "Pentru tine" sooner
   var stack = [], profile = null, progress = {}, profilesCache = Data.lsGet('hh.profiles', []).filter(function (p) { return p && typeof p.profileId === 'string'; }), homeRedraw = null, scanning = false;
   var COLL = window.Intl && Intl.Collator ? new Intl.Collator(window.LANG === 'en' ? 'en' : 'ro') : { compare: function (a, b) { return a < b ? -1 : a > b ? 1 : 0; } };
 
@@ -195,6 +196,7 @@
         (Data.pendingCount() ? '<div class="muted who-wait">' + T.waiting + '</div>' : '') + '</div>' + note + '</div>';
       bind('[data-pid]', function (el) {
         if (manage) { params.last = el.dataset.pid; go('editProfile', { pid: el.dataset.pid }); return; }
+        Recs.cancel();   // suggestions still being worked out for the profile before
         profile = profileById(el.dataset.pid); progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings(); go('home');
       });
       var b;
@@ -285,6 +287,8 @@
   function runScan(quiet, redraw) {
     var label = function (m) { var b = document.querySelector('#b-scan .lbl'); if (b) b.textContent = m; };   // the screen may be drawn again meanwhile
     var before = Object.keys(Data.lib().byItem).length, sig = libSig();
+    // what the profile watched is kept before the scan forgets files deleted from the stick ("Pentru tine" never suggests them)
+    if (profile) Recs.rememberNow(profile.profileId, progress);
     scanning = true; autoScan = quiet; if (quiet) showBusy(); else label(T.scanning);
     Data.scan(function (m) { if (!quiet) label(m); }).then(function (c) {
       scanning = false; autoScan = false;
@@ -416,7 +420,8 @@
     var pid = profile.profileId;
     Data.progressFor(pid).then(function (p) {   // drawn again only when something changed
       if (!profile || profile.profileId !== pid) return;
-      Recs.remember(pid, p);   // what was watched, with the titles' names, for "Pentru tine" (a while later, never during a video)
+      Recs.remember(pid, p, afterPlay ? 2000 : undefined);   // what was watched, with the titles' names, for "Pentru tine" (soon after a video, else a while later; never during one)
+      afterPlay = false;
       if (sameProgress(progress, p)) return;
       progress = p;
       // a title opened before the stick answered shows the fresh spot too (it kept the one saved on the TV before)
@@ -490,7 +495,21 @@
    * focus and says why it is suggested; "Adaugă în listă" keeps it in "Lista mea" for downloading later. */
   var heroFollow = null;   // the page's handler when a suggestion card gets the focus
   Nav.on('focus', function (el) { if (heroFollow && el.dataset.rec) heroFollow(el.dataset.rec); });
-  function recImg(url, cls) { return url ? '<img class="' + (cls || 'art') + '" src="' + esc(url) + '" data-art="' + esc(url) + '" loading="lazy" alt="" onload="Meta.shown(this)" onerror="this.style.display=\'none\'">' : ''; }
+  /** A TMDB/AniList picture (never on the stick). One already shown is drawn at once: no fade again when the page is redrawn. */
+  function recImg(url, cls) {
+    if (!url) return '';
+    if (Meta.isLoaded(url)) return '<img class="' + (cls || 'art') + ' in" src="' + esc(url) + '" alt="" onerror="this.style.display=\'none\'">';
+    return '<img class="' + (cls || 'art') + '" src="' + esc(url) + '" data-art="' + esc(url) + '" loading="lazy" alt="" onload="Meta.shown(this)" onerror="this.style.display=\'none\'">';
+  }
+  /** The page stays as it is when only its big picture changes (the opening animation is not played again). */
+  function settled() { var el = screenEl.firstElementChild; if (el) el.classList.remove('screen-in', 'screen-back'); }
+  /** Where a title of "Lista mea" was added from, in the TV's language (older records kept the text itself). */
+  function fromText(f) {
+    if (!f) return '';
+    if (typeof f === 'string') return f;
+    return f.t === 'because' ? T.becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T.likeTitle.replace('{name}', f.name) : '';
+  }
+  function becauseOf(c, parent) { return c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; }
   function genreText(keys, n) { return (keys || []).map(function (k) { return HH.recs.genreLabel(k, LANG); }).filter(Boolean).slice(0, n || 2); }
   function kindName(k) { return ({ movie: T.movies, show: T.shows, anime: T.anime })[k] || T.movies; }
   function recCard(c, row, pid) {
@@ -550,7 +569,7 @@
     function setHero(id, d) {
       var c = items[id], el = document.getElementById('fy-hero'); if (!c || !el) return;
       var had = Nav.current(), hadId = had && had.id;
-      heroId = id; el.outerHTML = heroHtml(c, d);
+      heroId = id; settled(); el.outerHTML = heroHtml(c, d);
       if (hadId && /^fy-/.test(hadId)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); }
       if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('fy-hero')) setHero(id, dd); });
     }
@@ -568,7 +587,7 @@
       else {
         var vis = Recs.visible(pid, cache), p = cache.problems || {};
         items = vis.items; rowsOf = vis.rows;
-        var note = p.badKey ? T.recsBadKey : p.offline ? (vis.rows.length ? T.recsOfflineOld : T.recsOffline) : p.noKey ? T.recsNoKey : '';
+        var note = p.badKey ? T.recsBadKey : p.keyUnread ? T.recsKeyUnread : p.offline ? (vis.rows.length ? T.recsOfflineOld : T.recsOffline) : p.noKey ? T.recsNoKey : '';
         if (!vis.rows.length) body = '<div style="height:150px"></div>' + message(p.noHistory ? T.recsNoHistory : note || T.recsNone) + (note && p.noHistory ? message(note) : '');
         else {
           var rem = Nav.remembered('foryou'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
@@ -593,10 +612,11 @@
         var act = el.dataset.act;
         if (act === 'more') { Nav.remember('foryou'); go('rec', { id: c.id, from: 'foryou' }); return; }
         if (act === 'remove') { Recs.removeFromList(pid, c.id); toast(T.removedFromList.replace('{name}', c.name)); setHero(c.id); updateListCount(); return; }
-        if (act === 'add') { Recs.addToList(pid, c, c.because && c.because[0] ? T.becauseYouWatched.replace('{name}', c.because[0]) : null); toast(T.addedToList.replace('{name}', c.name)); }
+        if (act === 'add') { Recs.addToList(pid, c, becauseOf(c)); toast(T.addedToList.replace('{name}', c.name)); }
         else if (act === 'nope') { Recs.nope(pid, c); toast(T.nopeDone.replace('{name}', c.name)); }
         dropCard(c.id); updateListCount();
       };
+      homeEl.onmouseover = function (ev) { var el = ev.target.closest && ev.target.closest('[data-rec]'); if (el && heroFollow && document.body.classList.contains('pointer')) heroFollow(el.dataset.rec); };
       if (cache) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
       if (cache && heroId) laterDetails(items[heroId], function (d) { if (document.getElementById('fy-hero') && heroId) setHero(heroId, d); });
     }
@@ -623,7 +643,11 @@
       if (!onScreen()) return;
       whenQuiet(function () {
         if (!onScreen()) return;
+        if (st.cache && JSON.stringify(st.cache.rows) === JSON.stringify(cache.rows)) {   // worked out again, nothing new: the page stays
+          var label = screenEl.querySelector('.rec-refresh'); if (label) label.parentNode.removeChild(label); return;
+        }
         var cur = Nav.current(), waited = !cur || cur.getAttribute('data-id') === 'm-foryou';   // still on the menu from the placeholder: to the first suggestion
+        if (st.cache) settled();
         Nav.remember('foryou'); draw(cache);
         if (waited) Nav.first(); else Nav.restore('foryou');
       });
@@ -631,6 +655,7 @@
       if (e && e.code === 'HH_CANCELLED') return;
       Diag.log('warn', 'recommendations failed: ' + (e && e.message));
       if (onScreen() && !st.cache) { draw({ items: [], rows: [], problems: { offline: true } }); Nav.first(); }
+      var label = screenEl.querySelector('.rec-refresh'); if (label) label.parentNode.removeChild(label);
     });
   };
 
@@ -646,7 +671,7 @@
       var c = x.c;
       return '<div class="hero rec-hero list-hero' + (c.backdrop ? '' : ' flat') + '" id="ml-hero">' + heroArt(c) + '<div class="info">' +
         '<h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d, true, 2) + '<span class="dot">•</span><span class="muted">' + esc(whenAdded(x.at)) + '</span></div>' +
-        (x.from ? '<div class="chips"><span class="chip">' + T.addedFrom + '<b>' + esc(x.from) + '</b></span></div>' : '') +
+        (fromText(x.from) ? '<div class="chips"><span class="chip">' + T.addedFrom + '<b>' + esc(fromText(x.from)) + '</b></span></div>' : '') +
         '<div class="actions"><span class="btn sec" data-f data-top data-first data-id="ml-more" id="ml-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' +
         '<span class="btn sec" data-f data-top data-id="ml-remove" id="ml-remove" data-act="remove">' + Icon.x('close') + ' ' + T.removeFromList + '</span></div>' +
         '<div class="list-hint">' + esc(T.listHint.replace('{kind}', kindName(c.kind))) + '</div></div></div>';
@@ -654,7 +679,7 @@
     function setHero(id, d) {
       var x = items[id], el = document.getElementById('ml-hero'); if (!x || !el) return;
       var had = Nav.current(), hadId = had && had.id;
-      heroId = id; el.outerHTML = heroHtml(x, d);
+      heroId = id; settled(); el.outerHTML = heroHtml(x, d);
       if (hadId && /^ml-/.test(hadId)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); }
       if (!d) laterDetails(x.c, function (dd) { if (heroId === id && document.getElementById('ml-hero')) setHero(id, dd); });
     }
@@ -691,18 +716,25 @@
           Nav.forget('mylist'); draw(); Nav.first();
         }
       };
+      homeEl.onmouseover = function (ev) { var el = ev.target.closest && ev.target.closest('[data-rec]'); if (el && heroFollow && document.body.classList.contains('pointer')) heroFollow(el.dataset.rec); };
       if (list.length) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
       if (heroId && items[heroId]) laterDetails(items[heroId].c, function (d) { if (document.getElementById('ml-hero') && heroId) setHero(heroId, d); });
     }
+    function sig() { return Recs.list(pid).map(function (x) { return x.c.id + '@' + x.at; }).join(','); }
     draw();
-    // the list as the stick has it (another TV or the phone may have changed it)
-    Recs.load(pid).then(function () { if (stack[stack.length - 1] === here && !Player.isOpen()) whenQuiet(function () { if (stack[stack.length - 1] !== here || Player.isOpen()) return; Nav.remember('mylist'); draw(); Nav.restore('mylist'); updateListCount(); }); });
+    // the list as the stick has it (another TV or the phone may have changed it): drawn again only if it did
+    var before = sig();
+    Recs.load(pid).then(function () {
+      if (stack[stack.length - 1] !== here || Player.isOpen() || sig() === before) return;
+      whenQuiet(function () { if (stack[stack.length - 1] !== here || Player.isOpen()) return; settled(); Nav.remember('mylist'); draw(); Nav.restore('mylist'); updateListCount(); });
+    });
   };
 
   /* A suggestion's page ("Mai multe"): what TMDB/AniList know about it, and titles like it. */
   SCREENS.rec = function (params) {
     if (!profile) return back();
     var pid = profile.profileId, c = Recs.find(pid, params.id), here = stack[stack.length - 1];
+    heroFollow = null;
     if (!c) return back();
     function draw(d, failed) {
       var x = d || c, inL = Recs.inList(pid, c.id), img = x.backdrop || x.poster, lines = [];
@@ -730,7 +762,7 @@
       screenEl.innerHTML = html;
       document.getElementById('rc-list').onclick = function () {
         if (Recs.inList(pid, c.id)) { Recs.removeFromList(pid, c.id); toast(T.removedFromList.replace('{name}', c.name)); }
-        else { Recs.addToList(pid, c, c.because && c.because[0] ? T.becauseYouWatched.replace('{name}', c.because[0]) : params.parent ? T.likeTitle.replace('{name}', params.parent) : T.forYou); toast(T.addedToList.replace('{name}', c.name)); }
+        else { Recs.addToList(pid, c, becauseOf(c, params.parent)); toast(T.addedToList.replace('{name}', c.name)); }
         Nav.remember('rec'); draw(d, failed); Nav.restore('rec');
       };
       document.getElementById('rc-nope').onclick = function () { Recs.nope(pid, c); toast(T.nopeDone.replace('{name}', c.name)); back(); };
@@ -821,10 +853,13 @@
   /** Draws the current screen again with fresh progress, keeping the focus where it was. */
   function refresh() {
     var top = stack[stack.length - 1]; if (!top || Player.isOpen()) return;
+    afterPlay = true;
     if (top.name === 'home') { Nav.remember('home'); render(true); return; }   // home reads the progress itself
     if (top.name !== 'detail' || !profile) return;
     // the episode list shows what was just watched (it used to keep the old marks until the profile was opened again)
-    Data.progressFor(profile.profileId).then(function (p) {
+    var pid = profile.profileId;
+    Data.progressFor(pid).then(function (p) {
+      if (profile && profile.profileId === pid) { Recs.remember(pid, p, 2000); afterPlay = false; }   // the title just watched, for "Pentru tine"
       if (stack[stack.length - 1] !== top || Player.isOpen() || sameProgress(progress, p)) return;
       progress = p; Nav.remember('detail'); render(true);
     });

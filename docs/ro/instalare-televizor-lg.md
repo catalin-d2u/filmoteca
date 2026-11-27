@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.12_all.ipk`.
+`com.household.player_0.3.13_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.12_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.13_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.12_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.13_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.11 la 0.3.12): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.12 la 0.3.13): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -138,6 +138,15 @@ Posterele apar singure în câteva secunde. Dacă iPhone-ul a găsit deja imagin
 2. Pentru anime, din **AniSkip**, o bază de date gratuită făcută de utilizatori. Televizorul întreabă o dată pentru toate episodele din bibliotecă, nu când pornești un episod, deci nu află ce te uiți.
 
 Dacă nu știe din niciuna, butonul nu apare. Marcajele puse de mână au fost scoase (de la 0.3.2), pe televizoare și pe iPhone/iPad.
+
+### Pentru tine și Lista mea (de la 0.3.13)
+
+- În meniul de sus sunt acum și **Pentru tine** și **Lista mea**. Fiecare profil are recomandările și lista lui.
+- **Pentru tine** recomandă doar titluri care **nu sunt pe stick**, pe baza a ce s-a văzut pe profilul acela: filme, seriale și anime. Rândurile sunt „Pentru că ai văzut …”, apoi filme, seriale și anime pe gustul tău. Nu recomandă niciodată ce ai văzut deja, nici după ce ai șters fișierele de pe stick.
+- Imaginea mare de sus arată titlul pe care stai cu selecția și **de ce** e recomandat. Butoanele: **Adaugă în listă**, **Mai multe** (pagina titlului: descriere, regie, actori, sezoane, titluri asemănătoare) și **Nu mă interesează** (nu ți-l mai recomandă).
+- **Lista mea** ține ce ți-a plăcut din recomandări, ca să le descarci mai târziu, cu numărul lor lângă nume în meniu. Când pui pe stick un titlu din listă, iese singur din ea și apare un mesaj „A apărut pe stick: …”.
+- Nu se calculează nimic la pornirea aplicației și nimic cât rulează un film. Recomandările se pregătesc doar când deschizi **Pentru tine** (prima dată vezi „Caut recomandări pentru tine…” câteva secunde), apoi se țin minte pe stick și se refac singure după o zi sau după ce te mai uiți la ceva.
+- Pentru filme și seriale e nevoie de cheia gratuită **TMDB** („API Key”, cea scurtă), pusă în fișierul `tmdb-key.txt` din folderul `HouseholdPlayer` de pe stick. Pentru anime nu trebuie nicio cheie (vin de la AniList). Pe internet pleacă doar numele titlurilor (ale celor văzute și ale celor recomandate), nu fișierele, progresul sau orele la care te uiți.
 
 ---
 
