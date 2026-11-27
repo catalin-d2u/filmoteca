@@ -76,7 +76,7 @@ function result(x, en) {
 function details(type, x, lang, append) {
   var r = result(x, lang === 'en-US');
   if (/translations/.test(append || '')) r.translations = { translations: [{ iso_639_1: 'en', data: { overview: enText(x) } }, { iso_639_1: 'ro', iso_3166_1: 'RO', data: { title: x.title || '', name: x.name || '', overview: x.overview || '' } }] };
-  if (/watch\/providers/.test(append || '')) r['watch/providers'] = { results: { US: x.whereUS || { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] }, RO: x.where || {} } };
+  if (/watch\/providers/.test(append || '')) r['watch/providers'] = { results: { US: x.whereUS || { flatrate: [{ provider_id: 386, provider_name: 'Peacock' }] }, RO: x.where || {} } };
   if (x.next) r.next_episode_to_air = x.next;
   r.genres = x.genre_ids.map(function (g) { return { id: g, name: G[g] || 'Gen ' + g }; }); delete r.genre_ids;
   var recIds = REC[type + '/' + x.id] || (type === 'movie' ? MOVIES : SHOWS).filter(function (y) { return y.id !== x.id && y.genre_ids.some(function (g) { return x.genre_ids.indexOf(g) >= 0; }); }).map(function (y) { return y.id; });
@@ -98,11 +98,11 @@ function details(type, x, lang, append) {
 function day(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 var SERVICES = [{ provider_id: 8, provider_name: 'Netflix' }, { provider_id: 119, provider_name: 'Amazon Prime Video' }, { provider_id: 337, provider_name: 'Disney Plus' },
   { provider_id: 350, provider_name: 'Apple TV Plus' }, { provider_id: 1899, provider_name: 'HBO Max' }, { provider_id: 1773, provider_name: 'SkyShowtime' }, { provider_id: 2, provider_name: 'Apple TV' },
-  { provider_id: 283, provider_name: 'Crunchyroll' }, { provider_id: 11, provider_name: 'MUBI' }];
+  { provider_id: 283, provider_name: 'Crunchyroll' }, { provider_id: 15, provider_name: 'Hulu' }];
 var ON = { 8: { tv: [66732, 90669, 69740], movie: [45612] }, 119: { tv: [54344], movie: [59967] }, 337: { tv: [], movie: [329865] }, 350: { tv: [95396], movie: [] },
-  1899: { tv: [1398, 1438, 46648], movie: [693134] }, 1773: { tv: [60622], movie: [] }, 283: { tv: [31910], movie: [] }, 11: { tv: [], movie: [77] } };
+  1899: { tv: [1398, 1438, 46648], movie: [693134] }, 1773: { tv: [60622], movie: [] }, 283: { tv: [31910], movie: [] }, 15: { tv: [60574], movie: [] } };
 function where(sub, buy) { return { flatrate: sub.map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }), buy: (buy || []).map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }) }; }
-var REGION_OF = { 350: 'US' };   // Apple TV+ is not sold in Romania: TMDB has it only in other countries' catalogues
+var REGION_OF = { 350: 'US', 15: 'US' };   // Apple TV+ and Hulu are not sold in Romania: TMDB has them only in other countries' catalogues
 Object.keys(ON).forEach(function (pid) { ['tv', 'movie'].forEach(function (t) { ON[pid][t].forEach(function (id) {
   var x = byId(t, id), w = where([+pid], t === 'movie' ? [2] : []);
   if (REGION_OF[pid]) { x.whereUS = w; x.where = {}; } else x.where = w;
@@ -466,9 +466,9 @@ var META = {
     return { chips: chips, rows: rows };
   });
   console.log('   Seriale noi: ' + JSON.stringify(sn.rows));
-  check(sn.chips.indexOf('Crunchyroll') === sn.chips.indexOf('SkyShowtime') + 1 && sn.chips.indexOf('MUBI') === sn.chips.indexOf('Crunchyroll') + 1 && sn.chips.indexOf('Seriale noi') === sn.chips.indexOf('MUBI') + 1 && Object.keys(sn.rows).join('|') === 'Seriale apărute de curând pe streaming|Sezoane și episoade noi|Alte seriale noi, din ultimele două luni' &&
+  check(sn.chips.indexOf('Crunchyroll') === sn.chips.indexOf('SkyShowtime') + 1 && sn.chips.indexOf('Hulu') === sn.chips.indexOf('Crunchyroll') + 1 && sn.chips.indexOf('Seriale noi') === sn.chips.indexOf('Hulu') + 1 && Object.keys(sn.rows).join('|') === 'Seriale apărute de curând pe streaming|Sezoane și episoade noi|Alte seriale noi, din ultimele două luni' &&
     sn.rows['Seriale apărute de curând pe streaming'].indexOf('1899') >= 0 && sn.rows['Alte seriale noi, din ultimele două luni'].join() === 'Black Mirror' && sn.rows['Sezoane și episoade noi'].indexOf('Stranger Things') >= 0 && tmdbLog.length - bS <= 10,
-    '"Seriale noi" right after the services (SkyShowtime, Crunchyroll, MUBI): just released on streaming, new episodes, other new series (' + (tmdbLog.length - bS) + ' new requests, the new-episode answers kept)');
+    '"Seriale noi" right after the services (SkyShowtime, Crunchyroll, Hulu): just released on streaming, new episodes, other new series (' + (tmdbLog.length - bS) + ' new requests, the new-episode answers kept)');
   await shot('descopera-seriale-noi');
   // Crunchyroll: Romania's catalogue, anime
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="cr"]')); });
@@ -480,6 +480,16 @@ var META = {
   check(crn.row === 'Nou pe Crunchyroll' && crn.card === 'Naruto Shippūden' && crn.prov === 'Crunchyroll' && crCalls.length >= 2 && crCalls.every(function (u) { return /watch_region=RO/.test(u); }),
     'Crunchyroll: "Nou pe Crunchyroll" from Romania\'s catalogue (' + JSON.stringify(crn) + ')');
   await shot('descopera-crunchyroll');
+  // Hulu: from the US catalogue, like Apple TV+
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="hu"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Hulu/.test(r.textContent); }, null, { timeout: 15000 });
+  await sleep(500);
+  var hun = await page.evaluate(function () { return { row: document.querySelector('.disc .rowname').textContent, card: (document.querySelector('.disc .card.rec .cap') || {}).textContent, prov: (document.querySelector('.disc .card.rec .prov') || {}).textContent }; });
+  var huCalls = tmdbUrls.filter(function (u) { return /with_watch_providers=15\b/.test(u); });
+  check(hun.row === 'Nou pe Hulu (SUA)' && hun.card === 'Peaky Blinders' && hun.prov === 'Hulu' && huCalls.length >= 2 && huCalls.every(function (u) { return /watch_region=US/.test(u); }),
+    'Hulu: "Nou pe Hulu (SUA)" from the US catalogue (' + JSON.stringify(hun) + ')');
+  await shot('descopera-hulu-sua');
   // "În curând": by date, with the date on the card and the service or the cinema
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);
@@ -512,13 +522,13 @@ var META = {
   await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
   await sleep(600);
   var wh = await page.evaluate(function () { return { where: (document.querySelector('.rec-detail .where') || {}).textContent || '', attrib: document.querySelector('.rec-detail .attrib').textContent, h: document.querySelector('.rec-detail h1').textContent }; });
-  check(wh.h === 'The Sopranos' && /Cu abonament/.test(wh.where) && /HBO Max/.test(wh.where) && !/Hulu/.test(wh.where) && /JustWatch/.test(wh.attrib), '"Mai multe": "Unde îl vezi" in Romania (' + wh.where + '), JustWatch named');
+  check(wh.h === 'The Sopranos' && /Cu abonament/.test(wh.where) && /HBO Max/.test(wh.where) && !/Peacock/.test(wh.where) && /JustWatch/.test(wh.attrib), '"Mai multe": "Unde îl vezi" in Romania (' + wh.where + '), JustWatch named');
   await page.evaluate(function () { document.getElementById('toast').classList.add('hidden'); });
   await shot('descopera-mai-multe');
   await page.evaluate(function () { App.go('rec', { id: 'tmt95396', from: 'discover' }); });
   await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
   var whA = await page.evaluate(function () { return (document.querySelector('.rec-detail .where') || {}).textContent || ''; });
-  check(/Cu abonamentApple TV\+ \(SUA\)/.test(whA) && !/Hulu/.test(whA), '"Unde îl vezi" for an Apple TV+ series: "Apple TV+ (SUA)" (' + whA + ')');
+  check(/Cu abonamentApple TV\+ \(SUA\)/.test(whA) && !/Peacock/.test(whA), '"Unde îl vezi" for an Apple TV+ series: "Apple TV+ (SUA)" (' + whA + ')');
   await key('Escape', 1, 500);
   await page.evaluate(function () { App.go('rec', { id: 'tmm693134', from: 'discover' }); });
   await sleep(1200);

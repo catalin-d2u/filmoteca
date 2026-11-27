@@ -14,7 +14,7 @@ function answers(chip, c, byId) {
 
 test('categories: every chip has a plan, and only TMDB paths the service lets through', function () {
   var recs = require('../src/recs.js');
-  assert.deepStrictEqual(D.CHIPS, ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'mu', 'series', 'pop', 'cin', 'soon', 'top', 'gems']);
+  assert.deepStrictEqual(D.CHIPS, ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'cin', 'soon', 'top', 'gems']);
   D.CHIPS.forEach(function (k) {
     var reqs = D.plan(k, ctx());
     assert.ok(reqs.length >= 2, k);
@@ -44,10 +44,11 @@ test('"new on" a service: films of the last half year and series with episodes i
   var ids = D.providerIds([{ provider_id: 1899, provider_name: 'Max' }, { provider_id: 9999, provider_name: 'HBO Max' }, { provider_id: 2, provider_name: 'Apple TV' }, { provider_id: 350, provider_name: 'Apple TV Plus' }]);
   assert.deepStrictEqual(ids.hb.sort(function (a, b) { return a - b; }), [384, 1899, 9999]);
   assert.deepStrictEqual(ids.at, [350], 'the Apple TV store is not the Apple TV+ service');
-  // Crunchyroll and MUBI: sold in Romania, asked about in Romania's catalogue
+  // Crunchyroll: sold in Romania, asked about in Romania's catalogue; Hulu: the US one
   var cr = D.plan('cr', ctx({ ids: D.providerIds([{ provider_id: 1968, provider_name: 'Crunchyroll' }, { provider_id: 2000, provider_name: 'Crunchyroll Amazon Channel' }]) }));
   assert.deepStrictEqual([cr[0].id, cr[0].query.watch_region, cr[0].query.with_watch_providers], ['new:cr:tv', 'RO', '283|1968']);
-  assert.deepStrictEqual([D.plan('mu', ctx())[1].id, D.plan('mu', ctx())[1].query.with_watch_providers], ['new:mu:movie', '11']);
+  var hu = D.plan('hu', ctx({ ids: D.providerIds([{ provider_id: 999, provider_name: 'Hulu' }]) }));
+  assert.deepStrictEqual([hu[0].id, hu[0].query.watch_region, hu[0].query.with_watch_providers], ['new:hu@US:tv', 'US', '15']);
   assert.strictEqual(D.provider('cr').name, 'Crunchyroll');
   assert.strictEqual(D.plan('hb', ctx({ ids: ids }))[0].query.with_watch_providers, ids.hb.join('|'));
   assert.deepStrictEqual(D.keepProviders([{ provider_id: 8, provider_name: 'Netflix', logo_path: '/x' }, { provider_id: 3, provider_name: 'Google Play Movies' }]), [{ provider_id: 8, provider_name: 'Netflix' }]);
@@ -63,17 +64,18 @@ test('Apple TV+ (not sold in Romania, so TMDB has nothing for it here): asked in
   assert.deepStrictEqual(nw.map(function (r) { return r.query.watch_region; }), ['US', 'US']);
   // "În curând": a second call for the US catalogue; the service of a series found there
   var soon = D.plan('soon', ctx()), us = soon.filter(function (r) { return r.id === 'soon:tv@US'; })[0], ro = soon.filter(function (r) { return r.id === 'soon:tv'; })[0];
-  assert.strictEqual(us.query.watch_region, 'US'); assert.strictEqual(us.query.with_watch_providers, '350');
+  assert.strictEqual(us.query.watch_region, 'US'); assert.strictEqual(us.query.with_watch_providers, '350|15', 'Apple TV+ and Hulu');
   assert.ok(ro.query.with_watch_providers.split('|').indexOf('350') < 0 && ro.query.watch_region === 'RO');
   var ids = D.providerIds(null);
   assert.strictEqual(D.parseDetails({ 'watch/providers': { results: { RO: {}, US: { flatrate: [{ provider_id: 350, provider_name: 'Apple TV' }] } } } }, ids).prov, 'at');
   assert.strictEqual(D.parseDetails({ 'watch/providers': { results: { RO: { flatrate: [{ provider_id: 8, provider_name: 'Netflix' }] }, US: { flatrate: [{ provider_id: 350, provider_name: 'Apple TV' }] } } } }, ids).prov, 'nf', 'Romania first');
   assert.strictEqual(D.parseDetails({ 'watch/providers': { results: { US: { flatrate: [{ provider_id: 8, provider_name: 'Netflix' }] } } } }, ids).prov, null, 'Netflix in the US is not Netflix here');
   // "Unde îl vezi": Apple TV+ with the country
-  var w = D.where({ results: { RO: { buy: [{ provider_id: 2, provider_name: 'Apple TV' }] }, US: { flatrate: [{ provider_id: 350, provider_name: 'Apple TV' }, { provider_id: 15, provider_name: 'Hulu' }] } } }, ids);
+  var w = D.where({ results: { RO: { buy: [{ provider_id: 2, provider_name: 'Apple TV' }] }, US: { flatrate: [{ provider_id: 350, provider_name: 'Apple TV' }, { provider_id: 386, provider_name: 'Peacock' }] } } }, ids);
   assert.deepStrictEqual(w.sub, [{ name: 'Apple TV+', key: 'at', region: 'US' }]);
   assert.deepStrictEqual(w.buy.map(function (x) { return x.name; }), ['Apple TV']);
-  assert.strictEqual(D.where({ results: { US: { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] } } }, ids), null, 'other US services are not listed');
+  assert.strictEqual(D.where({ results: { US: { flatrate: [{ provider_id: 386, provider_name: 'Peacock' }] } } }, ids), null, 'other US services are not listed');
+  assert.deepStrictEqual(D.where({ results: { US: { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] } } }, ids).sub, [{ name: 'Hulu', key: 'hu', region: 'US' }]);
 });
 
 test('"Seriale noi": new series on our services, older series with new episodes, then new series shown anywhere', function () {
@@ -190,7 +192,7 @@ test('anime from TMDB lists are kept as anime; adult titles never', function () 
 });
 
 test('where to watch in Romania: subscription, free, then buy or rent, with the services\' usual names', function () {
-  var w = D.where({ results: { US: { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] }, RO: {
+  var w = D.where({ results: { US: { flatrate: [{ provider_id: 386, provider_name: 'Peacock' }] }, RO: {
     flatrate: [{ provider_id: 350, provider_name: 'Apple TV Plus', display_priority: 3 }, { provider_id: 8, provider_name: 'Netflix', display_priority: 1 }],
     buy: [{ provider_id: 2, provider_name: 'Apple TV', display_priority: 2 }, { provider_id: 3, provider_name: 'Google Play Movies', display_priority: 4 }],
     rent: [{ provider_id: 2, provider_name: 'Apple TV', display_priority: 2 }]

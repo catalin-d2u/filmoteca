@@ -10,7 +10,7 @@
 
   /** The services with a chip. ids: TMDB's ids when this was written; the provider list TMDB gives for Romania adds the
    *  ids it names under the same name, so a service TMDB renames or numbers anew still answers. region: a service not
-   *  sold in Romania is asked about in that country's catalogue instead (Apple TV+: TMDB has nothing for it here). */
+   *  sold in Romania is asked about in that country's catalogue instead (Apple TV+, Hulu: TMDB has nothing for them here). */
   var PROVIDERS = [
     { key: 'nf', name: 'Netflix', color: '#e50914', re: /^netflix$/i, ids: [8] },
     { key: 'pv', name: 'Prime Video', color: '#1ea4ff', re: /^(amazon )?prime video$/i, ids: [119] },
@@ -19,13 +19,13 @@
     { key: 'hb', name: 'HBO Max', color: '#7b3ff2', re: /^(hbo max|max)$/i, ids: [1899, 384] },
     { key: 'sk', name: 'SkyShowtime', color: '#11b3a6', re: /^sky ?showtime$/i, ids: [1773] },
     { key: 'cr', name: 'Crunchyroll', color: '#f47521', re: /^crunchyroll$/i, ids: [283] },
-    { key: 'mu', name: 'MUBI', color: '#e8e8e8', re: /^mubi$/i, ids: [11] }
+    { key: 'hu', name: 'Hulu', color: '#1ce783', re: /^hulu$/i, ids: [15], region: 'US' }
   ];
   var BY_KEY = {}; PROVIDERS.forEach(function (p) { BY_KEY[p.key] = p; });
   /** Romania's services first: a title found on one of them and also abroad is shown with the one from here. */
   var HERE_FIRST = PROVIDERS.filter(function (p) { return !p.region; }).concat(PROVIDERS.filter(function (p) { return !!p.region; }));
   var CINEMA = { key: 'cin', color: '#f5b544' };
-  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'mu', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
+  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
   var NOT_SHOWS = '10763|10764|10766|10767';   // news, reality, soap, talk: not what "a new series on Netflix" means
   var SOON_DETAILS = 10;                         // series in "În curând" whose next episode date is asked (one call each)
   var PREMIERE_DAYS = 60;                        // a series first shown this many days ago or less is a new series
