@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.15_all.ipk`.
+`com.household.player_0.3.16_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.15_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.16_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.15_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.16_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.14 la 0.3.15): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.15 la 0.3.16): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -151,7 +151,7 @@ Dacă nu știe din niciuna, butonul nu apare. Marcajele puse de mână au fost s
 ### Descoperă (de la 0.3.14)
 
 - În meniu, între **Pentru tine** și **Lista mea**, e **Descoperă**: ce e nou sau popular pe platformele de streaming din România, în cinema și ce urmează să apară. Nu ține cont de profil, e la fel pentru toată lumea.
-- Sus sunt categoriile: **Nou pe streaming**, **Netflix**, **Prime Video**, **Disney+**, **Apple TV+**, **HBO Max**, **SkyShowtime**, **Seriale noi** (de la 0.3.15), **Populare**, **În cinema**, **În curând**, **Top** și **Perle ascunse**. Alegi una cu OK, sau stai o clipă cu selecția pe ea.
+- Sus sunt categoriile: **Nou pe streaming**, **Netflix**, **Prime Video**, **Disney+**, **Apple TV+**, **HBO Max**, **SkyShowtime**, **Crunchyroll** și **MUBI** (de la 0.3.16), **Seriale noi** (de la 0.3.15), **Populare**, **În cinema**, **În curând**, **Top** și **Perle ascunse**. Alegi una cu OK, sau stai o clipă cu selecția pe ea.
 - **Apple TV+** nu se vinde în România, așa că TMDB nu are titluri pentru el aici. De la 0.3.15, pentru Apple TV+ se folosește catalogul din SUA. În numele rândurilor, în imaginea mare și la **Unde îl vezi** scrie „Apple TV+ (SUA)”.
 - **Seriale noi** are trei rânduri: seriale apărute în ultimele două luni pe platformele de mai sus (și cele lansate cu tot sezonul deodată), seriale mai vechi cu sezoane sau episoade noi, și alte seriale noi din ultimele două luni, care nu sunt pe platformele de mai sus.
 - Pe fiecare copertă scrie platforma (sau „În cinema”) și, la ce urmează, data. Ce ai deja pe stick are semnul **✓ pe stick** și butonul **Deschide**. Restul le poți pune în **Lista mea** cu **Adaugă în listă**.

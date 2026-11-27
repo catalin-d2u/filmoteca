@@ -55,7 +55,8 @@ var SHOWS = [
   T(42009, 'Black Mirror', 2011, [10765, 18, 53], 8.3, 'Povești de sine stătătoare despre partea întunecată a tehnologiei.', { seasons: [3, 3, 6, 6, 3, 5, 6], status: 'Returning Series', creators: ['Charlie Brooker'], cast: ['Bryce Dallas Howard', 'Jesse Plemons'] }),
   T(54344, 'The Leftovers', 2014, [18, 9648, 10765], 7.9, 'Trei ani după ce 2% din oameni au dispărut fără urmă, cei rămași încearcă să-și continue viața.', { seasons: [10, 10, 8], status: 'Ended', creators: ['Damon Lindelof', 'Tom Perrotta'], cast: ['Justin Theroux', 'Carrie Coon'] }),
   T(62560, 'Mr. Robot', 2015, [80, 18, 9648], 8.5, 'Un programator anxios e recrutat de un hacker misterios ca să distrugă cea mai mare firmă din lume.', { seasons: [10, 12, 10, 13], status: 'Ended', creators: ['Sam Esmail'], cast: ['Rami Malek', 'Christian Slater', 'Carly Chaikin'] }),
-  T(1396, 'Breaking Bad', 2008, [18, 80], 8.9, 'Un profesor de chimie bolnav de cancer începe să facă metamfetamină.')
+  T(1396, 'Breaking Bad', 2008, [18, 80], 8.9, 'Un profesor de chimie bolnav de cancer începe să facă metamfetamină.'),
+  T(31910, 'Naruto Shippūden', 2007, [16, 10759], 8.5, 'Naruto se întoarce după doi ani de antrenament.', { origin_country: ['JP'], original_language: 'ja' })
 ];
 var REC = {
   'movie/27205': [157336, 1124, 577922, 11324, 603, 77, 155, 45612, 59967, 137113, 329865, 693134, 335984],
@@ -96,9 +97,10 @@ function details(type, x, lang, append) {
 // "Descoperă": which service has what in Romania, what comes next
 function day(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 var SERVICES = [{ provider_id: 8, provider_name: 'Netflix' }, { provider_id: 119, provider_name: 'Amazon Prime Video' }, { provider_id: 337, provider_name: 'Disney Plus' },
-  { provider_id: 350, provider_name: 'Apple TV Plus' }, { provider_id: 1899, provider_name: 'HBO Max' }, { provider_id: 1773, provider_name: 'SkyShowtime' }, { provider_id: 2, provider_name: 'Apple TV' }];
+  { provider_id: 350, provider_name: 'Apple TV Plus' }, { provider_id: 1899, provider_name: 'HBO Max' }, { provider_id: 1773, provider_name: 'SkyShowtime' }, { provider_id: 2, provider_name: 'Apple TV' },
+  { provider_id: 283, provider_name: 'Crunchyroll' }, { provider_id: 11, provider_name: 'MUBI' }];
 var ON = { 8: { tv: [66732, 90669, 69740], movie: [45612] }, 119: { tv: [54344], movie: [59967] }, 337: { tv: [], movie: [329865] }, 350: { tv: [95396], movie: [] },
-  1899: { tv: [1398, 1438, 46648], movie: [693134] }, 1773: { tv: [60622], movie: [] } };
+  1899: { tv: [1398, 1438, 46648], movie: [693134] }, 1773: { tv: [60622], movie: [] }, 283: { tv: [31910], movie: [] }, 11: { tv: [], movie: [77] } };
 function where(sub, buy) { return { flatrate: sub.map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }), buy: (buy || []).map(function (id) { return SERVICES.filter(function (x) { return x.provider_id === id; })[0]; }) }; }
 var REGION_OF = { 350: 'US' };   // Apple TV+ is not sold in Romania: TMDB has it only in other countries' catalogues
 Object.keys(ON).forEach(function (pid) { ['tv', 'movie'].forEach(function (t) { ON[pid][t].forEach(function (id) {
@@ -424,7 +426,7 @@ var META = {
   });
   var asked = tmdbLog.length - b0;
   console.log('   rows: ' + disc.rows.join(' | ') + '; ' + asked + ' requests; hero: ' + disc.src);
-  check(disc.rows.join('|') === 'Seriale noi pe streaming|Filme noi pe streaming' && disc.focus === 'new' && disc.chips.length === 13 && asked <= 14,
+  check(disc.rows.join('|') === 'Seriale noi pe streaming|Filme noi pe streaming' && disc.focus === 'new' && disc.chips.length === 15 && asked <= 18,
     '"Nou pe streaming": series and films of every service (' + asked + ' requests, details of the big picture included), the focus on the category');
   var st = disc.cards['Stranger Things'] || {}, dune = disc.cards['Dune: Part Two'] || {};
   check(st.prov === 'Netflix' && dune.prov === 'HBO Max' && dune.stick && (disc.cards['Severance'] || {}).prov === 'Apple TV+', 'cards say their service; a title on the stick says "✓ pe stick" (Dune: Part Two)');
@@ -464,10 +466,20 @@ var META = {
     return { chips: chips, rows: rows };
   });
   console.log('   Seriale noi: ' + JSON.stringify(sn.rows));
-  check(sn.chips.indexOf('Seriale noi') === sn.chips.indexOf('SkyShowtime') + 1 && Object.keys(sn.rows).join('|') === 'Seriale apărute de curând pe streaming|Sezoane și episoade noi|Alte seriale noi, din ultimele două luni' &&
-    sn.rows['Seriale apărute de curând pe streaming'].indexOf('1899') >= 0 && sn.rows['Alte seriale noi, din ultimele două luni'].join() === 'Black Mirror' && sn.rows['Sezoane și episoade noi'].indexOf('Stranger Things') >= 0 && tmdbLog.length - bS <= 8,
-    '"Seriale noi" after SkyShowtime: just released on streaming, new episodes, other new series (' + (tmdbLog.length - bS) + ' new requests, the new-episode answers kept)');
+  check(sn.chips.indexOf('Crunchyroll') === sn.chips.indexOf('SkyShowtime') + 1 && sn.chips.indexOf('MUBI') === sn.chips.indexOf('Crunchyroll') + 1 && sn.chips.indexOf('Seriale noi') === sn.chips.indexOf('MUBI') + 1 && Object.keys(sn.rows).join('|') === 'Seriale apărute de curând pe streaming|Sezoane și episoade noi|Alte seriale noi, din ultimele două luni' &&
+    sn.rows['Seriale apărute de curând pe streaming'].indexOf('1899') >= 0 && sn.rows['Alte seriale noi, din ultimele două luni'].join() === 'Black Mirror' && sn.rows['Sezoane și episoade noi'].indexOf('Stranger Things') >= 0 && tmdbLog.length - bS <= 10,
+    '"Seriale noi" right after the services (SkyShowtime, Crunchyroll, MUBI): just released on streaming, new episodes, other new series (' + (tmdbLog.length - bS) + ' new requests, the new-episode answers kept)');
   await shot('descopera-seriale-noi');
+  // Crunchyroll: Romania's catalogue, anime
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="cr"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Crunchyroll/.test(r.textContent); }, null, { timeout: 15000 });
+  await sleep(500);
+  var crn = await page.evaluate(function () { return { row: document.querySelector('.disc .rowname').textContent, card: (document.querySelector('.disc .card.rec .cap') || {}).textContent, prov: (document.querySelector('.disc .card.rec .prov') || {}).textContent }; });
+  var crCalls = tmdbUrls.filter(function (u) { return /with_watch_providers=283\b/.test(u); });
+  check(crn.row === 'Nou pe Crunchyroll' && crn.card === 'Naruto Shippūden' && crn.prov === 'Crunchyroll' && crCalls.length >= 2 && crCalls.every(function (u) { return /watch_region=RO/.test(u); }),
+    'Crunchyroll: "Nou pe Crunchyroll" from Romania\'s catalogue (' + JSON.stringify(crn) + ')');
+  await shot('descopera-crunchyroll');
   // "În curând": by date, with the date on the card and the service or the cinema
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);

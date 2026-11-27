@@ -14,7 +14,7 @@ function answers(chip, c, byId) {
 
 test('categories: every chip has a plan, and only TMDB paths the service lets through', function () {
   var recs = require('../src/recs.js');
-  assert.deepStrictEqual(D.CHIPS, ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'series', 'pop', 'cin', 'soon', 'top', 'gems']);
+  assert.deepStrictEqual(D.CHIPS, ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'mu', 'series', 'pop', 'cin', 'soon', 'top', 'gems']);
   D.CHIPS.forEach(function (k) {
     var reqs = D.plan(k, ctx());
     assert.ok(reqs.length >= 2, k);
@@ -24,7 +24,7 @@ test('categories: every chip has a plan, and only TMDB paths the service lets th
       Object.keys(r.query).forEach(function (f) { assert.ok(D.QUERY_FIELDS.test(f), r.id + ' sends ' + f); });
     });
   });
-  assert.strictEqual(D.plan('new', ctx()).length, 12, 'six services, films and series');
+  assert.strictEqual(D.plan('new', ctx()).length, 16, 'eight services, films and series');
   assert.strictEqual(D.plan('nope', ctx()).length, 0);
 });
 
@@ -44,6 +44,11 @@ test('"new on" a service: films of the last half year and series with episodes i
   var ids = D.providerIds([{ provider_id: 1899, provider_name: 'Max' }, { provider_id: 9999, provider_name: 'HBO Max' }, { provider_id: 2, provider_name: 'Apple TV' }, { provider_id: 350, provider_name: 'Apple TV Plus' }]);
   assert.deepStrictEqual(ids.hb.sort(function (a, b) { return a - b; }), [384, 1899, 9999]);
   assert.deepStrictEqual(ids.at, [350], 'the Apple TV store is not the Apple TV+ service');
+  // Crunchyroll and MUBI: sold in Romania, asked about in Romania's catalogue
+  var cr = D.plan('cr', ctx({ ids: D.providerIds([{ provider_id: 1968, provider_name: 'Crunchyroll' }, { provider_id: 2000, provider_name: 'Crunchyroll Amazon Channel' }]) }));
+  assert.deepStrictEqual([cr[0].id, cr[0].query.watch_region, cr[0].query.with_watch_providers], ['new:cr:tv', 'RO', '283|1968']);
+  assert.deepStrictEqual([D.plan('mu', ctx())[1].id, D.plan('mu', ctx())[1].query.with_watch_providers], ['new:mu:movie', '11']);
+  assert.strictEqual(D.provider('cr').name, 'Crunchyroll');
   assert.strictEqual(D.plan('hb', ctx({ ids: ids }))[0].query.with_watch_providers, ids.hb.join('|'));
   assert.deepStrictEqual(D.keepProviders([{ provider_id: 8, provider_name: 'Netflix', logo_path: '/x' }, { provider_id: 3, provider_name: 'Google Play Movies' }]), [{ provider_id: 8, provider_name: 'Netflix' }]);
 });
@@ -73,7 +78,7 @@ test('Apple TV+ (not sold in Romania, so TMDB has nothing for it here): asked in
 
 test('"Seriale noi": new series on our services, older series with new episodes, then new series shown anywhere', function () {
   var c = ctx(), reqs = D.plan('series', c), prem = reqs.filter(function (r) { return r.id === 'prem:tv'; })[0], nfPrem = reqs.filter(function (r) { return r.id === 'prem:nf:tv'; })[0];
-  assert.strictEqual(reqs.length, 13, 'per service: first shown lately, and new episodes (shared with "Nou pe streaming"); one call for anywhere');
+  assert.strictEqual(reqs.length, 17, 'per service: first shown lately, and new episodes (shared with "Nou pe streaming"); one call for anywhere');
   assert.ok(reqs.some(function (r) { return r.id === 'new:nf:tv'; }) && reqs.some(function (r) { return r.id === 'prem:at@US:tv' && r.query.watch_region === 'US'; }));
   assert.deepStrictEqual([nfPrem.query.watch_region, nfPrem.query.with_watch_providers, nfPrem.query['first_air_date.gte'], nfPrem.query['first_air_date.lte']], ['RO', '8', '2026-09-28', TODAY]);
   assert.strictEqual(prem.query['first_air_date.gte'], '2026-09-28'); assert.strictEqual(prem.query['first_air_date.lte'], TODAY);

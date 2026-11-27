@@ -17,13 +17,15 @@
     { key: 'dp', name: 'Disney+', color: '#3b5bdb', re: /^disney( plus|\+)$/i, ids: [337] },
     { key: 'at', name: 'Apple TV+', color: '#c9ced6', re: /^apple tv( plus|\+)$/i, ids: [350], region: 'US' },
     { key: 'hb', name: 'HBO Max', color: '#7b3ff2', re: /^(hbo max|max)$/i, ids: [1899, 384] },
-    { key: 'sk', name: 'SkyShowtime', color: '#11b3a6', re: /^skyshowtime$/i, ids: [1773] }
+    { key: 'sk', name: 'SkyShowtime', color: '#11b3a6', re: /^sky ?showtime$/i, ids: [1773] },
+    { key: 'cr', name: 'Crunchyroll', color: '#f47521', re: /^crunchyroll$/i, ids: [283] },
+    { key: 'mu', name: 'MUBI', color: '#e8e8e8', re: /^mubi$/i, ids: [11] }
   ];
   var BY_KEY = {}; PROVIDERS.forEach(function (p) { BY_KEY[p.key] = p; });
   /** Romania's services first: a title found on one of them and also abroad is shown with the one from here. */
   var HERE_FIRST = PROVIDERS.filter(function (p) { return !p.region; }).concat(PROVIDERS.filter(function (p) { return !!p.region; }));
   var CINEMA = { key: 'cin', color: '#f5b544' };
-  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
+  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'mu', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
   var NOT_SHOWS = '10763|10764|10766|10767';   // news, reality, soap, talk: not what "a new series on Netflix" means
   var SOON_DETAILS = 10;                         // series in "În curând" whose next episode date is asked (one call each)
   var PREMIERE_DAYS = 60;                        // a series first shown this many days ago or less is a new series
