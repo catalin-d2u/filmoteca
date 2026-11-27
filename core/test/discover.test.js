@@ -123,7 +123,7 @@ test('anime from TMDB lists are kept as anime; adult titles never', function () 
   assert.ok(!out.items.tmt8);
 });
 
-test('where to watch in Romania: subscription, then buy or rent, with the services\' usual names', function () {
+test('where to watch in Romania: subscription, free, then buy or rent, with the services\' usual names', function () {
   var w = D.where({ results: { US: { flatrate: [{ provider_id: 15, provider_name: 'Hulu' }] }, RO: {
     flatrate: [{ provider_id: 350, provider_name: 'Apple TV Plus', display_priority: 3 }, { provider_id: 8, provider_name: 'Netflix', display_priority: 1 }],
     buy: [{ provider_id: 2, provider_name: 'Apple TV', display_priority: 2 }, { provider_id: 3, provider_name: 'Google Play Movies', display_priority: 4 }],
@@ -131,6 +131,9 @@ test('where to watch in Romania: subscription, then buy or rent, with the servic
   } } }, D.providerIds(null));
   assert.deepStrictEqual(w.sub.map(function (x) { return [x.name, x.key]; }), [['Netflix', 'nf'], ['Apple TV+', 'at']]);
   assert.deepStrictEqual(w.buy.map(function (x) { return x.name; }), ['Apple TV', 'Google Play']);
+  assert.deepStrictEqual(w.free, []);
+  var fr = D.where({ results: { RO: { free: [{ provider_id: 300, provider_name: 'Pluto TV' }], ads: [{ provider_id: 300, provider_name: 'Pluto TV' }] } } }, D.providerIds(null));
+  assert.deepStrictEqual([fr.sub, fr.free.map(function (x) { return x.name; }), fr.buy], [[], ['Pluto TV'], []], 'free services are not "with a subscription"');
   assert.strictEqual(D.where({ results: { US: {} } }, D.providerIds(null)), null);
   assert.strictEqual(D.where(null), null);
 });

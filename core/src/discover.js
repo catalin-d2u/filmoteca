@@ -210,8 +210,8 @@
       });
       return out.slice(0, max);
     }
-    var sub = names([r.flatrate, r.free, r.ads], 5), buy = names([r.buy, r.rent], 4);
-    return sub.length || buy.length ? { sub: sub, buy: buy } : null;
+    var sub = names([r.flatrate], 5), free = names([r.free, r.ads], 3), buy = names([r.buy, r.rent], 4);
+    return sub.length || free.length || buy.length ? { sub: sub, free: free, buy: buy } : null;
   }
 
   // ---------- dates ----------

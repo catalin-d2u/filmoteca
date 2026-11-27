@@ -153,11 +153,12 @@ Dacă nu știe din niciuna, butonul nu apare. Marcajele puse de mână au fost s
 - În meniu, între **Pentru tine** și **Lista mea**, e **Descoperă**: ce e nou sau popular pe platformele de streaming din România, în cinema și ce urmează să apară. Nu ține cont de profil, e la fel pentru toată lumea.
 - Sus sunt categoriile: **Nou pe streaming**, **Netflix**, **Prime Video**, **Disney+**, **Apple TV+**, **HBO Max**, **SkyShowtime**, **Populare**, **În cinema**, **În curând**, **Top** și **Perle ascunse**. Alegi una cu OK, sau stai o clipă cu selecția pe ea.
 - Pe fiecare copertă scrie platforma (sau „În cinema”) și, la ce urmează, data. Ce ai deja pe stick are semnul **✓ pe stick** și butonul **Deschide**. Restul le poți pune în **Lista mea** cu **Adaugă în listă**.
-- **Mai multe** arată și **Unde îl vezi** în România: cu abonament sau de cumpărat/închiriat (date de la JustWatch, prin TMDB).
+- **Mai multe** arată și **Unde îl vezi** în România: cu abonament, gratuit sau de cumpărat/închiriat (date de la JustWatch, prin TMDB).
 - „Nou pe Netflix” înseamnă titluri apărute recent care se găsesc acum pe Netflix în România. TMDB nu spune ziua exactă în care un titlu a intrat pe o platformă.
 - Se încarcă doar categoria pe care o deschizi și se ține minte 12 ore pe televizor. Nimic la pornire și nimic cât rulează un film. Pe internet pleacă doar categoria aleasă.
+- Fără internet vezi ce s-a găsit ultima dată, cu un mesaj care spune asta. Dacă apare o problemă, apasă OK pe categorie ca să încerce din nou.
 - Folosește aceeași cheie TMDB din `tmdb-key.txt`.
-- În **Pentru tine**, **Lista mea** și **Descoperă**, titlurile și coperțile sunt în engleză, iar descrierile în română (când TMDB are traducerea; altfel în engleză).
+- În **Pentru tine**, **Lista mea** și **Descoperă**, titlurile și coperțile sunt în engleză, iar descrierile în română (când TMDB are traducerea; altfel în engleză). Titlurile puse în **Lista mea** înainte de 0.3.14 își primesc numele în engleză prima dată când deschizi **Lista mea**.
 
 ---
 

@@ -1,25 +1,31 @@
 /* "Descoperă": TMDB's lists of what is new on the streaming services in Romania, in cinemas, coming soon… (core/discover.js
- * says what to ask and makes the rows). Not personal: the answers are kept on this TV for 12 hours, for every profile.
- * Nothing is asked when the app starts or while a video plays; a category is asked for only when it is opened. */
+ * says what to ask and makes the rows). Not personal: the answers are kept on this TV for 12 hours, for every profile
+ * (older ones are still shown when TMDB cannot be reached). Nothing is asked when the app starts or while a video plays;
+ * a category is asked for only when it is opened. */
 (function () {
   'use strict';
   var D = window.HH.discover;
-  var TTL = 12 * 3600e3, PROVIDERS_TTL = 7 * 864e5, KEEP_MS = 3 * 864e5, LS = 'hh.disc';
+  var TTL = 12 * 3600e3, PROVIDERS_TTL = 7 * 864e5, KEEP_MS = 30 * 864e5, LS = 'hh.disc';
   var kept = null, gen = 0, pending = null;
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
   function lang() { return 'en-US'; }   // titles keep their English names; a title's page has the text in the TV's language
+  function ui() { return window.LANG === 'en' ? 'en' : 'ro'; }   // the English text of the cards is kept only for an English TV
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function today() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   /** The answers kept on this TV: {lang, ans: {call id: {at, v}}, prov: {at, list}} (another language starts afresh). */
   function store() {
-    if (!kept) { kept = Data.lsGet(LS, null); if (!kept || kept.lang !== lang() || !kept.ans) kept = { lang: lang(), ans: {}, prov: null }; }
+    if (!kept) { kept = Data.lsGet(LS, null); if (!kept || kept.lang !== lang() || kept.ui !== ui() || !kept.ans) kept = fresh0(); }
     return kept;
   }
-  function save() {
+  function fresh0() { return { lang: lang(), ui: ui(), ans: {}, prov: null }; }
+  /** Writes the answers down; prune: also drops those not asked again for a month (only after TMDB answered, so that
+   *  without internet the old ones are still there to show). */
+  function save(prune) {
     var s = store(), now = Date.now();
-    Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > KEEP_MS) delete s.ans[id]; });
-    try { Data.lsSet(LS, s); } catch (e) { log('warn', 'discover: answers not kept (' + e.message + ')'); }
+    if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > KEEP_MS) delete s.ans[id]; });
+    Data.lsSet(LS, s);
   }
+  function troubled(p) { return !!(p.noKey || p.badKey || p.keyUnread || p.offline); }
   function fresh(a) { return !!a && Date.now() - a.at < TTL; }
   function providerIds() { var s = store(); return D.providerIds(s.prov && s.prov.list); }
   function ctx() { return { today: today(), lang: lang(), ids: providerIds() }; }
@@ -44,18 +50,22 @@
       log('warn', 'discover: provider list not read (' + e.message + ')');
     });
   }
-  /** Asks the calls not answered lately, three at a time; stops when a video starts or another category is opened. */
+  /** Asks the calls not answered lately, three at a time; stops when a video starts or another category is opened, and
+   *  after a key problem or two calls that did not get through (no internet: no point waiting for every call). */
   function ask(calls, g, problems) {
-    var s = store(), i = 0, ids = providerIds();
+    var s = store(), i = 0, ids = providerIds(), en = ui() === 'en';
     function worker() {
-      if (i >= calls.length || problems.noKey || problems.badKey || problems.keyUnread) return Promise.resolve();
+      if (i >= calls.length || problems.noKey || problems.badKey || problems.keyUnread || problems.fails >= 2) return Promise.resolve();
       if (g !== gen || Player.isOpen()) return Promise.reject(cancelled());
       var r = calls[i++];
       return Recs.tmdbGet(r.path, r.query).then(function (data) {
-        s.ans[r.id] = { at: Date.now(), v: r.details ? D.parseDetails(data, ids) : D.parse(r, data) };
+        var v = r.details ? D.parseDetails(data, ids) : D.parse(r, data);
+        if (!en && !r.details) v.forEach(function (x) { delete x.c.overview; });   // a Romanian TV shows the text from the title's own page
+        s.ans[r.id] = { at: Date.now(), v: v };
       }, function (e) {
         if (e.code === 'HH_TMDB_KEY') problems.badKey = true; else if (e.code === 'HH_NO_KEY') problems.noKey = true;
-        else if (e.code === 'HH_KEY_UNREAD') problems.keyUnread = true; else { problems.offline = true; log('warn', 'discover: ' + r.id + ' ' + e.message); }
+        else if (e.code === 'HH_KEY_UNREAD') problems.keyUnread = true;
+        else { problems.offline = true; problems.fails = (problems.fails || 0) + 1; log('warn', 'discover: ' + r.id + ' ' + e.message); }
       }).then(worker);
     }
     var ws = []; for (var j = 0; j < Math.min(3, calls.length); j++) ws.push(worker());
@@ -73,9 +83,9 @@
         return ask(D.followUps(chip, res, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems);
       });
     }).then(function () {
-      save();
+      save(!troubled(problems));
       var out = cached(chip) || partial(chip); out.problems = problems; return out;
-    }, function (e) { save(); throw e; });
+    }, function (e) { save(false); throw e; });
     pending = { chip: chip, g: g, p: p };
     var done = function () { if (pending && pending.p === p) pending = null; };
     p.then(done, done);
@@ -93,7 +103,7 @@
     cached: cached, load: load, providerIds: providerIds,
     cancel: function () { gen++; },
     /** Drops the answers kept (every category is asked again when opened). */
-    forget: function () { gen++; kept = { lang: lang(), ans: {}, prov: null }; save(); },
+    forget: function () { gen++; kept = fresh0(); save(false); },
     chip: function () { var k = Data.lsGet('hh.disc.chip', 'new'); return D.CHIPS.indexOf(k) >= 0 ? k : 'new'; },
     setChip: function (k) { if (D.CHIPS.indexOf(k) >= 0) Data.lsSet('hh.disc.chip', k); }
   };

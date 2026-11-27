@@ -172,6 +172,15 @@ test('Lista mea: newest change of each title wins on every device; titles that r
   var late = R.listAdd(tv2, { id: 'tmm1', name: 'Dune', year: 2021 }, { t: 'because', name: 'Inception' }, 5);
   assert.ok(late.items.tmm1.at > 30 && !late.items.tmm1.removed, 'added again with a clock 25 ms behind');
   assert.deepStrictEqual(late.items.tmm1.from, { t: 'because', name: 'Inception' });
+  // a title kept with its Romanian name (0.3.13) gets its English one: same place in the list, same "added from", on every device
+  var ro = R.listAdd(phone, { id: 'tmm7', name: 'Dune: Partea a doua', year: 2024, type: 'movie', poster: '/ro.jpg' }, { t: 'because', name: 'Inception' }, 26);
+  var named = R.listRefresh(ro, 'tmm7', { name: 'Dune: Part Two', poster: '/en.jpg', backdrop: null, names: 'en' });
+  assert.deepStrictEqual([named.items.tmm7.c.name, named.items.tmm7.c.poster, named.items.tmm7.c.year, named.items.tmm7.c.names, named.items.tmm7.at, named.items.tmm7.from],
+    ['Dune: Part Two', '/en.jpg', 2024, 'en', 27, { t: 'because', name: 'Inception' }]);
+  assert.strictEqual(R.listItems(R.mergeItems(ro, named)).filter(function (x) { return x.c.id === 'tmm7'; })[0].c.name, 'Dune: Part Two', 'the new name wins the join');
+  var gone = R.listRemove(ro, 'tmm7', 'user', 40);
+  assert.strictEqual(R.listRefresh(gone, 'tmm7', { name: 'Dune: Part Two' }), gone, 'a removed title stays removed');
+  assert.strictEqual(R.listItems(R.mergeItems(gone, named)).filter(function (x) { return x.c.id === 'tmm7'; }).length, 0, 'a removal made after it still wins');
   var n1 = R.nopeAdd(null, { id: 'tmm9', name: 'Nine' }, 50), n2 = R.nopeAdd(n1, { id: 'tmm9', name: 'Nine' }, 10);
   assert.strictEqual(n2.items.tmm9.at, 51);
 });
@@ -191,6 +200,9 @@ test('TMDB details: director, creators, cast, seasons, similar; only safe paths 
   assert.strictEqual(en.name, 'Stranger Things'); assert.strictEqual(en.overview, 'Când un băiat dispare…'); assert.deepStrictEqual(en.genreNames, []);
   var noRo = R.tmdbDetails({ id: 1, title: 'Source Code', overview: 'A soldier wakes up…', genres: [{ id: 53, name: 'Thriller' }], translations: { translations: [{ iso_639_1: 'ro', data: { title: '', overview: '' } }] } }, 'movie', 'ro');
   assert.strictEqual(noRo.overview, 'A soldier wakes up…', 'no Romanian text: the English one');
+  var md = R.tmdbDetails({ id: 2, title: 'Y', overview: 'English.', translations: { translations: [{ iso_639_1: 'ro', iso_3166_1: 'MD', data: { overview: 'Din Moldova.' } },
+    { iso_639_1: 'ro', iso_3166_1: 'RO', data: { overview: 'Din România.' } }, { iso_639_1: 'ro', iso_3166_1: 'RO', data: { overview: '' } }] } }, 'movie', 'ro');
+  assert.strictEqual(md.overview, 'Din România.', 'the Romanian text of Romania first, a translation with a text before an empty one');
   assert.deepStrictEqual(R.tmdbDetails({ id: 1, title: 'X', genres: [{ id: 53, name: 'Thriller' }] }, 'movie', 'en').genreNames, ['Thriller']);
   assert.strictEqual(c.seasonCount, 5); assert.strictEqual(c.ended, true); assert.strictEqual(c.endYear, 2024); assert.deepStrictEqual(c.creators, ['Noah Hawley']);
   assert.deepStrictEqual(c.cast, ['Billy Bob Thornton', 'Martin Freeman']); assert.strictEqual(c.runtime, 53);

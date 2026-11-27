@@ -103,6 +103,9 @@
       if (el.hasAttribute('data-edge') && !current.hasAttribute('data-edge')) score += 1e6;   // a menu at the edge: only when nothing else is that way
       if (score < bestScore) { bestScore = score; best = el; }
     });
+    // a group entered from outside starts on its chosen item ("Descoperă": the category shown), not on the nearest one
+    var group = best && best.closest('[data-entry]');
+    if (group && !group.contains(current)) best = group.querySelector('[data-f][data-first]') || best;
     if (best) setFocus(best);
     else if (handlers.edge) handlers.edge(dir, current);
   }

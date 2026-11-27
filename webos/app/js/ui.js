@@ -495,6 +495,7 @@
    * focus and says why it is suggested; "Adaugă în listă" keeps it in "Lista mea" for downloading later. */
   var heroFollow = null;   // the page's handler when a suggestion card gets the focus
   var chipFollow = null;   // "Descoperă": a category in focus is opened after a moment
+  var discNow = null;      // "Descoperă" as drawn last: an answer for a page drawn before it is dropped
   Nav.on('focus', function (el) { if (heroFollow && el.dataset.rec) heroFollow(el.dataset.rec); else if (chipFollow && el.dataset.chip) chipFollow(el.dataset.chip); });
   /** A TMDB/AniList picture (never on the stick). One already shown is drawn at once: no fade again when the page is redrawn. */
   function recImg(url, cls) {
@@ -556,6 +557,7 @@
       return list.map(function (x) { var p = x.key && HH.discover.provider(x.key); return '<span><i style="background:' + (p ? p.color : '#9aa3b5') + '"></i>' + esc(x.name) + '</span>'; }).join('');
     }
     if (w && w.sub.length) parts.push('<div class="w"><b>' + T.whereSub + '</b>' + spans(w.sub) + '</div>');
+    if (w && w.free && w.free.length) parts.push('<div class="w"><b>' + T.whereFree + '</b>' + spans(w.free) + '</div>');
     if (w && w.buy.length) parts.push('<div class="w"><b>' + T.whereBuy + '</b>' + spans(w.buy) + '</div>');
     if (!w && d.whereAsked) parts.push('<div class="w">' + esc(T.whereNone) + '</div>');
     var last = d.lastEp, lastAt = last ? Date.parse(last.date) : NaN;
@@ -683,13 +685,14 @@
   SCREENS.discover = function () {
     if (!profile) return back();
     var D = HH.discover, pid = profile.profileId, here = stack[stack.length - 1], chip = Disc.chip(), stickOf = Recs.stickCheck();
-    var items = {}, rowsOf = [], heroId = null, heroDetails = null, state = null, chipTimer = null;
-    function onScreen() { return stack[stack.length - 1] === here && !Player.isOpen(); }
+    var items = {}, rowsOf = [], heroId = null, heroDetails = null, state = null, chipTimer = null, me = {};
+    discNow = me;
+    function onScreen() { return discNow === me && stack[stack.length - 1] === here && !Player.isOpen(); }
     function provName(k) { return k === 'cin' ? T.dcCinema : (D.provider(k) || {}).name || ''; }
     function provDot(k) { var p = D.provider(k); return p ? '<i style="background:' + p.color + '"></i>' : ''; }
     function chipLabel(k) { var p = D.provider(k); return p && p.name ? p.name : T['dc_' + k]; }
     function chipsHtml() {
-      return '<div class="row dchips"><div class="row-track">' + D.CHIPS.map(function (k) {
+      return '<div class="row dchips" data-entry><div class="row-track">' + D.CHIPS.map(function (k) {
         return '<span class="dchip' + (k === chip ? ' sel' : '') + (k === 'pop' ? ' sep' : '') + '" data-f data-top data-onfocus="1"' + (k === chip ? ' data-first' : '') +
           ' data-id="dc-' + k + '" data-chip="' + k + '">' + (D.provider(k) && k !== 'cin' ? provDot(k) : '') + esc(chipLabel(k)) + '</span>';
       }).join('') + '</div></div>';
@@ -752,6 +755,9 @@
       var row = '<div class="row-block"><div class="rowname"><span class="sk-line w30"></span></div><div class="row"><div class="row-track">' + cards + '</div></div></div>';
       return '<div class="hero sk-hero"><div class="info"><div class="sk-line w60"></div><div class="sk-line w40"></div><div class="rec-wait">' + T.dcLoading + '</div></div></div>' + row + row;
     }
+    /** What went wrong when TMDB was asked (none: ''); has: some rows are shown anyway, from the answers kept. */
+    function noteOf(p, has) { p = p || {}; return p.badKey ? T.recsBadKey : p.noKey ? T.dcNoKey : p.keyUnread ? T.dcKeyUnread : p.offline ? (has ? T.dcOfflineOld : T.dcOffline) : ''; }
+    function troubled(st) { return !!(st && (st.failed || noteOf(st.problems, true))); }
     function bodyHtml(st) {
       heroFollow = null; items = {}; rowsOf = []; heroId = null; heroDetails = null;
       if (!st || st.loading) return skeleton();
@@ -761,11 +767,11 @@
         rowsOf.push({ name: r.name, p: r.p, ids: ids });
         ids.forEach(function (id) { items[id] = st.items[id]; Recs.know(st.items[id]); });
       });
-      var note = p.badKey ? T.recsBadKey : p.noKey ? T.dcNoKey : p.keyUnread ? T.dcKeyUnread : p.offline ? (rowsOf.length ? T.dcOfflineOld : T.dcOffline) : '';
+      var note = noteOf(p, rowsOf.length > 0);
       if (!rowsOf.length) return '<div style="height:40px"></div><div class="rec-msg">' + esc(note || T.dcEmpty) + '</div>';
       var rem = Nav.remembered('discover'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
       heroId = first && items[first] ? first : rowsOf[0].ids[0];
-      var body = heroHtml(items[heroId]) + (note ? '<div class="rec-msg">' + esc(note) + '</div>' : '');
+      var body = heroHtml(items[heroId]) + (note ? '<div class="rec-msg" id="dc-note">' + esc(note) + '</div>' : '');
       rowsOf.forEach(function (r, i) {
         body += '<div class="row-block" data-vis="170"><div class="rowname">' + esc(rowName(r)) + '</div><div class="row"><div class="row-track" data-grow="d' + i + '">' +
           growList('d' + i, 'discover', r.ids, function (id) { return 'd' + i + ':' + id; }, function (id) { return card(items[id], 'd' + i); }, 12) + '</div></div></div>';
@@ -808,7 +814,7 @@
     }
     function select(k) {
       clearTimeout(chipTimer);
-      if (k === chip) return;
+      if (k === chip) { if (troubled(state)) open(k, null); return; }   // OK on the category shown: tries again after a problem
       chip = k; Disc.setChip(k); Nav.forget('discover');
       Array.prototype.forEach.call(screenEl.querySelectorAll('.dchip'), function (el) {
         var on = el.getAttribute('data-chip') === k; el.classList.toggle('sel', on);
@@ -826,14 +832,20 @@
       if (shown && !shown.stale) return;
       Disc.load(k).then(function (st) {
         if (!onScreen() || chip !== k) return;
-        if (shown && JSON.stringify(shown.rows) === JSON.stringify(st.rows)) return;   // nothing new: the page stays
+        if (shown && rowsOf.length && JSON.stringify([shown.rows, shown.items]) === JSON.stringify([st.rows, st.items])) {   // nothing new: the page stays
+          state = st;
+          var note = noteOf(st.problems, true), hero = document.getElementById('dc-hero');   // but says why it could not be brought up to date
+          if (note && hero && !document.getElementById('dc-note')) hero.insertAdjacentHTML('afterend', '<div class="rec-msg" id="dc-note">' + esc(note) + '</div>');
+          return;
+        }
         var body = document.getElementById('dc-body'), cur = Nav.current(), inBody = !!(body && cur && body.contains(cur));
         if (!inBody) { drawBody(st); return; }
         whenQuiet(function () { if (!onScreen() || chip !== k) return; Nav.remember('discover'); drawBody(st); Nav.restore('discover'); });
       }, function (e) {
         if (e && e.code === 'HH_CANCELLED') return;
         Diag.log('warn', 'discover failed: ' + (e && e.message));
-        if (onScreen() && chip === k && !shown) drawBody({ rows: [], items: {}, problems: { offline: true } });
+        if (onScreen() && chip === k && !shown) drawBody({ rows: [], items: {}, problems: { offline: true }, failed: true });
+        else if (state) state.failed = true;
       });
     }
     var got = Recs.arrived(pid); if (got.length) toast(T.arrivedOnStick.replace('{name}', got.join(', ')), 6000);
@@ -853,7 +865,7 @@
     function heroHtml(x, d) {
       var c = x.c;
       return '<div class="hero rec-hero list-hero' + (c.backdrop ? '' : ' flat') + '" id="ml-hero">' + heroArt(c) + '<div class="info">' +
-        '<h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d, true, 2) + '<span class="dot">•</span><span class="muted">' + esc(whenAdded(x.at)) + '</span></div>' +
+        '<h1>' + esc((d && d.name) || c.name) + '</h1><div class="metaline">' + recMeta(c, d, true, 2) + '<span class="dot">•</span><span class="muted">' + esc(whenAdded(x.at)) + '</span></div>' +
         (fromText(x.from) ? '<div class="chips"><span class="chip">' + T.addedFrom + '<b>' + esc(fromText(x.from)) + '</b></span></div>' : '') +
         '<div class="actions"><span class="btn sec" data-f data-top data-first data-id="ml-more" id="ml-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' +
         '<span class="btn sec" data-f data-top data-id="ml-remove" id="ml-remove" data-act="remove">' + Icon.x('close') + ' ' + T.removeFromList + '</span></div>' +
@@ -905,9 +917,12 @@
     }
     function sig() { return Recs.list(pid).map(function (x) { return x.c.id + '@' + x.at; }).join(','); }
     draw();
-    // the list as the stick has it (another TV or the phone may have changed it): drawn again only if it did
+    // the list as the stick has it (another TV or the phone may have changed it), titles kept with their Romanian
+    // names before 0.3.14 named in English: drawn again only if something changed
     var before = sig();
     Recs.load(pid).then(function () {
+      if (stack[stack.length - 1] === here && !Player.isOpen()) return Recs.englishNames(pid);
+    }).then(function () {
       if (stack[stack.length - 1] !== here || Player.isOpen() || sig() === before) return;
       whenQuiet(function () { if (stack[stack.length - 1] !== here || Player.isOpen()) return; settled(); Nav.remember('mylist'); draw(); Nav.restore('mylist'); updateListCount(); });
     });
@@ -930,7 +945,7 @@
       var html = '<div class="detail rec-detail"><div class="scroll" id="rec-scroll"><div class="detail-bd">' + (img ? recImg(img) : '<div class="ph" style="background:linear-gradient(120deg,hsl(' + hue(c.id) + ',40%,22%),#000)"></div>') + '<div class="detail-fade"></div></div>' +
         (x.poster && x.backdrop ? '<div class="rec-poster">' + recImg(x.poster) + '</div>' : '') +
         '<div class="detail-head" style="position:relative">' + (stickTitle ? '<span class="tag ok">' + T.onStickTag + '</span>' : '<span class="tag">' + T.notOnStick + '</span>') +
-        '<h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d) + '</div>' + whyChips(c) +
+        '<h1>' + esc((d && d.name) || c.name) + '</h1><div class="metaline">' + recMeta(c, d) + '</div>' + whyChips(c) +
         '<div class="blurb">' + esc(blurbOf(c, d)) + '</div>' + whereBox(d) +
         (lines.length ? '<div class="crew">' + lines.join('<br>') + '</div>' : !d ? '<div class="crew muted">' + (failed ? T.detailsFailed : T.loadingDetails) + '</div>' : '') +
         (stickTitle ? '<div class="actions"><span class="btn play" data-f data-top data-first data-id="rc-open" id="rc-open">' + Icon.x('play') + ' ' + T.openOnStick + '</span></div></div>'

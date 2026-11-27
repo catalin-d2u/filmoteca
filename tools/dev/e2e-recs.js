@@ -112,11 +112,12 @@ function discover(type, q) {
   else if (q.get('sort_by') === 'vote_average.desc') ids = type === 'tv' ? [62560, 54344] : [77, 1124];
   return ids.map(function (id) { return result(byId(type, id), q.get('language') === 'en-US'); });
 }
-var tmdbLog = [], aniLog = [], delayMs = 0;
+var tmdbLog = [], aniLog = [], delayMs = 0, offline = false;
 var tmdbServer = http.createServer(function (req, res) {
   var u = new URL(req.url, 'http://x'), p = u.pathname, q = u.searchParams;
   tmdbLog.push(p + (q.get('append_to_response') ? '+details' : ''));
   function send(code, body) { setTimeout(function () { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); }, delayMs); }
+  if (offline) return send(503, { status_code: 0 });   // the router is up, the internet is not
   if (q.get('api_key') !== KEY) return send(401, { status_code: 7, status_message: 'Invalid API key' });
   var m;
   if (p === '/find/tt0903747') return send(200, { movie_results: [], tv_results: [{ id: 1396, name: 'Breaking Bad', first_air_date: '2008-01-20', genre_ids: [18, 80] }] });
@@ -485,6 +486,64 @@ var META = {
   await page.evaluate(function () { Player.close && Player.close(); });
   delayMs = 0;
   await sleep(800);
+
+  // 11b. Up from the big picture goes to the category shown, and resting there does not change it
+  await page.evaluate(function () { App.go('discover'); });
+  await page.waitForSelector('.disc .rec-hero', { timeout: 30000 });
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
+  await sleep(600);
+  await page.evaluate(function () { Nav.focus(document.getElementById('dc-more')); });
+  await key('ArrowUp', 1, 1400);
+  var up = await page.evaluate(function () { return { focus: Nav.current().getAttribute('data-chip'), sel: document.querySelector('.dchip.sel').getAttribute('data-chip'), row: document.querySelector('.disc .rowname').textContent }; });
+  check(up.focus === 'soon' && up.sel === 'soon' && up.row === 'În curând', 'Up from the big picture: on "În curând", the category shown, and it stays (' + JSON.stringify(up) + ')');
+
+  // 11c. no internet, answers kept for days: the old rows and a note; a title kept with its Romanian name (0.3.13)
+  var keep2 = await page.evaluate(function () {
+    var d = JSON.parse(localStorage.getItem('hh.disc')); Object.keys(d.ans).forEach(function (k) { d.ans[k].at = Date.now() - 5 * 864e5; });
+    var r = JSON.parse(localStorage.getItem('hh.recs.demo'));
+    r.list.items.tmm335984 = { c: { id: 'tmm335984', src: 'tmdb', type: 'movie', tmdbId: 335984, name: 'Vânătorul de recompense 2049', year: 2017, kind: 'movie', poster: 'https://image.tmdb.org/t/p/w342/ro.jpg' }, at: Date.now() - 2 * 864e5, from: { t: 'because', name: 'Inception' } };
+    return { 'hh.disc': JSON.stringify(d), 'hh.disc.chip': JSON.stringify('soon'), 'hh.recs.demo': JSON.stringify(r) };
+  });
+  offline = true;
+  await boot(FILES.concat([['Filme/Dune Part Two (2024)/Dune.Part.Two.2024.1080p.mkv', 'f1_dune']]), keep2);
+  var b4 = tmdbLog.length;
+  await page.evaluate(function () { App.go('discover'); });
+  await page.waitForSelector('#dc-note', { timeout: 30000 }).catch(function () {});
+  var off = await page.evaluate(function () { return { row: (document.querySelector('.disc .rowname') || {}).textContent, note: (document.getElementById('dc-note') || {}).textContent || '', cards: document.querySelectorAll('.disc .card.rec').length }; });
+  check(off.row === 'În curând' && off.cards > 0 && /ce am găsit ultima dată/.test(off.note) && tmdbLog.length - b4 <= 4,
+    'no internet: the rows found 5 days ago, and "' + off.note + '" (' + (tmdbLog.length - b4) + ' requests, then it stopped)');
+  await sleep(1200);
+  await shot('descopera-fara-internet');
+  await page.evaluate(function () { App.go('mylist'); });
+  await sleep(1500);
+  await page.evaluate(function () { App.go('discover'); });
+  await sleep(1500);
+  var off2 = await page.evaluate(function () { return document.querySelectorAll('.disc .card.rec').length; });
+  check(off2 > 0 && off2 === off.cards, 'still no internet, opened again: the old rows are still there (' + off2 + ' cards)');
+  // TMDB refuses the key: the rows stay, the note says so; OK on the category tries again
+  offline = false;
+  await page.evaluate(function () { localStorage.setItem('hh.tmdbKey', JSON.stringify('wrongkey0123456789abcdef01234567')); Nav.focus(document.querySelector('[data-chip="soon"]')); });
+  await page.evaluate(function () { var n = document.getElementById('dc-note'); if (n) n.parentNode.removeChild(n); });
+  var b5 = tmdbLog.length;
+  await key('Enter', 1, 2500);
+  var bad = await page.evaluate(function () { return { note: (document.getElementById('dc-note') || {}).textContent || '', cards: document.querySelectorAll('.disc .card.rec').length }; });
+  check(tmdbLog.length > b5 && /nu a acceptat cheia/.test(bad.note) && bad.cards === off.cards, 'OK on the category tries again; a key TMDB refuses: "' + bad.note + '", the rows stay');
+  // the key is good again: the list's title gets its English name, in the same place
+  await page.evaluate(function (k) { localStorage.setItem('hh.tmdbKey', JSON.stringify(k)); }, KEY);
+  var b6 = tmdbLog.length;
+  await page.evaluate(function () { App.go('mylist'); });
+  await page.waitForFunction(function () { return Array.prototype.some.call(document.querySelectorAll('.mylist .card .cap'), function (e) { return e.textContent === 'Blade Runner 2049'; }); }, null, { timeout: 15000 }).catch(function () {});
+  var ren = await page.evaluate(function () {
+    var x = Recs.list('demo').filter(function (i) { return i.c.id === 'tmm335984'; })[0];
+    return { caps: Array.prototype.map.call(document.querySelectorAll('.mylist .card .cap'), function (e) { return e.textContent; }), name: x && x.c.name, names: x && x.c.names, poster: x && x.c.poster, from: x && x.from, ago: Math.round((Date.now() - (x && x.at)) / 864e5) };
+  });
+  console.log('   list: ' + JSON.stringify(ren));
+  check(ren.caps.indexOf('Blade Runner 2049') >= 0 && ren.caps.indexOf('Vânătorul de recompense 2049') < 0 && ren.names === 'en' && /p-335984/.test(ren.poster) && ren.from && ren.from.name === 'Inception' && ren.ago === 2,
+    '"Lista mea": a title kept with its Romanian name now has its English name and cover, still added 2 days ago from "Inception"');
+  check(tmdbLog.slice(b6).indexOf('/movie/335984') >= 0, 'one short request for it (' + tmdbLog.slice(b6).join(', ') + ')');
+  await shot('lista-mea-titluri-in-engleza');
 
   // 12. a key TMDB refuses, and no key at all
   await page.evaluate(function () { localStorage.setItem('hh.tmdbKey', JSON.stringify('wrongkey0123456789abcdef01234567')); var L = Recs.local('demo'); L.cache = null; App.go('foryou'); });

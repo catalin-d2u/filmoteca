@@ -14,7 +14,7 @@
   'use strict';
   var HH = window.HH, R = HH.recs;
   var KEY_FILE = 'HouseholdPlayer/tmdb-key.txt';
-  var mem = {}, gen = 0, busyFor = null, keyCache = null, keyReadAt = 0, details = {}, known = {};
+  var mem = {}, gen = 0, busyFor = null, keyCache = null, keyReadAt = 0, keyReading = null, details = {}, known = {};
 
   function hasShare() { return !!(Data.settings.share && Data.settings.share.host); }
   function coll(pid) { return 'recs/' + pid; }
@@ -123,13 +123,17 @@
     if (dev) return Promise.resolve(dev);
     if (!hasShare()) return Promise.resolve(null);
     if (keyCache !== null && Date.now() - keyReadAt < 5 * 60000) return Promise.resolve(keyCache || null);
-    return Luna.svc('shareRead', { cfg: Data.settings.share, path: KEY_FILE, encoding: 'utf8' }, 20000).then(function (r) {
+    if (keyReading) return keyReading;   // already being read (several calls at once wait for the same read)
+    var p = keyReading = Luna.svc('shareRead', { cfg: Data.settings.share, path: KEY_FILE, encoding: 'utf8' }, 20000).then(function (r) {
       keyCache = String(r.text || '').replace(/^﻿/, '').replace(/\s+/g, ''); keyReadAt = Date.now(); return keyCache || null;
     }, function (e) {
       if (/NOT_FOUND|ENOENT|no such|not exist|550/i.test((e.code || '') + ' ' + e.message)) { keyCache = ''; keyReadAt = Date.now(); return null; }   // no key file
       log('warn', 'recommendations: tmdb-key.txt not readable now (' + e.message + ')');
       return keyCache || false;   // the stick did not answer: the key read before, or "try later" (not "no key")
     });
+    function done() { if (keyReading === p) keyReading = null; }
+    p.then(done, done);
+    return p;
   }
   function tmdb(k, path, query) { return Luna.svc('tmdb', { key: k, path: path, query: query || {} }, 30000).then(function (r) { return r.data; }); }
   function anilist(id, q) { return Luna.svc('anilist', { id: id, query: q || 'recs' }, 30000).then(function (r) { return r.media; }); }
@@ -264,6 +268,28 @@
     if (inList(pid, c.id)) removeFromList(pid, c.id, 'nope');
     return put(pid, 'nope', joinItems(pid, 'nope'));
   }
+  /** Titles kept in the list before 0.3.14 have the names TMDB gave in Romanian then: each gets its English name and
+   *  cover once (a short TMDB call per title, only when "Lista mea" is opened; a video starting stops it). Resolves
+   *  true when the list changed. */
+  function englishNames(pid) {
+    var todo = listOf(pid).filter(function (x) { return x.c.src !== 'anilist' && x.c.tmdbId && x.c.type && x.c.names !== 'en'; }).slice(0, 25);
+    if (!todo.length) return Promise.resolve(false);
+    return key().then(function (k) {
+      if (!k) return false;
+      var L = local(pid), changed = false, fails = 0, i = 0;
+      function next() {
+        if (i >= todo.length || fails >= 2 || Player.isOpen()) return Promise.resolve();
+        var x = todo[i++];
+        return tmdb(k, '/' + x.c.type + '/' + x.c.tmdbId, { language: NAMES_LANG }).then(function (d) {
+          var en = R.fromTmdb(d, x.c.type); if (!en) return;
+          L.list = R.listRefresh(L.list, x.c.id, { name: en.name, original: en.original, poster: en.poster, backdrop: en.backdrop, names: 'en' });
+          var now = L.list.items[x.c.id]; if (now && now.c && known[x.c.id]) known[x.c.id] = now.c;
+          changed = true;
+        }, function (e) { fails++; log('warn', 'recommendations: English name of ' + x.c.id + ' not read (' + e.message + ')'); }).then(next);
+      }
+      return next().then(function () { if (!changed) return false; return put(pid, 'list', joinItems(pid, 'list')).then(function () { return true; }, function () { return true; }); });
+    }, function () { return false; });
+  }
   /** Titles of the list that are on the stick now leave it; answers their names (for "A apărut pe stick"). */
   function arrived(pid) {
     var L = local(pid), got = R.arrived(L.list, Data.lib(), metaOf);
@@ -312,7 +338,7 @@
   window.Recs = {
     load: load, remember: remember, rememberNow: rememberNow, compute: compute, cached: cached, visible: visible,
     cancel: function () { gen++; busyFor = null; },
-    list: listOf, inList: inList, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived,
+    list: listOf, inList: inList, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived, englishNames: englishNames,
     details: detailsOf, find: find, local: local, excluder: excluder,
     tmdbGet: tmdbGet, stickCheck: stickCheck, know: function (c) { if (c && c.id) known[c.id] = c; }
   };

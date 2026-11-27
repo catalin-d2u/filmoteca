@@ -307,7 +307,7 @@
   }
   /** The record kept on the stick: suggestions without what is not shown (descriptions cut short). */
   function slim(c) {
-    var r = {}; ['id', 'src', 'type', 'tmdbId', 'anilistId', 'malId', 'name', 'original', 'year', 'poster', 'backdrop', 'vote', 'votes', 'genres', 'kind', 'episodes', 'format', 'pct', 'score', 'because', 'seed', 'shared']
+    var r = {}; ['id', 'src', 'type', 'tmdbId', 'anilistId', 'malId', 'name', 'original', 'year', 'poster', 'backdrop', 'vote', 'votes', 'genres', 'kind', 'episodes', 'format', 'pct', 'score', 'because', 'seed', 'shared', 'names']
       .forEach(function (k) { if (c[k] !== undefined && c[k] !== null) r[k] = c[k]; });
     if (c.overview) r.overview = String(c.overview).slice(0, 420);
     return r;
@@ -330,6 +330,15 @@
     var cur = rec && rec.items && rec.items[id]; if (!cur) return rec || { items: {} };
     var it = {};
     it[id] = { c: cur.c ? slim({ id: cur.c.id, name: cur.c.name, kind: cur.c.kind }) : null, at: nextAt(rec, id, now), removed: why || 'user' };
+    return mergeItems(rec, { items: it });
+  }
+  /** A title of the list with some of its facts changed (e.g. its English name): same place and "added from", and
+   *  the change wins the join on every device. A removed title stays removed. */
+  function listRefresh(rec, id, patch) {
+    var cur = rec && rec.items && rec.items[id]; if (!cur || cur.removed || !cur.c) return rec || { items: {} };
+    var c = {}, k; for (k in cur.c) c[k] = cur.c[k];
+    for (k in patch) if (patch[k] !== undefined && patch[k] !== null) c[k] = patch[k];
+    var it = {}; it[id] = { c: slim(c), at: (cur.at || 0) + 1, from: cur.from || null };
     return mergeItems(rec, { items: it });
   }
   /** What the list shows: not removed, newest first. */
@@ -360,8 +369,12 @@
   }
   /** A title's text in another language, from a details answer with "translations" appended: {name, overview}. */
   function translationOf(d, lang) {
-    var list = (d && d.translations && d.translations.translations) || [], hit = null;
-    list.forEach(function (t) { if (!hit && t && t.iso_639_1 === lang && t.data) hit = t.data; });
+    var list = (d && d.translations && d.translations.translations) || [], hit = null, best = -1;
+    list.forEach(function (t) {   // the one with a text first, then the language's own country (ro-RO before ro-MD)
+      if (!t || t.iso_639_1 !== lang || !t.data) return;
+      var score = (t.data.overview ? 2 : 0) + (t.iso_3166_1 === lang.toUpperCase() ? 1 : 0);
+      if (score > best) { best = score; hit = t.data; }
+    });
     return hit ? { name: hit.title || hit.name || null, overview: hit.overview ? String(hit.overview) : null } : null;
   }
   function episodeOf(x) { return x && /^\d{4}-\d{2}-\d{2}$/.test(x.air_date || '') ? { date: x.air_date, s: x.season_number || null, e: x.episode_number || null } : null; }
@@ -403,7 +416,7 @@
 
   var api = { norm: norm, genreKeys: genreKeys, genreLabel: genreLabel, history: history, mergeSeen: mergeSeen, interest: interest, seeds: seeds,
     needsTmdbLookup: needsTmdbLookup, basis: basis, stale: stale, fromTmdb: fromTmdb, fromAnilist: fromAnilist, pickTmdb: pickTmdb, excluder: excluder,
-    onStick: onStick, stickIndex: stickIndex, rank: rank, rows: rows, slim: slim, mergeItems: mergeItems, listAdd: listAdd, listRemove: listRemove, listItems: listItems,
+    onStick: onStick, stickIndex: stickIndex, rank: rank, rows: rows, slim: slim, mergeItems: mergeItems, listAdd: listAdd, listRemove: listRemove, listRefresh: listRefresh, listItems: listItems,
     arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails,
     ANILIST_RECS: ANILIST_RECS, ANILIST_DETAILS: ANILIST_DETAILS, STALE_MS: STALE_MS, MAX_SEEDS: MAX_SEEDS };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.recs = api; }
