@@ -738,18 +738,22 @@ var META = {
   await page.mouse.move(960, 1);
   await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card')); });
   await sleep(900);
-  var row1 = await page.evaluate(function () { return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc .row-block').getBoundingClientRect().top) }; });
+  var row1 = await page.evaluate(function () {
+    window.__dcBd = document.querySelector('#dc-hero .bd');
+    return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc .row-block').getBoundingClientRect().top), hero: document.querySelector('#dc-hero h1').textContent };
+  });
   await key('ArrowDown', 1, 1600);
   var row2 = await page.evaluate(function () {
     var s = document.getElementById('dc-strip'), cur = Nav.current(), blocks = document.querySelectorAll('.disc #dc-body .row-block'), st = s.querySelector('.dstrip');
     var r = st ? st.getBoundingClientRect() : {}, tb = document.querySelector('.disc .topbar').getBoundingClientRect();
     return { on: s.classList.contains('on'), focus: cur.getAttribute('data-id'), t: (s.querySelector('.t') || {}).textContent, hero: document.querySelector('#dc-hero h1').textContent,
-      src: (s.querySelector('.src') || {}).textContent || '', meta: (s.querySelector('.metaline') || {}).textContent || '', top: Math.round(blocks[1].getBoundingClientRect().top),
+      cap: cur.querySelector('.cap').textContent, sameBd: document.querySelector('#dc-hero .bd') === window.__dcBd, src: (s.querySelector('.src') || {}).textContent || '', meta: (s.querySelector('.metaline') || {}).textContent || '', top: Math.round(blocks[1].getBoundingClientRect().top),
       stripTop: Math.round(r.top), stripBottom: Math.round(r.bottom), menuBottom: Math.round(tb.bottom), poster: !!s.querySelector('.sp img') };
   });
   console.log('   strip: ' + JSON.stringify(row2) + ' row 1: ' + JSON.stringify(row1));
-  check(!row1.on && row2.on && /^d1:/.test(row2.focus) && row2.t === row2.hero && /^Nou pe /.test(row2.src) && /★|TMDB/.test(row2.meta) && row2.poster,
+  check(!row1.on && row2.on && /^d1:/.test(row2.focus) && row2.t === row2.cap && /^Nou pe /.test(row2.src) && /★|TMDB/.test(row2.meta) && row2.poster,
     'second row: the strip shows the title in focus ("' + row2.t + '", ' + row2.src + '); not on the first row');
+  check(row2.cap !== row1.hero && row2.hero === row1.hero && row2.sameBd, 'the cover out of sight is not drawn again while the strip is shown (still "' + row2.hero + '")');
   check(row2.stripTop >= row2.menuBottom && Math.abs(row2.top - 250) <= 2 && row2.stripBottom < row2.top, 'the strip sits under the menu and the second row right under it (row at ' + row2.top + ' px)');
   await key('ArrowRight', 1, 40);
   var row2b = await page.evaluate(function () { var s = document.getElementById('dc-strip'); return { on: s.classList.contains('on'), t: (s.querySelector('.t') || {}).textContent, focus: Nav.current().querySelector('.cap').textContent }; });
@@ -773,11 +777,19 @@ var META = {
   await sleep(700);
   var wh2 = await page.evaluate(function () { return document.getElementById('dc-strip').classList.contains('on'); });
   check(wh1.on && wh1.t === wh1.hero && !wh2, 'moved by the wheel: the strip at the second row (' + wh1.t + '), gone at the top');
-  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d1"] .card')); });
+  // down from the second card, two steps along the second row, then up: the focus lands on another card of the first row
+  await page.evaluate(function () { Nav.focus(document.querySelectorAll('.disc .row-track[data-grow="d0"] .card')[1]); });
   await sleep(900);
-  await key('ArrowUp', 1, 1400);
-  var back1 = await page.evaluate(function () { return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc #dc-body .row-block').getBoundingClientRect().top), focus: Nav.current().getAttribute('data-id') }; });
+  await key('ArrowDown', 1, 700);
+  await key('ArrowRight', 2, 400);
+  var upBefore = await page.evaluate(function () { return document.querySelector('#dc-hero h1').textContent; });
+  await key('ArrowUp', 1, 30);
+  var up0 = await page.evaluate(function () { return { hero: document.querySelector('#dc-hero h1').textContent, cap: Nav.current().querySelector('.cap').textContent }; });
+  console.log('   up: cover before "' + upBefore + '", ' + JSON.stringify(up0));
+  await sleep(1400);
+  var back1 = await page.evaluate(function () { return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc #dc-body .row-block').getBoundingClientRect().top), focus: Nav.current().getAttribute('data-id'), hero: document.querySelector('#dc-hero h1').textContent }; });
   check(!back1.on && /^d0:/.test(back1.focus) && back1.top >= 168, 'back on the first row: no strip, the cover above it as before (row at ' + back1.top + ' px; ' + row1.top + ' coming from the cover)');
+  check(upBefore !== up0.cap && up0.hero === up0.cap && back1.hero === up0.cap, 'going up, the cover is already the card the focus lands on ("' + up0.hero + '") before it comes into sight');
   // a trailer on the cover: third, after "Mai multe", only when the title has one (Severance has; the YouTube one is used)
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);
@@ -826,7 +838,12 @@ var META = {
   var fyPick = fyIds.filter(function (id) { var m = /^tm([mt])(\d+)$/.exec(id); return m && !tmdbUrls.some(function (u) { return u.indexOf('/' + (m[1] === 'm' ? 'movie' : 'tv') + '/' + m[2] + '?') === 0; }); })[0];
   if (fyPick) { var fm = /^tm([mt])(\d+)$/.exec(fyPick); VIDEOS[(fm[1] === 'm' ? 'movie' : 'tv') + '/' + fm[2]] = [{ site: 'YouTube', key: 'fyTrailer01', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2020-01-01T00:00:00.000Z' }]; }
   await page.evaluate(function (id) { Nav.focus(document.querySelector('.foryou .card[data-rec="' + id + '"]')); }, fyPick);
+  await sleep(350);   // the cover has followed the focus; its details come a moment later
+  var fyBefore = tmdbUrls.length;
+  await page.evaluate(function () { window.__fyHero = document.getElementById('fy-hero'); window.__fyBd = document.querySelector('#fy-hero .bd'); window.__fyImg = document.querySelector('#fy-hero .bd img'); window.__fyH1 = document.querySelector('#fy-hero h1'); });
   await page.waitForSelector('#fy-trailer', { timeout: 5000 }).catch(function () {});
+  var fyKept = await page.evaluate(function () { return { hero: document.getElementById('fy-hero') === window.__fyHero, bd: document.querySelector('#fy-hero .bd') === window.__fyBd, img: !!window.__fyImg && document.querySelector('#fy-hero .bd img') === window.__fyImg, h1: document.querySelector('#fy-hero h1') === window.__fyH1 }; });
+  check(tmdbUrls.length > fyBefore && fyKept.hero && fyKept.bd && fyKept.img, 'the details fill the cover in place: the panel and its picture are kept (' + JSON.stringify(fyKept) + ')');
   var fy = await page.evaluate(function () { var b = document.getElementById('fy-trailer'); return { order: Array.prototype.map.call(document.querySelectorAll('#fy-hero .actions .btn'), function (x) { return x.id; }).join(','), yt: b && b.getAttribute('data-yt') }; });
   nl = launches.length;
   await page.evaluate(function () { var b = document.getElementById('fy-trailer'); if (b) b.click(); });

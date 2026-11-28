@@ -568,6 +568,39 @@
   }
   /** The page stays as it is when only its big picture changes (the opening animation is not played again). */
   function settled() { var el = screenEl.firstElementChild; if (el) el.classList.remove('screen-in', 'screen-back'); }
+  /* A big picture (or the strip of "Descoperă") is changed in place: each part whose markup is the same as last time is
+   * kept, so the TV does not decode and draw again the picture, the panel's large shadow or the title while only the
+   * line under it changes (drawing a whole cover again costs it more than a step of the focus). depth: how many levels
+   * down the parts are compared (1: the panel's parts and the parts of those). A part with data-k is the same while its
+   * key is (a picture: its address, whether it had loaded when the markup was made or not). markKids notes a fresh one. */
+  function markKids(el, depth) {
+    if (!el) return;
+    el.hhKids = Array.prototype.map.call(el.children, function (k) { if (depth > 0) markKids(k, depth - 1); return k.outerHTML; });
+  }
+  function openTag(h) { return h.slice(0, h.indexOf('>') + 1); }
+  function patchKids(el, nu, depth) {
+    var olds = Array.prototype.slice.call(el.children), news = Array.prototype.slice.call(nu.children), prev = el.hhKids, i;
+    var marks = news.map(function (k) { return k.outerHTML; });
+    if (!prev || prev.length !== news.length || olds.length !== news.length) {
+      while (el.firstChild) el.removeChild(el.firstChild);
+      news.forEach(function (k) { el.appendChild(k); if (depth > 0) markKids(k, depth - 1); });
+    } else for (i = 0; i < news.length; i++) {
+      var k = news[i].getAttribute('data-k');
+      if (marks[i] === prev[i] || (k && k === olds[i].getAttribute('data-k'))) continue;
+      // same opening tag and no state on it (a focus): its own parts are compared; otherwise it is put in whole
+      if (depth > 0 && openTag(marks[i]) === openTag(prev[i]) && olds[i].className === news[i].className) patchKids(olds[i], news[i], depth - 1);
+      else { el.replaceChild(news[i], olds[i]); if (depth > 0) markKids(news[i], depth - 1); }
+    }
+    el.hhKids = marks;
+  }
+  function patchInto(el, html, depth) {
+    var tmp = document.createElement('div'); tmp.innerHTML = html;
+    var nu = tmp.firstElementChild; if (!nu || !el) return;
+    if (el.className !== nu.className) el.className = nu.className;
+    patchKids(el, nu, depth);
+  }
+  /** After a big picture was changed: the focus goes back to its button when that button was drawn again. */
+  function refocus(had, hadId) { if (had && hadId && !document.body.contains(had)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); } }
   /** Where a title of "Lista mea" was added from, in the TV's language (older records kept the text itself). */
   function fromText(f) {
     if (!f) return '';
@@ -609,8 +642,8 @@
   }
   function heroArt(c) {
     var h = hue(c.id);
-    return c.backdrop ? '<div class="bd">' + recImg(c.backdrop) + '</div><div class="fade"></div>'
-      : '<div class="bd" style="background:linear-gradient(105deg,hsl(' + h + ',30%,9%) 0%,hsl(' + h + ',34%,17%) 55%,hsl(' + ((h + 30) % 360) + ',40%,26%) 100%)">' + (c.poster ? '<div class="hero-poster">' + recImg(c.poster) + '</div>' : '') + '</div>';
+    return c.backdrop ? '<div class="bd" data-k="' + esc(c.backdrop) + '">' + recImg(c.backdrop) + '</div><div class="fade"></div>'
+      : '<div class="bd" data-k="' + esc('flat ' + c.id + ' ' + (c.poster || '')) + '" style="background:linear-gradient(105deg,hsl(' + h + ',30%,9%) 0%,hsl(' + h + ',34%,17%) 55%,hsl(' + ((h + 30) % 360) + ',40%,26%) 100%)">' + (c.poster ? '<div class="hero-poster">' + recImg(c.poster) + '</div>' : '') + '</div>';
   }
   /** "Unde îl vezi" (with a subscription / to buy or rent, in Romania) and the series' next or latest episode. */
   function whereBox(d) {
@@ -655,8 +688,7 @@
     function setHero(id, d) {
       var c = items[id], el = document.getElementById('fy-hero'); if (!c || !el) return;
       var had = Nav.current(), hadId = had && had.id;
-      heroId = id; settled(); el.outerHTML = heroHtml(c, d);
-      if (hadId && /^fy-/.test(hadId)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); }
+      heroId = id; settled(); patchInto(el, heroHtml(c, d), 1); refocus(had, hadId);
       if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('fy-hero')) setHero(id, dd); });
     }
     function message(text) { return '<div class="rec-msg">' + esc(text) + '</div>'; }
@@ -687,6 +719,7 @@
         }
       }
       screenEl.innerHTML = '<div class="home foryou"><div class="scroll" id="fy-scroll">' + body + '<div style="height:120px"></div></div>' + topbarHtml('foryou') + '</div>';
+      markKids(document.getElementById('fy-hero'), 1);
       var homeEl = screenEl.firstChild, sc = document.getElementById('fy-scroll');
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };
       bindTopbar('foryou');
@@ -751,7 +784,7 @@
   SCREENS.discover = function () {
     if (!profile) return back();
     var D = HH.discover, pid = profile.profileId, here = stack[stack.length - 1], chip = Disc.chip(), stickOf = Recs.stickCheck();
-    var items = {}, rowsOf = [], heroId = null, heroDetails = null, state = null, chipTimer = null, me = {};
+    var items = {}, rowsOf = [], heroId = null, heroDetails = null, heroStale = false, state = null, chipTimer = null, me = {};
     discNow = me; discPanel = null;
     function onScreen() { return discNow === me && stack[stack.length - 1] === here && !Player.isOpen(); }
     function provName(k) { return k === 'cin' ? T.dcCinema : (D.provider(k) || {}).name || ''; }
@@ -846,18 +879,23 @@
           : '<span class="btn play" data-f data-top data-id="dc-add" id="dc-add" data-act="' + (inL ? 'remove' : 'add') + '">' + Icon.x(inL ? 'check' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>') +
         '<span class="btn sec" data-f data-top data-id="dc-more" id="dc-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' + trailerBtn('dc-trailer', d && d.trailer, true) + '</div></div></div>';
     }
+    /** The cover follows the focus. From the second row down it is out of sight under the strip, so it is only noted
+     *  then and drawn when the page goes back up (each cover drawn costs the TV, and nobody sees this one). */
     function setHero(id, d) {
       var c = items[id], el = document.getElementById('dc-hero'); if (!c || !el) return;
       var had = Nav.current(), hadId = had && had.id;
-      heroId = id; heroDetails = d || null; settled(); el.outerHTML = heroHtml(c, d); fillStrip();
-      if (hadId && /^dc-/.test(hadId)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); }
+      heroId = id; heroDetails = d || null;
+      if (stripOn()) heroStale = true;
+      else { heroStale = false; settled(); patchInto(el, heroHtml(c, d), 1); refocus(had, hadId); }
+      fillStrip();
       if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('dc-hero')) setHero(id, dd); });
     }
+    function stripOn() { var s = document.getElementById('dc-strip'); return !!s && s.classList.contains('on'); }
     /* From the second row down the big cover is out of sight, so a thin strip under the menu says what is in focus:
      * its poster, name, where it comes from and the rating (the first row keeps the cover as it is). */
     function stripHtml(c, d) {
-      return '<div class="dstrip" data-act="more">' + (c.backdrop ? '<div class="sbd">' + recImg(c.backdrop) + '</div>' : '') +
-        '<div class="sp">' + recImg(c.poster) + '</div><div class="st"><div class="t">' + esc(c.name) + '</div>' +
+      return '<div class="dstrip" data-act="more">' + (c.backdrop ? '<div class="sbd" data-k="' + esc(c.backdrop) + '">' + recImg(c.backdrop) + '</div>' : '') +
+        '<div class="sp" data-k="' + esc(c.poster || 'none') + '">' + recImg(c.poster) + '</div><div class="st"><div class="t">' + esc(c.name) + '</div>' +
         '<div class="l2">' + srcLine(c, d) + '<span class="metaline">' + recMeta(c, d, true, 2) + '</span></div></div></div>';
     }
     /** The title the strip is about: the card in focus (the cover follows it a moment later), else the cover's. */
@@ -869,8 +907,12 @@
       var s = document.getElementById('dc-strip'); if (!s) return;
       id = id || stripId();
       var c = items[id];
-      if (!c) { s.innerHTML = ''; s.removeAttribute('data-for'); s.classList.remove('on'); return; }
-      s.innerHTML = stripHtml(c, id === heroId ? heroDetails : null); s.setAttribute('data-for', id);
+      if (!c) { s.innerHTML = ''; s.hhHtml = null; s.removeAttribute('data-for'); s.classList.remove('on'); return; }
+      var html = stripHtml(c, id === heroId ? heroDetails : null);
+      s.setAttribute('data-for', id);
+      if (s.hhHtml === html) return;   // the same title again (the cover caught up with the focus): nothing to draw
+      if (s.firstElementChild) patchInto(s.firstElementChild, html, 1); else { s.innerHTML = html; markKids(s.firstElementChild, 1); }
+      s.hhHtml = html;
     }
     /** Shown once the page has moved down to the second row, however it got there (remote, Back, wheel, a redraw). */
     function stripAt(y) {
@@ -879,6 +921,8 @@
       var on = !!b && y >= b.getBoundingClientRect().top - sc.getBoundingClientRect().top - 250 - 40;
       if (on && s.getAttribute('data-for') !== stripId()) fillStrip();
       s.classList.toggle('on', on);
+      // back up to the first row: the cover is drawn for the card the focus lands on before it comes into sight
+      if (!on && heroStale) { var id = stripId(); clearTimeout(heroFollow && heroFollow.t); setHero(id, id === heroId ? heroDetails : null); }
     }
     stripFollow = function (el) {   // a card in focus: its name at once, not the cover's of a moment ago
       var s = document.getElementById('dc-strip'), r = el.getAttribute('data-rec');
@@ -893,7 +937,7 @@
     function noteOf(p, has) { p = p || {}; return p.badKey ? T.recsBadKey : p.noKey ? T.dcNoKey : p.keyUnread ? T.dcKeyUnread : p.offline ? (has ? T.dcOfflineOld : T.dcOffline) : ''; }
     function troubled(st) { return !!(st && (st.failed || noteOf(st.problems, true))); }
     function bodyHtml(st) {
-      heroFollow = null; items = {}; rowsOf = []; heroId = null; heroDetails = null;
+      heroFollow = null; items = {}; rowsOf = []; heroId = null; heroDetails = null; heroStale = false;
       if (!st || st.loading) return skeleton();
       var p = st.problems || {}, nope = Recs.local(pid).nope.items || {};
       st.rows.forEach(function (r) {   // titles turned down on this profile are left out here too
@@ -919,13 +963,13 @@
     }
     function drawBody(st) {
       state = st; var b = document.getElementById('dc-body'), sc = document.getElementById('dc-scroll'); if (!b) return;
-      settled(); b.innerHTML = bodyHtml(st); fillStrip(); afterBody(); stripAt(Nav.offset(sc, 'y'));
+      settled(); b.innerHTML = bodyHtml(st); markKids(document.getElementById('dc-hero'), 1); fillStrip(); afterBody(); stripAt(Nav.offset(sc, 'y'));
     }
     function draw(st) {
       state = st;
       screenEl.innerHTML = '<div class="home disc"><div class="scroll" id="dc-scroll">' + chipsHtml() + '<div id="dc-body">' + bodyHtml(st) + '</div><div class="dc-end"></div></div>' +
         '<div class="dstrip-wrap" id="dc-strip"></div>' + topbarHtml('discover') + '</div>';
-      fillStrip();
+      markKids(document.getElementById('dc-hero'), 1); fillStrip();
       var homeEl = screenEl.firstChild, sc = document.getElementById('dc-scroll');
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); stripAt(y); };
       bindTopbar('discover');
@@ -937,7 +981,7 @@
         if (el.hasAttribute('data-chip')) { select(el.dataset.chip); return; }
         if (el.hasAttribute('data-rec')) { Nav.remember('discover'); go('rec', { id: el.dataset.rec, from: 'discover', via: viaOf(el.dataset.rec) }); return; }
         if (el.dataset.act === 'trailer') { openTrailer(el.getAttribute('data-yt')); return; }
-        var c = items[heroId]; if (!c) return;
+        var c = items[el.closest('#dc-strip') ? el.closest('#dc-strip').getAttribute('data-for') : heroId]; if (!c) return;
         var act = el.dataset.act;
         if (act === 'more') { Nav.remember('discover'); go('rec', { id: c.id, from: 'discover', via: viaOf(c.id) }); return; }
         if (act === 'open') { var t = stickOf(c); if (t) { if (heroDetails && heroDetails.trailer && !trailerOf[t.key]) trailerOf[t.key] = heroDetails.trailer; Nav.remember('discover'); go('detail', { key: t.key }); } return; }
@@ -1019,8 +1063,7 @@
     function setHero(id, d) {
       var x = items[id], el = document.getElementById('ml-hero'); if (!x || !el) return;
       var had = Nav.current(), hadId = had && had.id;
-      heroId = id; settled(); el.outerHTML = heroHtml(x, d);
-      if (hadId && /^ml-/.test(hadId)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); }
+      heroId = id; settled(); patchInto(el, heroHtml(x, d), 1); refocus(had, hadId);
       if (!d) laterDetails(x.c, function (dd) { if (heroId === id && document.getElementById('ml-hero')) setHero(id, dd); });
     }
     function draw() {
@@ -1042,6 +1085,7 @@
         });
       }
       screenEl.innerHTML = '<div class="home mylist"><div class="scroll" id="ml-scroll">' + body + '<div style="height:120px"></div></div>' + topbarHtml('mylist') + '</div>';
+      markKids(document.getElementById('ml-hero'), 1);
       var homeEl = screenEl.firstChild, sc = document.getElementById('ml-scroll');
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };
       bindTopbar('mylist');
