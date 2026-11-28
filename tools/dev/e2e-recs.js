@@ -135,7 +135,8 @@ var VIDEOS = {
   'tv/95396': [{ site: 'YouTube', key: 'sevTeaser01', type: 'Teaser', official: true, iso_639_1: 'en', published_at: '2021-11-01T00:00:00.000Z' },
     { site: 'YouTube', key: 'xEQP4VVuyrY', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2022-01-13T00:00:00.000Z' },
     { site: 'Vimeo', key: '123456789', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2022-02-01T00:00:00.000Z' }],
-  'tv/1396': [{ site: 'YouTube', key: 'HhesaQXLuRY', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2008-01-01T00:00:00.000Z' }]
+  'tv/1396': [{ site: 'YouTube', key: 'HhesaQXLuRY', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2008-01-01T00:00:00.000Z' }],
+  'movie/693134': [{ site: 'YouTube', key: 'duneTwoTrl1', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2023-05-03T00:00:00.000Z' }]
 };
 var tmdbLog = [], tmdbUrls = [], aniLog = [], delayMs = 0, offline = false;
 var tmdbServer = http.createServer(function (req, res) {
@@ -146,6 +147,7 @@ var tmdbServer = http.createServer(function (req, res) {
   if (q.get('api_key') !== KEY) return send(401, { status_code: 7, status_message: 'Invalid API key' });
   var m;
   if (p === '/find/tt0903747') return send(200, { movie_results: [], tv_results: [{ id: 1396, name: 'Breaking Bad', first_air_date: '2008-01-20', genre_ids: [18, 80] }] });
+  if (p === '/find/tt0410975') return send(200, { movie_results: [], tv_results: [{ id: 693, name: 'Desperate Housewives', first_air_date: '2004-10-03', genre_ids: [35, 18, 9648] }] });
   if (p === '/find/tt1375666') return send(200, { movie_results: [{ id: 27205, title: 'Inception', release_date: '2010-07-15', genre_ids: [28, 878, 12] }], tv_results: [] });
   if ((m = /^\/(movie|tv)\/(\d+)\/videos$/.exec(p))) return send(200, { id: +m[2], results: VIDEOS[m[1] + '/' + m[2]] || [] });
   if ((m = /^\/(movie|tv)\/(\d+)\/recommendations$/.exec(p))) return send(200, { page: 1, results: (REC[m[1] + '/' + m[2]] || []).map(function (id) { return result(byId(m[1], id), q.get('language') === 'en-US'); }) });
@@ -749,10 +751,30 @@ var META = {
   check(!row1.on && row2.on && /^d1:/.test(row2.focus) && row2.t === row2.hero && /^Nou pe /.test(row2.src) && /★|TMDB/.test(row2.meta) && row2.poster,
     'second row: the strip shows the title in focus ("' + row2.t + '", ' + row2.src + '); not on the first row');
   check(row2.stripTop >= row2.menuBottom && Math.abs(row2.top - 250) <= 2 && row2.stripBottom < row2.top, 'the strip sits under the menu and the second row right under it (row at ' + row2.top + ' px)');
-  await key('ArrowRight', 1, 900);
+  await key('ArrowRight', 1, 40);
   var row2b = await page.evaluate(function () { var s = document.getElementById('dc-strip'); return { on: s.classList.contains('on'), t: (s.querySelector('.t') || {}).textContent, focus: Nav.current().querySelector('.cap').textContent }; });
-  check(row2b.on && row2b.t === row2b.focus, 'the strip follows the focus along the row (' + row2b.t + ')');
+  check(row2b.on && row2b.t === row2b.focus, 'the strip follows the focus along the row, at once (' + row2b.t + ')');
+  await sleep(900);
   await shot('descopera-banda-randul-2');
+  // Back from the second row: up to the menu, the page back at the top, no strip over the categories
+  await key('Escape', 1, 900);
+  var bk = await page.evaluate(function () {
+    var s = document.getElementById('dc-strip'), chip = document.querySelector('.dchip.sel').getBoundingClientRect(), hit = document.elementFromPoint(chip.left + chip.width / 2, chip.top + chip.height / 2);
+    return { on: s.classList.contains('on'), focus: Nav.current().getAttribute('data-id'), chipHit: !!(hit && hit.closest('.dchip')) };
+  });
+  check(!bk.on && bk.focus === 'm-discover' && bk.chipHit, 'Back from the second row: on the menu, the categories visible and clickable, no strip (' + JSON.stringify(bk) + ')');
+  // the wheel (Magic Remote): the strip comes with the page, not with the focus
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card')); });
+  await sleep(700);
+  await page.evaluate(function () { var sc = document.getElementById('dc-scroll'), b = sc.querySelectorAll('#dc-body .row-block')[1]; Nav.scrollBy(sc, 'y', Math.round(b.getBoundingClientRect().top - 250)); });
+  await sleep(700);
+  var wh1 = await page.evaluate(function () { var s = document.getElementById('dc-strip'); return { on: s.classList.contains('on'), t: (s.querySelector('.t') || {}).textContent, hero: document.querySelector('#dc-hero h1').textContent }; });
+  await page.evaluate(function () { var sc = document.getElementById('dc-scroll'); Nav.scrollBy(sc, 'y', -Nav.offset(sc, 'y')); });
+  await sleep(700);
+  var wh2 = await page.evaluate(function () { return document.getElementById('dc-strip').classList.contains('on'); });
+  check(wh1.on && wh1.t === wh1.hero && !wh2, 'moved by the wheel: the strip at the second row (' + wh1.t + '), gone at the top');
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d1"] .card')); });
+  await sleep(900);
   await key('ArrowUp', 1, 1400);
   var back1 = await page.evaluate(function () { return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc #dc-body .row-block').getBoundingClientRect().top), focus: Nav.current().getAttribute('data-id') }; });
   check(!back1.on && /^d0:/.test(back1.focus) && back1.top >= 168, 'back on the first row: no strip, the cover above it as before (row at ' + back1.top + ' px; ' + row1.top + ' coming from the cover)');
@@ -797,6 +819,20 @@ var META = {
   await sleep(300);
   check(await page.evaluate(function () { return !document.getElementById('rc-trailer'); }), '"Mai multe" for a title without a trailer: no button');
   await key('Escape', 1, 600);
+  // "Pentru tine": on the cover too, between "Mai multe" and "Nu mă interesează" (a card whose details were not asked yet gets a trailer)
+  await page.evaluate(function () { App.go('foryou'); });
+  await page.waitForSelector('.foryou .card.rec', { timeout: 15000 });
+  var fyIds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.foryou .card.rec'), function (c) { return c.getAttribute('data-rec'); }); });
+  var fyPick = fyIds.filter(function (id) { var m = /^tm([mt])(\d+)$/.exec(id); return m && !tmdbUrls.some(function (u) { return u.indexOf('/' + (m[1] === 'm' ? 'movie' : 'tv') + '/' + m[2] + '?') === 0; }); })[0];
+  if (fyPick) { var fm = /^tm([mt])(\d+)$/.exec(fyPick); VIDEOS[(fm[1] === 'm' ? 'movie' : 'tv') + '/' + fm[2]] = [{ site: 'YouTube', key: 'fyTrailer01', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2020-01-01T00:00:00.000Z' }]; }
+  await page.evaluate(function (id) { Nav.focus(document.querySelector('.foryou .card[data-rec="' + id + '"]')); }, fyPick);
+  await page.waitForSelector('#fy-trailer', { timeout: 5000 }).catch(function () {});
+  var fy = await page.evaluate(function () { var b = document.getElementById('fy-trailer'); return { order: Array.prototype.map.call(document.querySelectorAll('#fy-hero .actions .btn'), function (x) { return x.id; }).join(','), yt: b && b.getAttribute('data-yt') }; });
+  nl = launches.length;
+  await page.evaluate(function () { var b = document.getElementById('fy-trailer'); if (b) b.click(); });
+  await sleep(500);
+  check(!!fyPick && fy.order === 'fy-add,fy-more,fy-trailer,fy-nope' && fy.yt === 'fyTrailer01' && launches.length === nl + 1 && launches[nl].params.contentTarget === 'v=fyTrailer01',
+    '"Pentru tine": "Trailer" on the cover (' + fy.order + ') and it opens');
   // "Lista mea" (Severance is in it): on the cover too
   await page.evaluate(function () { App.go('mylist'); });
   await page.waitForSelector('.mylist .card.rec', { timeout: 8000 });
@@ -829,6 +865,14 @@ var META = {
   var inc = await stickPage('Inception');
   check(!/d-trailer/.test(inc) && tmdbUrls.length - bT2 === 2, 'Inception: TMDB has no trailer, no button (' + inc + ')');
   await key('Escape', 1, 600);
+  await page.evaluate(function () { App.go('rec', { id: 'tmm693134', from: 'discover' }); });
+  await page.waitForSelector('#rc-trailer', { timeout: 8000 }).catch(function () {});
+  var bD = tmdbUrls.length;
+  await page.evaluate(function () { document.getElementById('rc-open').click(); });
+  await sleep(1800);
+  var dune = await page.evaluate(function () { return { h: document.querySelector('.detail-head h1').textContent, order: Array.prototype.map.call(document.querySelectorAll('.detail-head .actions .btn'), function (x) { return x.id; }).join(',') }; });
+  check(/^Dune/.test(dune.h) && /^d-start,d-trailer,d-watched/.test(dune.order) && tmdbUrls.length === bD, '"Mai multe" → "Deschide": the trailer already known, nothing asked; a film: next to "De la început" (' + dune.order + ')');
+  await key('Escape', 1, 600); await key('Escape', 1, 600);
   var bT3 = tmdbUrls.length;
   bbOrder = await stickPage('Breaking Bad');
   check(/d-trailer/.test(bbOrder) && tmdbUrls.length === bT3, 'opened again: the button at once, nothing asked again');
@@ -841,6 +885,18 @@ var META = {
   check(tmdbUrls.length === bT4, 'Play pressed right away: nothing asked for the trailer (' + (tmdbUrls.length - bT4) + ' requests)');
   await page.evaluate(function () { Player.close && Player.close(); });
   await sleep(800);
+  delayMs = 700;
+  await page.evaluate(function () { var lib = Data.lib(), k = Object.keys(lib.titles).filter(function (x) { return lib.titles[x].title === 'Desperate Housewives'; })[0]; App.go('detail', { key: k }); });
+  await sleep(1500);   // the lookup has started (1.2 s), its first answer not back yet
+  var bP = tmdbUrls.length, started = tmdbUrls.slice(bT4).map(function (u) { return u.split('?')[0]; });
+  await page.evaluate(function () { var e = Data.lib().byItem.f1_dh1; Player.open(e, { profileId: 'demo', name: 'Cătălin' }, { mode: 'resume', title: App.titleFor(e) }); });
+  await sleep(3000);
+  check(started.join(',') === '/find/tt0410975' && tmdbUrls.length === bP, 'Play while the trailer is looked up: the request on its way ends, nothing more is asked during the video (' + started.join(', ') + ' then ' + (tmdbUrls.length - bP) + ')');
+  await page.evaluate(function () { Player.close && Player.close(); });
+  delayMs = 0;
+  await sleep(1800);
+  var again = tmdbUrls.slice(bP).map(function (u) { return u.split('?')[0]; });
+  check(again.join(',') === '/find/tt0410975,/tv/693/videos', 'back on the page after the video: looked up again, whole this time (' + again.join(', ') + ')');
   // Setări › Despre: the sources and the notices, reached with the remote
   await page.evaluate(function () { App.go('setup'); });
   await page.waitForSelector('#about');

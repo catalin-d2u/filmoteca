@@ -123,7 +123,7 @@
       x.open('GET', 'appinfo.json', true); x.send();
     } catch (err) { then(''); }
   }
-  var stickTrailers = {};   // a stick title's trailer (a YouTube id) once found, for this app session
+  var trailerOf = {};   // a stick title's trailer (a YouTube id) once found, for this app session (by title key)
   /** A trailer opens in the TV's own YouTube app (the web browser if that app is missing); Back there comes back here. */
   var YT_APP = 'youtube.leanback.v4', LAUNCH = 'luna://com.webos.applicationManager/launch';
   function openTrailer(key) {
@@ -134,7 +134,10 @@
       if (/^timeout/.test(String(err && err.message))) throw err;   // it may still be starting: no second app over it
       Diag.log('warn', 'YouTube app did not start (' + (err && err.message) + '), trying the browser');
       return Luna.call(LAUNCH, { id: 'com.webos.app.browser', params: { target: 'https://www.youtube.com/watch?v=' + key } }, 10000);
-    }).then(null, function (err) { Diag.log('bad', 'trailer ' + key + ': ' + (err && err.message)); toast(T.trailerFailed); });
+    }).then(null, function (err) {
+      Diag.log('bad', 'trailer ' + key + ': ' + (err && err.message));
+      if (!/^timeout/.test(String(err && err.message))) toast(T.trailerFailed);   // no answer yet: YouTube may still come up
+    });
   }
   function trailerBtn(id, key, act) {
     return key ? '<span class="btn sec" data-f data-top data-id="' + id + '" id="' + id + '"' + (act ? ' data-act="trailer" data-yt="' + esc(key) + '"' : '') + '>' + Icon.x('film') + ' ' + T.trailer + '</span>' : '';
@@ -479,9 +482,10 @@
       '<div class="blurb">' + esc(m && m.overview ? m.overview : (main ? main.fileName : '')) + '</div><div class="actions">';
     if (resumeEntry) html += '<span class="btn play" data-f data-top data-id="d-resume" id="d-resume">' + Icon.x('play') + ' ' + T.resume + ' · ' + (t.kind !== 'movie' ? HH.library.episodeLabel(resumeEntry) + ' · ' : '') + Player.fmt(progress[resumeEntry.itemId].positionMs / 1000) + '</span>';
     if (nextEntry && !resumeEntry) html += '<span class="btn play" data-f data-top data-id="d-next" id="d-next">' + Icon.x('play') + ' ' + (last ? T.next + ' · ' : T.play + ' · ') + HH.library.episodeLabel(nextEntry) + '</span>';
-    if (main) html += '<span class="btn ' + (resumeEntry ? 'sec' : 'play') + '" data-f data-top data-id="d-start" id="d-start">' + (resumeEntry ? Icon.x('restart') + ' ' : Icon.x('play') + ' ') + T.fromStart + '</span><span class="btn sec" data-f data-top data-id="d-watched" id="d-watched">' + Icon.x('check') + ' ' + (progress[main.itemId] && progress[main.itemId].watched ? T.markUnwatched : T.markWatched) + '</span>';
+    if (main) html += '<span class="btn ' + (resumeEntry ? 'sec' : 'play') + '" data-f data-top data-id="d-start" id="d-start">' + (resumeEntry ? Icon.x('restart') + ' ' : Icon.x('play') + ' ') + T.fromStart + '</span>' +
+      trailerBtn('d-trailer', trailerOf[t.key]) + '<span class="btn sec" data-f data-top data-id="d-watched" id="d-watched">' + Icon.x('check') + ' ' + (progress[main.itemId] && progress[main.itemId].watched ? T.markUnwatched : T.markWatched) + '</span>';
     if (resumeEntry && !main) html += '<span class="btn sec" data-f data-top data-id="d-restart" id="d-restart">' + Icon.x('restart') + ' ' + T.fromStart + '</span>';
-    html += trailerBtn('d-trailer', stickTrailers[t.key]);   // known from an earlier visit: drawn at once
+    if (!main) html += trailerBtn('d-trailer', trailerOf[t.key]);   // known from an earlier visit: drawn at once (a film: next to "De la început")
     var inRow = HH.progress.continueWatching(progress, 50, function (id) { var x = lib.byItem[id]; return x ? x.titleKey : null; }).filter(function (r) { var x = lib.byItem[r.itemId]; return x && x.titleKey === t.key; })[0];
     if (inRow) html += '<span class="btn ghost" data-f data-top data-id="d-hide" id="d-hide">' + Icon.x('hide') + ' ' + T.hideFromRow + '</span>';
     html += '<span class="btn ghost" data-f data-top data-id="d-correct" id="d-correct">' + Icon.x('edit') + ' ' + T.correct + '</span></div></div>';
@@ -526,19 +530,19 @@
     };
     if ((b = document.getElementById('d-hide'))) b.onclick = function () { mark(lib.byItem[inRow.itemId], 'hide', this); };
     var here = stack[stack.length - 1];
-    function bindTrailer() { var tb = document.getElementById('d-trailer'); if (tb) tb.onclick = function () { openTrailer(stickTrailers[t.key]); }; }
+    function bindTrailer() { var tb = document.getElementById('d-trailer'); if (tb) tb.onclick = function () { openTrailer(trailerOf[t.key]); }; }
     bindTrailer();
     function onPage() { return stack[stack.length - 1] === here && !Player.isOpen(); }
     // asked only when the page stays open a moment (not on the way to Play), never while a video plays
-    if (stickTrailers[t.key] === undefined) setTimeout(function () {
+    if (trailerOf[t.key] === undefined) setTimeout(function () {
       if (!onPage()) return;
-      Recs.stickTrailer(t, m).then(function (k) {
-        if (!k) return;   // none (kept by Recs), or no internet (asked again next time)
-        stickTrailers[t.key] = k;
+      Recs.stickTrailer(t, m, onPage).then(function (k) {   // stops between its requests once Play is pressed or the page is left
+        if (!k) return;   // none (kept by Recs), or not now (asked again next time)
+        trailerOf[t.key] = k;
         if (!onPage() || document.getElementById('d-trailer')) return;
         var acts = screenEl.querySelector('.detail-head .actions'); if (!acts) return;
-        var ghost = acts.querySelector('.btn.ghost'), btn = trailerBtn('d-trailer', k);
-        if (ghost) ghost.insertAdjacentHTML('beforebegin', btn); else acts.insertAdjacentHTML('beforeend', btn);
+        var before = document.getElementById('d-watched') || acts.querySelector('.btn.ghost'), btn = trailerBtn('d-trailer', k);
+        if (before) before.insertAdjacentHTML('beforebegin', btn); else acts.insertAdjacentHTML('beforeend', btn);
         bindTrailer();
       });
     }, 1200);
@@ -856,16 +860,29 @@
         '<div class="sp">' + recImg(c.poster) + '</div><div class="st"><div class="t">' + esc(c.name) + '</div>' +
         '<div class="l2">' + srcLine(c, d) + '<span class="metaline">' + recMeta(c, d, true, 2) + '</span></div></div></div>';
     }
-    function fillStrip() {
-      var s = document.getElementById('dc-strip'), c = items[heroId]; if (!s) return;
-      if (!c) { s.innerHTML = ''; s.removeAttribute('data-for'); s.classList.remove('on'); return; }
-      s.innerHTML = stripHtml(c, heroDetails); s.setAttribute('data-for', heroId);
+    /** The title the strip is about: the card in focus (the cover follows it a moment later), else the cover's. */
+    function stripId() {
+      var cur = Nav.current(), body = document.getElementById('dc-body'), r = cur && cur.getAttribute('data-rec');
+      return r && items[r] && body && body.contains(cur) ? r : heroId;
     }
-    stripFollow = function (el) {
+    function fillStrip(id) {
       var s = document.getElementById('dc-strip'); if (!s) return;
-      var m = /^d(\d+):/.exec(el.getAttribute('data-id') || ''), on = !!(m && +m[1] >= 1 && el.dataset.rec);
-      if (on && s.getAttribute('data-for') !== heroId) fillStrip();
+      id = id || stripId();
+      var c = items[id];
+      if (!c) { s.innerHTML = ''; s.removeAttribute('data-for'); s.classList.remove('on'); return; }
+      s.innerHTML = stripHtml(c, id === heroId ? heroDetails : null); s.setAttribute('data-for', id);
+    }
+    /** Shown once the page has moved down to the second row, however it got there (remote, Back, wheel, a redraw). */
+    function stripAt(y) {
+      var s = document.getElementById('dc-strip'), sc = document.getElementById('dc-scroll'); if (!s || !sc) return;
+      var b = rowsOf.length > 1 ? sc.querySelectorAll('#dc-body .row-block')[1] : null;
+      var on = !!b && y >= b.getBoundingClientRect().top - sc.getBoundingClientRect().top - 250 - 40;
+      if (on && s.getAttribute('data-for') !== stripId()) fillStrip();
       s.classList.toggle('on', on);
+    }
+    stripFollow = function (el) {   // a card in focus: its name at once, not the cover's of a moment ago
+      var s = document.getElementById('dc-strip'), r = el.getAttribute('data-rec');
+      if (s && s.classList.contains('on') && r && items[r] && s.getAttribute('data-for') !== r) fillStrip(r);
     };
     function skeleton() {
       var cards = ''; for (var i = 0; i < 7; i++) cards += '<div class="card sk"><div class="art-box"></div><div class="cap">&nbsp;</div></div>';
@@ -900,14 +917,17 @@
       if (rowsOf.length) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
       if (heroId && items[heroId]) { var id = heroId; laterDetails(items[id], function (d) { if (heroId === id && document.getElementById('dc-hero')) setHero(id, d); }); }
     }
-    function drawBody(st) { state = st; var b = document.getElementById('dc-body'); if (!b) return; settled(); b.innerHTML = bodyHtml(st); fillStrip(); afterBody(); }
+    function drawBody(st) {
+      state = st; var b = document.getElementById('dc-body'), sc = document.getElementById('dc-scroll'); if (!b) return;
+      settled(); b.innerHTML = bodyHtml(st); fillStrip(); afterBody(); stripAt(Nav.offset(sc, 'y'));
+    }
     function draw(st) {
       state = st;
       screenEl.innerHTML = '<div class="home disc"><div class="scroll" id="dc-scroll">' + chipsHtml() + '<div id="dc-body">' + bodyHtml(st) + '</div><div class="dc-end"></div></div>' +
         '<div class="dstrip-wrap" id="dc-strip"></div>' + topbarHtml('discover') + '</div>';
       fillStrip();
       var homeEl = screenEl.firstChild, sc = document.getElementById('dc-scroll');
-      sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };
+      sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); stripAt(y); };
       bindTopbar('discover');
       homeEl.onclick = function (ev) {
         if (ev.target.id === 'dc-gback') { closeGenres(); return; }
@@ -920,7 +940,7 @@
         var c = items[heroId]; if (!c) return;
         var act = el.dataset.act;
         if (act === 'more') { Nav.remember('discover'); go('rec', { id: c.id, from: 'discover', via: viaOf(c.id) }); return; }
-        if (act === 'open') { var t = stickOf(c); if (t) { Nav.remember('discover'); go('detail', { key: t.key }); } return; }
+        if (act === 'open') { var t = stickOf(c); if (t) { if (heroDetails && heroDetails.trailer && !trailerOf[t.key]) trailerOf[t.key] = heroDetails.trailer; Nav.remember('discover'); go('detail', { key: t.key }); } return; }
         if (act === 'remove') { Recs.removeFromList(pid, c.id); toast(T.removedFromList.replace('{name}', c.name)); }
         else if (act === 'add') { Recs.addToList(pid, c, { t: 'disc', name: viaOf(c.id) }); toast(T.addedToList.replace('{name}', c.name)); }
         else return;
@@ -1086,7 +1106,7 @@
       if (sim.length) html += '<div class="rowname">' + T.similar + '</div><div class="row"><div class="row-track" data-grow="sim">' + growList('sim', 'rec', sim, function (s) { return 'sim:' + s.id; }, function (s) { return recCard(s, 'sim', pid); }, 12) + '</div></div>';
       html += (d && d.where ? '<div class="attrib">' + T.whereAttrib + '</div>' : '') + '<div style="height:80px"></div></div></div>';
       screenEl.innerHTML = html;
-      if (stickTitle) { document.getElementById('rc-open').onclick = function () { go('detail', { key: stickTitle.key }); }; }
+      if (stickTitle) { document.getElementById('rc-open').onclick = function () { if (d && d.trailer && !trailerOf[stickTitle.key]) trailerOf[stickTitle.key] = d.trailer; go('detail', { key: stickTitle.key }); }; }
       else {
         document.getElementById('rc-list').onclick = function () {
           if (Recs.inList(pid, c.id)) { Recs.removeFromList(pid, c.id); toast(T.removedFromList.replace('{name}', c.name)); }

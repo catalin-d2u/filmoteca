@@ -77,7 +77,7 @@ var RO = {
   aboutWhereL: 'Unde îl vezi', aboutWhere: 'date de la JustWatch, prin TMDB.', aboutAnimeL: 'Anime', aboutAnime: 'recomandări, imagini și descrieri de la AniList.',
   aboutStickL: 'Ce aveți pe stick', aboutStick: 'postere și descrieri de la TVmaze, AniList, Apple iTunes, Wikipedia și Wikidata.', aboutImdbL: 'Note IMDb',
   aboutTrailerL: 'Trailere', aboutTrailer: 'de pe YouTube, așa cum le arată TMDB și AniList; se deschid în aplicația YouTube a televizorului.',
-  aboutNet: 'Doar numele titlurilor și categoria aleasă în Descoperă. Fișierele, progresul și ce vă uitați rămân acasă. Un trailer se vede în aplicația YouTube, ca orice alt video de acolo.'
+  aboutNet: 'Doar numele titlurilor și categoria aleasă în Descoperă. Când deschizi pagina unui titlu de pe stick, numele lui pleacă o dată, ca să-i găsesc trailerul. Fișierele, progresul și ce vă uitați rămân acasă. Un trailer se vede în aplicația YouTube, ca orice alt video de acolo.'
 };
 
 var EN = {
@@ -157,7 +157,7 @@ var EN = {
   aboutWhereL: 'Where to watch', aboutWhere: 'data from JustWatch, via TMDB.', aboutAnimeL: 'Anime', aboutAnime: 'recommendations, pictures and descriptions from AniList.',
   aboutStickL: 'What is on the stick', aboutStick: 'posters and descriptions from TVmaze, AniList, Apple iTunes, Wikipedia and Wikidata.', aboutImdbL: 'IMDb ratings',
   aboutTrailerL: 'Trailers', aboutTrailer: 'from YouTube, as TMDB and AniList list them; they open in the TV\'s YouTube app.',
-  aboutNet: 'Only the names of titles and the category chosen in Discover. The files, the progress and what you watch stay at home. A trailer plays in the YouTube app, like any other video there.'
+  aboutNet: 'Only the names of titles and the category chosen in Discover. When you open the page of a title on the stick, its name is sent once, to find its trailer. The files, the progress and what you watch stay at home. A trailer plays in the YouTube app, like any other video there.'
 };
 window.LANG = (function () { try { return (JSON.parse(localStorage.getItem('hh.settings') || '{}').lang) === 'en' ? 'en' : 'ro'; } catch (e) { return 'ro'; } })();
 window.T = window.LANG === 'en' ? EN : RO;
