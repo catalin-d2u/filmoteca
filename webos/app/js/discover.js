@@ -6,7 +6,8 @@
   'use strict';
   var D = window.HH.discover;
   var TTL = 12 * 3600e3, PROVIDERS_TTL = 7 * 864e5, KEEP_MS = 30 * 864e5, LS = 'hh.disc';
-  var kept = null, gen = 0, pending = null;
+  var GENRE_KEEP_MS = 2 * 864e5, GENRE_MAX = 120;   // answers for a genre: a couple of days, and not too many (the TV's storage is small)
+  var kept = null, gen = 0, pending = null, genreKey = null;   // the genre chosen: until the app is closed
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
   function lang() { return 'en-US'; }   // titles keep their English names; a title's page has the text in the TV's language
   function ui() { return window.LANG === 'en' ? 'en' : 'ro'; }   // the English text of the cards is kept only for an English TV
@@ -22,18 +23,21 @@
    *  without internet the old ones are still there to show). */
   function save(prune) {
     var s = store(), now = Date.now();
-    if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > KEEP_MS) delete s.ans[id]; });
+    if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > (id.indexOf('#') > 0 ? GENRE_KEEP_MS : KEEP_MS)) delete s.ans[id]; });
+    Object.keys(s.ans).filter(function (id) { return id.indexOf('#') > 0; }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
+      .slice(GENRE_MAX).forEach(function (id) { delete s.ans[id]; });
     Data.lsSet(LS, s);
   }
   function troubled(p) { return !!(p.noKey || p.badKey || p.keyUnread || p.offline); }
   function fresh(a) { return !!a && Date.now() - a.at < TTL; }
   function providerIds() { var s = store(); return D.providerIds(s.prov && s.prov.list); }
-  function ctx() { return { today: today(), lang: lang(), ids: providerIds() }; }
+  function ctx() { return { today: today(), lang: lang(), ids: providerIds(), genre: genreKey }; }
   function cancelled() { var e = new Error('cancelled'); e.code = 'HH_CANCELLED'; return e; }
 
-  /** The page of a category from answers kept before: {rows, items, stale}, or null when an answer is missing. */
-  function cached(chip) {
-    var c = ctx(), s = store(), res = {}, stale = false, calls = D.plan(chip, c);
+  /** The page of a category (for the genre chosen) from answers kept before: {rows, items, stale}, or null when an answer
+   *  is missing. c: the context the page was asked with (default: now's). */
+  function cached(chip, c) {
+    c = c || ctx(); var s = store(), res = {}, stale = false, calls = D.plan(chip, c);
     for (var i = 0; i < calls.length; i++) { var a = s.ans[calls[i].id]; if (!a) return null; if (!fresh(a)) stale = true; res[calls[i].id] = a.v; }
     D.followUps(chip, res, c).forEach(function (f) { var a = s.ans[f.id]; if (a) { res[f.id] = a.v; if (!fresh(a)) stale = true; } else stale = true; });
     var out = D.rows(chip, res, c); out.stale = stale; return out;
@@ -74,26 +78,28 @@
   /** Asks TMDB what a category is missing (or kept for more than 12 hours) and resolves its page:
    *  {rows, items, problems: {noKey, badKey, keyUnread, offline}}. Rejects HH_CANCELLED when called off. */
   function load(chip) {
-    if (pending && pending.chip === chip && pending.g === gen) return pending.p;   // the same category opened again while it loads
+    var c = ctx(), what = chip + '#' + (c.genre || '');
+    if (pending && pending.what === what && pending.g === gen) return pending.p;   // the same category opened again while it loads
     var g = ++gen, problems = {}, s = store();
     var p = providers(g).then(function () {
-      var c = ctx();
+      var genreAsked = c.genre; c = ctx(); c.genre = genreAsked;   // the provider list may be new; the genre stays the one asked for
       return ask(D.plan(chip, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems).then(function () {
         var res = {}; D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
         return ask(D.followUps(chip, res, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems);
       });
     }).then(function () {
       save(!troubled(problems));
-      var out = cached(chip) || partial(chip); out.problems = problems; return out;
+      if (g !== gen) throw cancelled();   // another category or genre was asked for meanwhile
+      var out = cached(chip, c) || partial(chip, c); out.problems = problems; return out;
     }, function (e) { save(false); throw e; });
-    pending = { chip: chip, g: g, p: p };
+    pending = { what: what, g: g, p: p };
     var done = function () { if (pending && pending.p === p) pending = null; };
     p.then(done, done);
     return p;
   }
   /** What could be answered (some calls failed): the rows of those that came. */
-  function partial(chip) {
-    var c = ctx(), s = store(), res = {};
+  function partial(chip, c) {
+    var s = store(), res = {};
     D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
     D.followUps(chip, res, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
     return D.rows(chip, res, c);
@@ -105,6 +111,9 @@
     /** Drops the answers kept (every category is asked again when opened). */
     forget: function () { gen++; kept = fresh0(); save(false); },
     chip: function () { var k = Data.lsGet('hh.disc.chip', 'new'); return D.CHIPS.indexOf(k) >= 0 ? k : 'new'; },
+    /** The genre the pages keep to (null: all); another one stops what was being asked. */
+    genre: function () { return genreKey; },
+    setGenre: function (k) { k = D.genre(k) ? k : null; if (k !== genreKey) { genreKey = k; gen++; } },
     setChip: function (k) { if (D.CHIPS.indexOf(k) >= 0) Data.lsSet('hh.disc.chip', k); }
   };
 })();

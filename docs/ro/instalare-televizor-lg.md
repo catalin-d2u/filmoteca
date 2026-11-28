@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.16_all.ipk`.
+`com.household.player_0.3.17_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.16_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.17_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.16_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.17_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.15 la 0.3.16): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.16 la 0.3.17): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -154,6 +154,9 @@ Dacă nu știe din niciuna, butonul nu apare. Marcajele puse de mână au fost s
 - Sus sunt categoriile: **Nou pe streaming**, **Netflix**, **Prime Video**, **Disney+**, **Apple TV+**, **HBO Max**, **SkyShowtime**, **Crunchyroll** și **Hulu** (de la 0.3.16), **Seriale noi** (de la 0.3.15), **Populare**, **În cinema**, **În curând**, **Top** și **Perle ascunse**. Alegi una cu OK, sau stai o clipă cu selecția pe ea.
 - **Apple TV+** și **Hulu** nu se vând în România, așa că TMDB nu are titluri pentru ele aici. Pentru ele se folosește catalogul din SUA (Apple TV+ de la 0.3.15, Hulu de la 0.3.16). În numele rândurilor, în imaginea mare și la **Unde îl vezi** scrie „(SUA)” după nume. **Crunchyroll** se vinde în România și folosește catalogul de aici.
 - **Netflix** arată, de la 0.3.16, catalogul din SUA, la cererea familiei: pe cel din România îl știți deja din abonament. Rândurile scriu „Nou pe Netflix (SUA)”. La **Unde îl vezi** și la **În curând** scrie simplu „Netflix” când titlul e și pe Netflix în România, și „Netflix (SUA)” când e doar acolo. Catalogul din SUA e folosit și în **Nou pe streaming**, **Seriale noi** și **În curând**.
+- **Gen** (de la 0.3.17) e primul buton din rândul de categorii. Cu OK se deschide lista de genuri: Acțiune și aventură, Animație, Comedie, Crimă, Documentar, Dramă, Familie, Mister, SF și fantasy, Război și politică, Western, Horror și Romantic (ultimele două doar la filme). Alegi unul cu OK, iar **Înapoi** închide lista fără schimbări.
+- Genul ales rămâne și când schimbi categoria, până închizi aplicația. Butonul arată „Gen: Mister ✕”, iar rândurile scriu „· Mister” după nume. Ca să vezi iar tot, alegi **Toate genurile** din listă (e primul, deci OK pe buton și încă un OK).
+- Pentru un gen ales se cer de la TMDB tot atâtea liste cât fără gen, și se țin minte separat 12 ore. La **Populare** și **Top** se folosesc listele TMDB pe gen („populare acum” și „cele mai bine notate”), iar la **În cinema** se aleg din lista cinematografelor doar filmele din genul ales.
 - **Seriale noi** are trei rânduri: seriale apărute în ultimele două luni pe platformele de mai sus (și cele lansate cu tot sezonul deodată), seriale mai vechi cu sezoane sau episoade noi, și alte seriale noi din ultimele două luni, care nu sunt pe platformele de mai sus.
 - Pe fiecare copertă scrie platforma (sau „În cinema”) și, la ce urmează, data. Ce ai deja pe stick are semnul **✓ pe stick** și butonul **Deschide**. Restul le poți pune în **Lista mea** cu **Adaugă în listă**.
 - **Mai multe** arată și **Unde îl vezi** în România: cu abonament, gratuit sau de cumpărat/închiriat (date de la JustWatch, prin TMDB).

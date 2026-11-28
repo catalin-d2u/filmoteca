@@ -122,6 +122,11 @@ function discover(type, q) {
   });
   else if (q.get('first_air_date.gte')) ids = type === 'tv' ? [90669, 42009] : [];
   else if (q.get('sort_by') === 'vote_average.desc') ids = type === 'tv' ? [62560, 54344] : [77, 1124];
+  else if (q.get('sort_by') === 'popularity.desc') ids = (type === 'tv' ? SHOWS : MOVIES).map(function (x) { return x.id; });
+  if (q.get('with_genres')) {   // a genre asked for (any of them)
+    var gs = q.get('with_genres').split('|').map(Number);
+    ids = ids.filter(function (id) { return byId(type, id).genre_ids.some(function (g) { return gs.indexOf(g) >= 0; }); });
+  }
   return ids.map(function (id) { return Object.assign(result(byId(type, id), q.get('language') === 'en-US'), RECENT[id] ? { first_air_date: RECENT[id] } : {}); });
 }
 var tmdbLog = [], tmdbUrls = [], aniLog = [], delayMs = 0, offline = false;
@@ -429,7 +434,7 @@ var META = {
   });
   var asked = tmdbLog.length - b0;
   console.log('   rows: ' + disc.rows.join(' | ') + '; ' + asked + ' requests; hero: ' + disc.src);
-  check(disc.rows.join('|') === 'Seriale noi pe streaming|Filme noi pe streaming' && disc.focus === 'new' && disc.chips.length === 15 && asked <= 18,
+  check(disc.rows.join('|') === 'Seriale noi pe streaming|Filme noi pe streaming' && disc.focus === 'new' && disc.chips.length === 16 && disc.chips[0] === 'Gen: Toate' && asked <= 18,
     '"Nou pe streaming": series and films of every service (' + asked + ' requests, details of the big picture included), the focus on the category');
   var st = disc.cards['Stranger Things'] || {}, dune = disc.cards['Dune: Part Two'] || {};
   check(st.prov === 'Netflix' && dune.prov === 'HBO Max' && dune.stick && (disc.cards['Severance'] || {}).prov === 'Apple TV+', 'cards say their service; a title on the stick says "✓ pe stick" (Dune: Part Two)');
@@ -495,6 +500,61 @@ var META = {
   check(hun.row === 'Nou pe Hulu (SUA)' && hun.card === 'Peaky Blinders' && hun.prov === 'Hulu' && huCalls.length >= 2 && huCalls.every(function (u) { return /watch_region=US/.test(u); }),
     'Hulu: "Nou pe Hulu (SUA)" from the US catalogue (' + JSON.stringify(hun) + ')');
   await shot('descopera-hulu-sua');
+  // the "Gen" button: a list of genres over the page; the pages keep to the genre picked, in every category
+  await page.evaluate(function () { Nav.focus(document.getElementById('dc-gen')); });
+  await sleep(900);
+  var notOpened = await page.evaluate(function () { return !document.getElementById('dc-gpanel') && document.querySelector('.dchip.sel').textContent === 'Hulu'; });
+  await key('Enter', 1, 400);
+  var gp = await page.evaluate(function () { var p = document.getElementById('dc-gpanel'); return { open: !!p, focus: Nav.current() && Nav.current().getAttribute('data-gen'), pills: p ? p.querySelectorAll('.gpill').length : 0, films: p ? p.querySelectorAll('.gpill small').length : 0 }; });
+  await key('ArrowRight', 2, 200); await key('ArrowUp', 3, 150); await key('ArrowLeft', 4, 150);
+  var inPanel = await page.evaluate(function () { var c = Nav.current(); return !!(c && c.closest('#dc-gpanel')); });
+  check(notOpened && gp.open && gp.focus === '' && gp.pills === 14 && gp.films === 2 && inPanel,
+    'the "Gen" button: nothing on focus alone; OK opens the list (focus on "Toate genurile", 13 genres, 2 for films only), the remote stays in it');
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-gen="mys"]')); });
+  await sleep(500);
+  await shot('descopera-gen-lista');
+  await key('Escape', 1, 400);
+  var closed = await page.evaluate(function () { return { panel: !!document.getElementById('dc-gpanel'), focus: Nav.current() && Nav.current().id, disc: !!document.querySelector('.home.disc') }; });
+  check(!closed.panel && closed.focus === 'dc-gen' && closed.disc, 'Înapoi closes the list and stays on the page');
+  var bG = tmdbUrls.length;
+  await key('Enter', 1, 400);
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-gen="mys"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var m = document.querySelector('#dc-body .rec-msg'); return m && /Mister/.test(m.textContent); }, null, { timeout: 15000 });
+  var gh = await page.evaluate(function () { var b = document.getElementById('dc-gen'); return { btn: b.textContent, on: b.classList.contains('on'), focus: Nav.current() && Nav.current().id, msg: document.querySelector('#dc-body .rec-msg').textContent }; });
+  check(gh.btn === 'Gen: Mister ✕' && gh.on && gh.focus === 'dc-gen' && /nimic din genul „Mister”/.test(gh.msg) && tmdbUrls.slice(bG).every(function (u) { return /with_genres=9648/.test(u); }) && tmdbUrls.length > bG,
+    '"Mister" picked: the button says so, Hulu has no mystery here, every call asked for the genre (' + gh.msg + ')');
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="nf"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Netflix .* · Mister$/.test(r.textContent); }, null, { timeout: 15000 });
+  await sleep(500);
+  var gn = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .rowname'), function (e) { return e.textContent; }), cards: Array.prototype.map.call(document.querySelectorAll('.disc .card.rec .cap'), function (e) { return e.textContent; }), btn: document.getElementById('dc-gen').textContent }; });
+  console.log('   Netflix · Mister: ' + gn.rows.join(' | ') + ' · ' + gn.cards.join(', '));
+  check(gn.rows[0] === 'Nou pe Netflix (SUA) · Mister' && gn.cards.indexOf('Stranger Things') >= 0 && gn.cards.indexOf('Source Code') >= 0 && gn.cards.indexOf('Ozark') < 0 && gn.cards.indexOf('Edge of Tomorrow') < 0 && gn.btn === 'Gen: Mister ✕',
+    'the genre stays when the category changes: "Nou pe Netflix (SUA) · Mister", only mysteries (' + gn.cards.join(', ') + ')');
+  var keptG = await page.evaluate(function () { var d = JSON.parse(localStorage.getItem('hh.disc') || '{}'); return Object.keys(d.ans || {}).filter(function (id) { return /#mys$/.test(id); }).length; });
+  check(keptG >= 4, 'the answers for the genre are kept apart (' + keptG + ' kept)');
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="nf"]')); });
+  await sleep(400);
+  await shot('descopera-gen-mister');
+  // a genre for films only on a page of series: says so, asks nothing
+  await page.evaluate(function () { Nav.focus(document.getElementById('dc-gen')); });
+  await key('Enter', 1, 400);
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-gen="horror"]')); });
+  await key('Enter', 1, 300);
+  var bH = tmdbUrls.length;
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="series"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var m = document.querySelector('#dc-body .rec-msg'); return m && /doar la filme/.test(m.textContent); }, null, { timeout: 15000 });
+  await sleep(300);
+  check(tmdbUrls.length === bH, '"Horror" on "Seriale noi": "doar la filme", nothing asked');
+  // "Toate genurile": back to every genre
+  await page.evaluate(function () { Nav.focus(document.getElementById('dc-gen')); });
+  await key('Enter', 1, 400);
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'Seriale apărute de curând pe streaming'; }, null, { timeout: 15000 });
+  var ga = await page.evaluate(function () { var b = document.getElementById('dc-gen'); return { btn: b.textContent, on: b.classList.contains('on') }; });
+  check(ga.btn === 'Gen: Toate' && !ga.on, '"Toate genurile": every genre again, the rows as before');
   // "În curând": by date, with the date on the card and the service or the cinema
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);

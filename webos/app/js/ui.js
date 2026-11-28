@@ -496,6 +496,7 @@
   var heroFollow = null;   // the page's handler when a suggestion card gets the focus
   var chipFollow = null;   // "Descoperă": a category in focus is opened after a moment
   var discNow = null;      // "Descoperă" as drawn last: an answer for a page drawn before it is dropped
+  var discPanel = null;    // "Descoperă": closes the list of genres when it is open (Back), else null
   Nav.on('focus', function (el) { if (heroFollow && el.dataset.rec) heroFollow(el.dataset.rec); else if (chipFollow && el.dataset.chip) chipFollow(el.dataset.chip); });
   /** A TMDB/AniList picture (never on the stick). One already shown is drawn at once: no fade again when the page is redrawn. */
   function recImg(url, cls) {
@@ -689,20 +690,53 @@
     if (!profile) return back();
     var D = HH.discover, pid = profile.profileId, here = stack[stack.length - 1], chip = Disc.chip(), stickOf = Recs.stickCheck();
     var items = {}, rowsOf = [], heroId = null, heroDetails = null, state = null, chipTimer = null, me = {};
-    discNow = me;
+    discNow = me; discPanel = null;
     function onScreen() { return discNow === me && stack[stack.length - 1] === here && !Player.isOpen(); }
     function provName(k) { return k === 'cin' ? T.dcCinema : (D.provider(k) || {}).name || ''; }
     /** The service with its country when it is not Romania's catalogue: "Apple TV+ (SUA)" (row names, the big picture). */
     function provFull(k) { var r = D.regionOf(k); return provName(k) + (r !== D.REGION && T['dcIn_' + r] ? ' (' + T['dcIn_' + r] + ')' : ''); }
     function provDot(k) { var p = D.provider(k); return p ? '<i style="background:' + p.color + '"></i>' : ''; }
     function chipLabel(k) { var p = D.provider(k); return p && p.name ? p.name : T['dc_' + k]; }
+    function genreName(g) { return g.name[LANG === 'en' ? 1 : 0]; }
+    /** The "Gen" button, first in the row of categories: "Gen: Toate", or "Gen: Mister ✕" when the pages keep to one. */
+    function genBtn() {
+      var g = D.genre(Disc.genre());
+      return '<span class="dchip gen' + (g ? ' on' : '') + '" data-f data-top data-id="dc-gen" id="dc-gen" data-act="genre">' + Icon.x('filter') +
+        '<span>' + esc(g ? T.genOn.replace('{g}', genreName(g)) : T.genAll) + '</span></span>';
+    }
+    /** The list of genres over the page: OK picks one ("Toate genurile" none), Back closes it. */
+    function openGenres() {
+      var home = screenEl.querySelector('.home.disc'), g = Disc.genre(); if (!home || document.getElementById('dc-gpanel')) return;
+      var pills = '<span class="gpill' + (g ? '' : ' sel') + '" data-f data-gen="" data-id="gp-all">' + esc(T.genAllLong) + '</span>' + D.GENRES.map(function (x) {
+        return '<span class="gpill' + (x.key === g ? ' sel' : '') + '" data-f data-gen="' + x.key + '" data-id="gp-' + x.key + '">' + esc(genreName(x)) + (x.tv ? '' : '<small>' + esc(T.genFilmsOnly) + '</small>') + '</span>';
+      }).join('');
+      home.insertAdjacentHTML('beforeend', '<div class="gback" id="dc-gback"></div><div class="gpanel" id="dc-gpanel"><h3>' + esc(T.genTitle) + '</h3><div class="sub">' + esc(T.genSub) + '</div><div class="gl">' + pills + '</div></div>');
+      var panel = document.getElementById('dc-gpanel');
+      Nav.setLayer(panel); Nav.focus(panel.querySelector('[data-gen=""]'), { noScroll: true });
+      discPanel = closeGenres;
+    }
+    function closeGenres() {
+      var panel = document.getElementById('dc-gpanel'), shade = document.getElementById('dc-gback');
+      discPanel = null; if (!panel) return false;
+      panel.parentNode.removeChild(panel); if (shade) shade.parentNode.removeChild(shade);
+      Nav.setLayer(null);
+      var btn = document.getElementById('dc-gen'); if (btn) Nav.focus(btn, { noScroll: true });
+      return true;
+    }
+    function pickGenre(k) {
+      closeGenres();
+      if ((k || null) === Disc.genre()) return;
+      Disc.setGenre(k || null);
+      var btn = document.getElementById('dc-gen'); if (btn) { btn.outerHTML = genBtn(); Nav.focus(document.getElementById('dc-gen'), { noScroll: true }); }
+      Nav.forget('discover'); open(chip, null);
+    }
     function chipsHtml() {
-      return '<div class="row dchips" data-entry><div class="row-track">' + D.CHIPS.map(function (k) {
+      return '<div class="row dchips" data-entry><div class="row-track">' + genBtn() + D.CHIPS.map(function (k) {
         return '<span class="dchip' + (k === chip ? ' sel' : '') + (k === 'series' ? ' sep' : '') + '" data-f data-top data-onfocus="1"' + (k === chip ? ' data-first' : '') +
           ' data-id="dc-' + k + '" data-chip="' + k + '">' + (D.provider(k) && k !== 'cin' ? provDot(k) : '') + esc(chipLabel(k)) + '</span>';
       }).join('') + '</div></div>';
     }
-    function rowName(r) { return (T['dcRow_' + r.name] || '').replace('{p}', r.p ? provFull(r.p) : ''); }
+    function rowName(r) { var g = D.genre(Disc.genre()); return (T['dcRow_' + r.name] || '').replace('{p}', r.p ? provFull(r.p) : '') + (g ? ' · ' + genreName(g) : ''); }
     function viaOf(id) { for (var i = 0; i < rowsOf.length; i++) if (rowsOf[i].ids.indexOf(id) >= 0) return rowName(rowsOf[i]); return T.discoverTab; }
     /** What the big picture says about the title: "Nou pe Netflix", "Apare în cinema pe 19 decembrie", "Îl ai deja pe stick"… */
     function srcLine(c, d) {
@@ -774,7 +808,8 @@
         ids.forEach(function (id) { items[id] = st.items[id]; Recs.know(st.items[id]); });
       });
       var note = noteOf(p, rowsOf.length > 0);
-      if (!rowsOf.length) return '<div style="height:40px"></div><div class="rec-msg">' + esc(note || T.dcEmpty) + '</div>';
+      var g = D.genre(Disc.genre()), empty = !g ? T.dcEmpty : !g.tv && chip === 'series' ? T.genFilmsOnlyHere.replace('{g}', genreName(g)) : T.genEmpty.replace('{g}', genreName(g));
+      if (!rowsOf.length) return '<div style="height:40px"></div><div class="rec-msg">' + esc(note || empty) + '</div>';
       var rem = Nav.remembered('discover'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
       heroId = first && items[first] ? first : rowsOf[0].ids[0];
       var body = heroHtml(items[heroId]) + (note ? '<div class="rec-msg" id="dc-note">' + esc(note) + '</div>' : '');
@@ -796,7 +831,10 @@
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };
       bindTopbar('discover');
       homeEl.onclick = function (ev) {
-        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-chip]'); if (!el) return;
+        if (ev.target.id === 'dc-gback') { closeGenres(); return; }
+        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-chip], [data-gen]'); if (!el) return;
+        if (el.hasAttribute('data-gen')) { pickGenre(el.getAttribute('data-gen')); return; }
+        if (el.dataset.act === 'genre') { openGenres(); return; }
         if (el.hasAttribute('data-chip')) { select(el.dataset.chip); return; }
         if (el.hasAttribute('data-rec')) { Nav.remember('discover'); go('rec', { id: el.dataset.rec, from: 'discover', via: viaOf(el.dataset.rec) }); return; }
         var c = items[heroId]; if (!c) return;
@@ -834,10 +872,11 @@
     };
     /** Shows a category: at once from the answers kept (if any), then asks TMDB what is missing or old. */
     function open(k, shown) {
+      var gk = Disc.genre();
       if (shown === null) { shown = Disc.cached(k); drawBody(shown || { loading: true }); }
       if (shown && !shown.stale) return;
       Disc.load(k).then(function (st) {
-        if (!onScreen() || chip !== k) return;
+        if (!onScreen() || chip !== k || Disc.genre() !== gk) return;
         if (shown && rowsOf.length && JSON.stringify([shown.rows, shown.items]) === JSON.stringify([st.rows, st.items])) {   // nothing new: the page stays
           state = st;
           var note = noteOf(st.problems, true), hero = document.getElementById('dc-hero');   // but says why it could not be brought up to date
@@ -846,11 +885,11 @@
         }
         var body = document.getElementById('dc-body'), cur = Nav.current(), inBody = !!(body && cur && body.contains(cur));
         if (!inBody) { drawBody(st); return; }
-        whenQuiet(function () { if (!onScreen() || chip !== k) return; Nav.remember('discover'); drawBody(st); Nav.restore('discover'); });
+        whenQuiet(function () { if (!onScreen() || chip !== k || Disc.genre() !== gk) return; Nav.remember('discover'); drawBody(st); Nav.restore('discover'); });
       }, function (e) {
         if (e && e.code === 'HH_CANCELLED') return;
         Diag.log('warn', 'discover failed: ' + (e && e.message));
-        if (onScreen() && chip === k && !shown) drawBody({ rows: [], items: {}, problems: { offline: true }, failed: true });
+        if (onScreen() && chip === k && Disc.genre() === gk && !shown) drawBody({ rows: [], items: {}, problems: { offline: true }, failed: true });
         else if (state) state.failed = true;
       });
     }
@@ -1057,7 +1096,7 @@
 
   // ---------- keys ----------
   Nav.on('key', function (e) { return Player.onKey(e); });
-  Nav.on('back', function () { if (!Player.isOpen() && !homeBack()) back(); });
+  Nav.on('back', function () { if (Player.isOpen() || (discPanel && discPanel())) return; if (!homeBack()) back(); });
 
   // ---------- boot ----------
   /** Draws the current screen again with fresh progress, keeping the focus where it was. */

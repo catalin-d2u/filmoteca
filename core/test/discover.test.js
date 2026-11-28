@@ -244,3 +244,70 @@ test('Netflix from the US in the mixed rows and "Unde îl vezi": a service from 
   assert.strictEqual(w.sub.length, 5);
   assert.ok(!w.sub.some(function (x) { return x.region; }));
 });
+
+test('a genre: the /discover calls ask for it under ids of their own; "Populare" and "Top" come from /discover; cinema lists stay', function () {
+  var recs = require('../src/recs.js');
+  assert.strictEqual(D.GENRES.length, 13);
+  assert.strictEqual(D.genre('nope'), null);
+  var c = ctx({ genre: 'mys' });
+  var nf = D.plan('nf', c);
+  assert.deepStrictEqual(nf.map(function (r) { return r.id; }), ['new:nf@US:tv#mys', 'new:nf@US:movie#mys', 'pop:nf@US:tv#mys', 'pop:nf@US:movie#mys']);
+  nf.forEach(function (r) { assert.strictEqual(r.query.with_genres, '9648'); assert.strictEqual(r.query.watch_region, 'US'); });
+  assert.ok(!D.plan('nf', ctx()).some(function (r) { return r.query.with_genres; }), 'no genre: as before');
+  var act = D.plan('new', ctx({ genre: 'act' }));
+  assert.strictEqual(act.length, 16);
+  assert.strictEqual(act.filter(function (r) { return r.type === 'movie'; })[0].query.with_genres, '28|12', 'action or adventure');
+  assert.strictEqual(act.filter(function (r) { return r.type === 'tv'; })[0].query.with_genres, '10759', 'the series genre');
+  var pop = D.plan('pop', c);
+  assert.deepStrictEqual(pop.map(function (r) { return [r.id, r.path, r.query.sort_by]; }), [['trend:movie#mys', '/discover/movie', 'popularity.desc'], ['trend:tv#mys', '/discover/tv', 'popularity.desc']]);
+  var top = D.plan('top', c);
+  assert.deepStrictEqual(top.map(function (r) { return [r.id, r.path, r.query.sort_by]; }), [['top:movie#mys', '/discover/movie', 'vote_average.desc'], ['top:tv#mys', '/discover/tv', 'vote_average.desc']]);
+  assert.ok(+top[0].query['vote_count.gte'] >= 1000 && /10767/.test(top[1].query.without_genres));
+  assert.deepStrictEqual(D.plan('cin', c).map(function (r) { return r.id; }), ['cin:now', 'cin:soon'], 'cinema: the same lists, picked out on the TV');
+  var soon = D.plan('soon', c).map(function (r) { return r.id; });
+  assert.deepStrictEqual(soon, ['cin:soon', 'soon2:tv#mys', 'soon2:tv@US#mys', 'cin:now']);
+  // every genre, every category: only allowed paths and fields, the language kept
+  D.GENRES.forEach(function (g) {
+    D.CHIPS.forEach(function (k) {
+      D.plan(k, ctx({ genre: g.key })).forEach(function (r) {
+        assert.ok(recs.tmdbPathOk(r.path), r.id);
+        Object.keys(r.query).forEach(function (f) { assert.ok(D.QUERY_FIELDS.test(f), r.id + ' sends ' + f); });
+        assert.strictEqual(r.query.language, 'ro-RO', r.id);
+        if (/^\/discover\//.test(r.path)) assert.ok(r.query.with_genres, r.id + ' without the genre');
+      });
+    });
+  });
+});
+
+test('a genre for films only (horror, romance): no series calls; "Seriale noi" has nothing to ask', function () {
+  var c = ctx({ genre: 'horror' });
+  assert.ok(D.plan('nf', c).every(function (r) { return r.type === 'movie' && r.query.with_genres === '27'; }));
+  assert.strictEqual(D.plan('nf', c).length, 2);
+  assert.strictEqual(D.plan('series', c).length, 0);
+  assert.deepStrictEqual(D.plan('soon', c).map(function (r) { return r.id; }), ['cin:soon', 'cin:now']);
+  assert.deepStrictEqual(D.rows('series', {}, c).rows, []);
+});
+
+test('a genre: rows read its answers and keep only titles of the genre (cinema lists picked out here)', function () {
+  var c = ctx({ genre: 'mys', today: TODAY });
+  var res = answers('cin', c, {
+    'cin:now': [movie(1, 'Knives Out 3', '2026-11-20', 50, { genre_ids: [35, 80, 9648] }), movie(2, 'Zootopia 2', '2026-11-26', 200, { genre_ids: [16, 35] })],
+    'cin:soon': [movie(3, 'Mystery soon', '2026-12-20', 10, { genre_ids: [9648] })]
+  });
+  var out = D.rows('cin', res, c);
+  assert.deepStrictEqual(out.rows.map(function (r) { return [r.name, r.ids]; }), [['inCinema', ['tmm1']], ['cinemaSoon', ['tmm3']]]);
+  // a service: the genre's answers, not the ones without a genre
+  var nf = {}; nf['new:nf@US:tv#mys'] = D.parse({ type: 'tv' }, { results: [show(5, 'Dark', '2017-12-01', 90, { genre_ids: [80, 18, 9648, 10765] })] });
+  nf['new:nf@US:tv'] = D.parse({ type: 'tv' }, { results: [show(6, 'Not asked for the genre', '2024-01-01', 900, { genre_ids: [9648] })] });
+  var page = D.rows('nf', nf, c);
+  assert.deepStrictEqual(page.rows.map(function (r) { return r.ids; }), [['tmt5']]);
+  // a series of a TV-only genre id folded into the film ones (Action & Adventure → action, adventure)
+  var act = {}; act['trend:tv#act'] = D.parse({ type: 'tv' }, { results: [show(7, 'Reacher', '2022-02-04', 80, { genre_ids: [10759, 80] })] });
+  assert.deepStrictEqual(D.rows('pop', act, ctx({ genre: 'act' })).rows.map(function (r) { return r.ids; }), [['tmt7']]);
+  // "În curând": the series asked for the genre, their details shared
+  var s = {}; s['soon2:tv#mys'] = D.parse({ type: 'tv' }, { results: [show(8, 'Mystery show', '2020-01-01', 10, { genre_ids: [9648] })] });
+  var f = D.followUps('soon', s, c);
+  assert.deepStrictEqual(f.map(function (x) { return x.id; }), ['tvd:8']);
+  s['tvd:8'] = { next: { date: '2026-12-02', s: 2, e: 3 }, prov: 'pv' };
+  assert.deepStrictEqual(D.rows('soon', s, c).rows[0].ids, ['tmt8']);
+});

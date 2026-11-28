@@ -27,11 +27,30 @@
   var HERE_FIRST = PROVIDERS.filter(function (p) { return !p.region; }).concat(PROVIDERS.filter(function (p) { return !!p.region; }));
   var CINEMA = { key: 'cin', color: '#f5b544' };
   var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
+  /** The genres a page can keep to (the "Gen" button): TMDB's ids for films and for series (null: films only), and the
+   *  genre keys of a suggestion that count (recs.js folds a series' genres into the film ones). */
+  var GENRES = [
+    { key: 'act', name: ['Acțiune și aventură', 'Action & Adventure'], movie: [28, 12], tv: [10759], keys: ['28', '12'] },
+    { key: 'anim', name: ['Animație', 'Animation'], movie: [16], tv: [16], keys: ['16'] },
+    { key: 'com', name: ['Comedie', 'Comedy'], movie: [35], tv: [35], keys: ['35'] },
+    { key: 'crime', name: ['Crimă', 'Crime'], movie: [80], tv: [80], keys: ['80'] },
+    { key: 'doc', name: ['Documentar', 'Documentary'], movie: [99], tv: [99], keys: ['99'] },
+    { key: 'drama', name: ['Dramă', 'Drama'], movie: [18], tv: [18], keys: ['18'] },
+    { key: 'fam', name: ['Familie', 'Family'], movie: [10751], tv: [10751, 10762], keys: ['10751', '10762'] },
+    { key: 'mys', name: ['Mister', 'Mystery'], movie: [9648], tv: [9648], keys: ['9648'] },
+    { key: 'scifi', name: ['SF și fantasy', 'Sci-Fi & Fantasy'], movie: [878, 14], tv: [10765], keys: ['878', '14'] },
+    { key: 'war', name: ['Război și politică', 'War & Politics'], movie: [10752], tv: [10768], keys: ['10752'] },
+    { key: 'west', name: ['Western', 'Western'], movie: [37], tv: [37], keys: ['37'] },
+    { key: 'horror', name: ['Horror', 'Horror'], movie: [27], tv: null, keys: ['27'] },
+    { key: 'rom', name: ['Romantic', 'Romance'], movie: [10749], tv: null, keys: ['10749'] }
+  ];
+  var GENRE = {}; GENRES.forEach(function (x) { GENRE[x.key] = x; });
+  function genre(key) { return GENRE[key] || null; }
   var NOT_SHOWS = '10763|10764|10766|10767';   // news, reality, soap, talk: not what "a new series on Netflix" means
   var SOON_DETAILS = 10;                         // series in "În curând" whose next episode date is asked (one call each)
   var PREMIERE_DAYS = 60;                        // a series first shown this many days ago or less is a new series
   /** Query fields any TMDB call of the app may carry (the service lets only these through). */
-  var QUERY_FIELDS = /^(query|year|first_air_date_year|language|page|append_to_response|external_source|include_adult|region|watch_region|with_watch_providers|with_watch_monetization_types|sort_by|without_genres|primary_release_date\.(gte|lte)|first_air_date\.(gte|lte)|air_date\.(gte|lte)|vote_count\.(gte|lte)|vote_average\.gte)$/;
+  var QUERY_FIELDS = /^(query|year|first_air_date_year|language|page|append_to_response|external_source|include_adult|region|watch_region|with_watch_providers|with_watch_monetization_types|sort_by|with_genres|without_genres|primary_release_date\.(gte|lte)|first_air_date\.(gte|lte)|air_date\.(gte|lte)|vote_count\.(gte|lte)|vote_average\.gte)$/;
 
   function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
   function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
@@ -110,7 +129,29 @@
   }
   /** The calls a category needs: [{id, path, type, query}]. Ids are shared between categories ("Nou pe Netflix" is part
    *  of "Nou pe streaming"), so an answer kept for one serves the other. ctx: {today: 'YYYY-MM-DD', lang, ids}. */
-  function plan(chip, ctx) {
+  function plan(chip, ctx) { return withGenre(plain0(chip, ctx), genre(ctx.genre)); }
+  /** Cinema lists are asked whatever the genre (the genre is picked out on the TV); the other calls ask for the genre
+   *  (lists with no genre of their own, "Populare" and "Top", the same from /discover), under ids of their own. */
+  var FIXED = { 'cin:now': 1, 'cin:soon': 1 };
+  var BY_GENRE = {
+    trend: function (type) { return type === 'movie' ? { sort_by: 'popularity.desc', 'vote_count.gte': 100 } : { sort_by: 'popularity.desc', 'vote_count.gte': 50, without_genres: NOT_SHOWS }; },
+    top: function (type) { return type === 'movie' ? { sort_by: 'vote_average.desc', 'vote_count.gte': 1000 } : { sort_by: 'vote_average.desc', 'vote_count.gte': 300, without_genres: NOT_SHOWS }; }
+  };
+  function gid(id, g) { return g && !FIXED[id] ? id + '#' + g.key : id; }
+  function withGenre(calls, g) {
+    if (!g) return calls;
+    return calls.map(function (r) {
+      if (FIXED[r.id] || r.details) return r;
+      var ids = g[r.type]; if (!ids) return null;   // horror, romance: films only
+      var kind = r.id.split(':')[0], q = {}, path = r.path, k;
+      if (!/^\/discover\//.test(path) && !BY_GENRE[kind]) return r;   // a list with no genre: picked out on the TV
+      if (/^\/discover\//.test(path)) { for (k in r.query) q[k] = r.query[k]; }
+      else { path = '/discover/' + r.type; q = BY_GENRE[kind](r.type); q.language = r.query.language; }
+      q.with_genres = ids.join('|');
+      return { id: gid(r.id, g), path: path, type: r.type, query: q };
+    }).filter(Boolean);
+  }
+  function plain0(chip, ctx) {
     if (chip === 'new') { var all = []; PROVIDERS.forEach(function (p) { all.push(newOn(p.key, 'tv', ctx), newOn(p.key, 'movie', ctx)); }); return all; }
     if (BY_KEY[chip]) return [newOn(chip, 'tv', ctx), newOn(chip, 'movie', ctx), popularOn(chip, 'tv', ctx), popularOn(chip, 'movie', ctx)];
     if (chip === 'pop') return [req('trend:movie', '/trending/movie/week', 'movie', {}, ctx.lang), req('trend:tv', '/trending/tv/week', 'tv', {}, ctx.lang)];
@@ -128,17 +169,17 @@
     return [];
   }
   /** The series of "În curând" (Romania's and the other countries' answers together), most popular first. */
-  function soonSeries(res) {
+  function soonSeries(res, g) {
     var seen = {}, all = [];
     [SOON].concat(ABROAD.map(function (r) { return SOON + '@' + r; })).forEach(function (id) {
-      (res[id] || []).forEach(function (e) { if (!seen[e.c.id]) { seen[e.c.id] = 1; all.push(e); } });
+      (res[gid(id, g)] || []).forEach(function (e) { if (!seen[e.c.id]) { seen[e.c.id] = 1; all.push(e); } });
     });
     return all.sort(function (a, b) { return b.pop - a.pop; });
   }
   /** Calls that need the first answers: the next episode (and service) of the series in "În curând". */
   function followUps(chip, res, ctx) {
     if (chip !== 'soon') return [];
-    return soonSeries(res).slice(0, SOON_DETAILS).map(function (e) {
+    return soonSeries(res, genre(ctx.genre)).slice(0, SOON_DETAILS).map(function (e) {
       return { id: 'tvd:' + e.c.tmdbId, path: '/tv/' + e.c.tmdbId, type: 'tv', details: true, query: { language: ctx.lang || 'ro-RO', append_to_response: 'watch/providers' } };
     });
   }
@@ -170,6 +211,8 @@
     return out;
   }
   function copy(c) { var o = {}; for (var k in c) o[k] = c[k]; return o; }
+  /** A suggestion of a genre: one of its genre keys is the genre's. */
+  function fits(c, g) { return (c.genres || []).some(function (k) { return g.keys.indexOf(String(k)) >= 0; }); }
 
   /**
    * The page of a category: {rows: [{name, p, ids}], items: {id: suggestion}}. Each suggestion also has
@@ -178,11 +221,12 @@
    * A title shows once on a page. res: {call id: parsed answer}.
    */
   function rows(chip, res, ctx) {
-    var items = {}, out = [];
+    var items = {}, out = [], G = genre(ctx.genre);
+    function at(id) { return res[gid(id, G)] || []; }   // the answer asked for the genre chosen, if any
     function add(name, p, list) {
       var ids = [];
       list.forEach(function (x) {
-        if (!x || !x.e || items[x.e.c.id]) return;
+        if (!x || !x.e || items[x.e.c.id] || (G && !fits(x.e.c, G))) return;
         var c = copy(x.e.c); c.dsrc = x.src;
         if (x.src.p) c.prov = x.src.p;
         if (x.src.date && (x.src.t === 'cinemaOn' || x.src.t === 'episodeOn')) c.date = x.src.date;   // the badge is for coming dates
@@ -197,16 +241,16 @@
     function merged(calls, src) {
       var all = [], seen = {};
       calls.forEach(function (k) {
-        (res[k[0]] || []).forEach(function (e) {
+        at(k[0]).forEach(function (e) {
           if (seen[e.c.id]) return; seen[e.c.id] = 1;
           all.push({ e: e, src: src(k[1]), note: k[2] === 'tv' ? seriesNote(e) : k[2] === 'movie' ? 'film' : null });
         });
       });
       return all.sort(function (a, b) { return b.e.pop - a.e.pop; });
     }
-    function plain(id, src) { return (res[id] || []).map(function (e) { return { e: e, src: src(e) }; }); }
+    function plain(id, src) { return at(id).map(function (e) { return { e: e, src: src(e) }; }); }
     function comingToCinemas() {
-      return (res['cin:soon'] || []).filter(function (e) { return e.rel && e.rel > ctx.today; })
+      return at('cin:soon').filter(function (e) { return e.rel && e.rel > ctx.today; })
         .map(function (e) { return { e: e, src: { t: 'cinemaOn', p: 'cin', date: e.rel } }; })
         .sort(function (a, b) { return a.e.rel < b.e.rel ? -1 : a.e.rel > b.e.rel ? 1 : 0; });
     }
@@ -221,7 +265,7 @@
       var newOnOurs = function (p) { return { t: 'newOn', p: p }; };
       add('premieresOn', null, merged(HERE_FIRST.map(function (p) { return [cid('prem', p.key, 'tv'), p.key, 'tv']; }), newOnOurs).filter(function (x) { return fresh(x.e); }));
       add('returning', null, merged(HERE_FIRST.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), newOnOurs).filter(function (x) { return !fresh(x.e); }));
-      add('premieres', null, (res['prem:tv'] || []).filter(fresh).map(function (e) { return { e: e, src: { t: 'premiere', date: e.rel }, note: 'newSeries' }; }));
+      add('premieres', null, at('prem:tv').filter(fresh).map(function (e) { return { e: e, src: { t: 'premiere', date: e.rel }, note: 'newSeries' }; }));
     } else if (chip === 'pop') {
       add('trendMovies', null, plain('trend:movie', function () { return { t: 'popular' }; }));
       add('trendShows', null, plain('trend:tv', function () { return { t: 'popular' }; }));
@@ -229,7 +273,7 @@
       add('inCinema', null, plain('cin:now', function () { return { t: 'cinema', p: 'cin' }; }));
       add('cinemaSoon', null, comingToCinemas());
     } else if (chip === 'soon') {
-      var series = soonSeries(res).map(function (e) {
+      var series = soonSeries(res, G).map(function (e) {
         var d = res['tvd:' + e.c.tmdbId], n = d && d.next;
         if (!n || !(n.date > ctx.today)) return null;
         var src = { t: 'episodeOn', date: n.date, s: n.s, e: n.e }; if (d.prov) src.p = d.prov; if (d.here) src.here = 1;
@@ -289,7 +333,7 @@
     return en ? name + ' ' + d : d + ' ' + name;
   }
 
-  var api = { CHIPS: CHIPS, PROVIDERS: PROVIDERS, QUERY_FIELDS: QUERY_FIELDS, REGION: REGION, provider: provider, providerIds: providerIds, keepProviders: keepProviders,
+  var api = { CHIPS: CHIPS, PROVIDERS: PROVIDERS, GENRES: GENRES, genre: genre, QUERY_FIELDS: QUERY_FIELDS, REGION: REGION, provider: provider, providerIds: providerIds, keepProviders: keepProviders,
     plan: plan, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.discover = api; }
 })(this);
