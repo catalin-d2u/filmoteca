@@ -227,7 +227,7 @@ p, .muted { color: var(--muted); }
 #osd-progress { transition: width .25s linear; }
 .knob, .bubble { transition: left .18s ease-out; }
 .seek.focus .knob { animation: hh-pop .2s ease-out; }
-.rbtn, .pill { transition: transform .2s cubic-bezier(.2,.8,.2,1), border-color .15s ease; }
+.rbtn, .pill { transition: transform .2s cubic-bezier(.2,.8,.2,1); }   /* no fading border: it redrew the controls on every frame */
 .rbtn.focus { background: #fff; color: #000; }
 .panel-wrap { animation: hh-fade .2s ease; }
 .panel-wrap .panel { animation: hh-pop .28s cubic-bezier(.2,.8,.2,1); }

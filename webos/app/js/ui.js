@@ -569,10 +569,12 @@
   /** The page stays as it is when only its big picture changes (the opening animation is not played again). */
   function settled() { var el = screenEl.firstElementChild; if (el) el.classList.remove('screen-in', 'screen-back'); }
   /* A big picture (or the strip of "Descoperă") is changed in place: each part whose markup is the same as last time is
-   * kept, so the TV does not decode and draw again the picture, the panel's large shadow or the title while only the
-   * line under it changes (drawing a whole cover again costs it more than a step of the focus). depth: how many levels
-   * down the parts are compared (1: the panel's parts and the parts of those). A part with data-k is the same while its
-   * key is (a picture: its address, whether it had loaded when the markup was made or not). markKids notes a fresh one. */
+   * kept, so the TV does not decode and draw again the picture or the panel's large shadow, nor the title when only the
+   * line under it changes (when a part comes or goes, like the text that arrives with the details, the parts of that
+   * level are all put in again). depth: how many levels down the parts are compared (1: the panel's parts and the parts
+   * of those). A part with data-k is the same while its key is (a picture: its address, whether it had loaded when the
+   * markup was made or not). markKids notes a freshly drawn one. Made for this markup only: the parts are elements (no
+   * loose text between them), only the class of the panel itself is copied, and no attribute value holds a ">". */
   function markKids(el, depth) {
     if (!el) return;
     el.hhKids = Array.prototype.map.call(el.children, function (k) { if (depth > 0) markKids(k, depth - 1); return k.outerHTML; });
@@ -599,8 +601,16 @@
     if (el.className !== nu.className) el.className = nu.className;
     patchKids(el, nu, depth);
   }
-  /** After a big picture was changed: the focus goes back to its button when that button was drawn again. */
-  function refocus(had, hadId) { if (had && hadId && !document.body.contains(had)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); } }
+  /** Where the focus is among a big picture's buttons (-1: elsewhere), noted before it is changed. */
+  function focusAt(box) { var cur = Nav.current(); return cur && box.contains(cur) ? Array.prototype.indexOf.call(box.querySelectorAll('[data-f]'), cur) : -1; }
+  /** After a big picture was changed: the focus goes back to its button when that button was drawn again, else to the
+   *  button in the same place (a title on the stick has "Deschide" where another has "Adaugă în listă"). */
+  function refocus(had, hadId, box, at) {
+    if (!had || document.body.contains(had)) return;
+    var again = hadId && document.getElementById(hadId);
+    if (!again && box && at >= 0) { var all = box.querySelectorAll('[data-f]'); again = all[Math.min(at, all.length - 1)]; }
+    if (again) Nav.focus(again, { noScroll: true, silent: true });
+  }
   /** Where a title of "Lista mea" was added from, in the TV's language (older records kept the text itself). */
   function fromText(f) {
     if (!f) return '';
@@ -674,7 +684,7 @@
 
   SCREENS.foryou = function () {
     if (!profile) return back();
-    var pid = profile.profileId, here = stack[stack.length - 1], heroId = null, items = {}, rowsOf = [];
+    var pid = profile.profileId, here = stack[stack.length - 1], heroId = null, items = {}, rowsOf = [], detailsOf = {};
     function onScreen() { return stack[stack.length - 1] === here && !Player.isOpen(); }
     function heroHtml(c, d) {
       var inL = Recs.inList(pid, c.id);
@@ -687,9 +697,10 @@
     }
     function setHero(id, d) {
       var c = items[id], el = document.getElementById('fy-hero'); if (!c || !el) return;
-      var had = Nav.current(), hadId = had && had.id;
-      heroId = id; settled(); patchInto(el, heroHtml(c, d), 1); refocus(had, hadId);
-      if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('fy-hero')) setHero(id, dd); });
+      var had = Nav.current(), hadId = had && had.id, at = focusAt(el);
+      d = d || detailsOf[id]; if (d) detailsOf[id] = d;   // a title seen again is drawn whole at once
+      heroId = id; settled(); patchInto(el, heroHtml(c, d), 1); refocus(had, hadId, el, at);
+      if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('fy-hero')) setHero(id, dd); }); else clearTimeout(laterDetails.t);
     }
     function message(text) { return '<div class="rec-msg">' + esc(text) + '</div>'; }
     function skeleton() {
@@ -736,7 +747,7 @@
         dropCard(c.id); updateListCount();
       };
       homeEl.onmouseover = function (ev) { var el = ev.target.closest && ev.target.closest('[data-rec]'); if (el && heroFollow && document.body.classList.contains('pointer')) heroFollow(el.dataset.rec); };
-      if (cache) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
+      if (cache) heroFollow = function (id) { clearTimeout(heroFollow.t); if (id === heroId || !items[id]) return; heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
       if (cache && heroId) laterDetails(items[heroId], function (d) { if (document.getElementById('fy-hero') && heroId) setHero(heroId, d); });
     }
     /** A suggestion added to the list or turned down leaves the page; the big picture moves to the next one. */
@@ -784,7 +795,7 @@
   SCREENS.discover = function () {
     if (!profile) return back();
     var D = HH.discover, pid = profile.profileId, here = stack[stack.length - 1], chip = Disc.chip(), stickOf = Recs.stickCheck();
-    var items = {}, rowsOf = [], heroId = null, heroDetails = null, heroStale = false, state = null, chipTimer = null, me = {};
+    var items = {}, rowsOf = [], heroId = null, heroDetails = null, heroStale = false, detailsOf = {}, state = null, chipTimer = null, me = {};
     discNow = me; discPanel = null;
     function onScreen() { return discNow === me && stack[stack.length - 1] === here && !Player.isOpen(); }
     function provName(k) { return k === 'cin' ? T.dcCinema : (D.provider(k) || {}).name || ''; }
@@ -883,12 +894,13 @@
      *  then and drawn when the page goes back up (each cover drawn costs the TV, and nobody sees this one). */
     function setHero(id, d) {
       var c = items[id], el = document.getElementById('dc-hero'); if (!c || !el) return;
-      var had = Nav.current(), hadId = had && had.id;
+      var had = Nav.current(), hadId = had && had.id, at = focusAt(el);
+      d = d || detailsOf[id]; if (d) detailsOf[id] = d;   // a title seen again (down and back up) is drawn whole at once
       heroId = id; heroDetails = d || null;
       if (stripOn()) heroStale = true;
-      else { heroStale = false; settled(); patchInto(el, heroHtml(c, d), 1); refocus(had, hadId); }
+      else { heroStale = false; settled(); patchInto(el, heroHtml(c, d), 1); refocus(had, hadId, el, at); }
       fillStrip();
-      if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('dc-hero')) setHero(id, dd); });
+      if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('dc-hero')) setHero(id, dd); }); else clearTimeout(laterDetails.t);
     }
     function stripOn() { var s = document.getElementById('dc-strip'); return !!s && s.classList.contains('on'); }
     /* From the second row down the big cover is out of sight, so a thin strip under the menu says what is in focus:
@@ -908,7 +920,7 @@
       id = id || stripId();
       var c = items[id];
       if (!c) { s.innerHTML = ''; s.hhHtml = null; s.removeAttribute('data-for'); s.classList.remove('on'); return; }
-      var html = stripHtml(c, id === heroId ? heroDetails : null);
+      var html = stripHtml(c, detailsOf[id] || null);
       s.setAttribute('data-for', id);
       if (s.hhHtml === html) return;   // the same title again (the cover caught up with the focus): nothing to draw
       if (s.firstElementChild) patchInto(s.firstElementChild, html, 1); else { s.innerHTML = html; markKids(s.firstElementChild, 1); }
@@ -922,7 +934,7 @@
       if (on && s.getAttribute('data-for') !== stripId()) fillStrip();
       s.classList.toggle('on', on);
       // back up to the first row: the cover is drawn for the card the focus lands on before it comes into sight
-      if (!on && heroStale) { var id = stripId(); clearTimeout(heroFollow && heroFollow.t); setHero(id, id === heroId ? heroDetails : null); }
+      if (!on && heroStale) { clearTimeout(heroFollow && heroFollow.t); setHero(stripId()); }
     }
     stripFollow = function (el) {   // a card in focus: its name at once, not the cover's of a moment ago
       var s = document.getElementById('dc-strip'), r = el.getAttribute('data-rec');
@@ -958,7 +970,7 @@
       return body;
     }
     function afterBody() {
-      if (rowsOf.length) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
+      if (rowsOf.length) heroFollow = function (id) { clearTimeout(heroFollow.t); if (id === heroId || !items[id]) return; heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
       if (heroId && items[heroId]) { var id = heroId; laterDetails(items[id], function (d) { if (heroId === id && document.getElementById('dc-hero')) setHero(id, d); }); }
     }
     function drawBody(st) {
@@ -1045,7 +1057,7 @@
 
   SCREENS.mylist = function () {
     if (!profile) return back();
-    var pid = profile.profileId, here = stack[stack.length - 1], items = {}, heroId = null;
+    var pid = profile.profileId, here = stack[stack.length - 1], items = {}, heroId = null, detailsOf = {};
     var got = Recs.arrived(pid); if (got.length) toast(T.arrivedOnStick.replace('{name}', got.join(', ')), 6000);
     function whenAdded(at) {
       var d = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
@@ -1062,9 +1074,10 @@
     }
     function setHero(id, d) {
       var x = items[id], el = document.getElementById('ml-hero'); if (!x || !el) return;
-      var had = Nav.current(), hadId = had && had.id;
-      heroId = id; settled(); patchInto(el, heroHtml(x, d), 1); refocus(had, hadId);
-      if (!d) laterDetails(x.c, function (dd) { if (heroId === id && document.getElementById('ml-hero')) setHero(id, dd); });
+      var had = Nav.current(), hadId = had && had.id, at = focusAt(el);
+      d = d || detailsOf[id]; if (d) detailsOf[id] = d;   // a title seen again is drawn whole at once
+      heroId = id; settled(); patchInto(el, heroHtml(x, d), 1); refocus(had, hadId, el, at);
+      if (!d) laterDetails(x.c, function (dd) { if (heroId === id && document.getElementById('ml-hero')) setHero(id, dd); }); else clearTimeout(laterDetails.t);
     }
     function draw() {
       var list = Recs.list(pid), body = '';
@@ -1101,7 +1114,7 @@
         }
       };
       homeEl.onmouseover = function (ev) { var el = ev.target.closest && ev.target.closest('[data-rec]'); if (el && heroFollow && document.body.classList.contains('pointer')) heroFollow(el.dataset.rec); };
-      if (list.length) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
+      if (list.length) heroFollow = function (id) { clearTimeout(heroFollow.t); if (id === heroId || !items[id]) return; heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
       if (heroId && items[heroId]) laterDetails(items[heroId].c, function (d) { if (document.getElementById('ml-hero') && heroId) setHero(heroId, d); });
     }
     function sig() { return Recs.list(pid).map(function (x) { return x.c.id + '@' + x.at; }).join(','); }

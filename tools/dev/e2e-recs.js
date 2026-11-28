@@ -790,6 +790,31 @@ var META = {
   var back1 = await page.evaluate(function () { return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc #dc-body .row-block').getBoundingClientRect().top), focus: Nav.current().getAttribute('data-id'), hero: document.querySelector('#dc-hero h1').textContent }; });
   check(!back1.on && /^d0:/.test(back1.focus) && back1.top >= 168, 'back on the first row: no strip, the cover above it as before (row at ' + back1.top + ' px; ' + row1.top + ' coming from the cover)');
   check(upBefore !== up0.cap && up0.hero === up0.cap && back1.hero === up0.cap, 'going up, the cover is already the card the focus lands on ("' + up0.hero + '") before it comes into sight');
+  // down and straight back up to the same card: the cover already shows it, with its details, so nothing is drawn
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card')); });
+  await sleep(1600);
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d1"] .card')); });
+  await sleep(900);
+  await page.evaluate(function () {
+    window.__dcMut = 0; window.__dcObs = new MutationObserver(function (l) { window.__dcMut += l.length; });
+    window.__dcObs.observe(document.getElementById('dc-hero'), { subtree: true, childList: true, attributes: true, characterData: true });
+    Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card'));
+  });
+  await sleep(1400);
+  var du = await page.evaluate(function () { window.__dcObs.disconnect(); return { mut: window.__dcMut, hero: document.querySelector('#dc-hero h1').textContent, cap: Nav.current().querySelector('.cap').textContent, blurb: !!document.querySelector('#dc-hero .blurb') }; });
+  check(du.mut === 0 && du.hero === du.cap && du.blurb, 'down and back up to the same card: the cover is not drawn again (' + du.mut + ' changes, "' + du.hero + '")');
+  // up from the second row straight onto a button of a cover that is out of date: the focus stays on the cover
+  var stale = await page.evaluate(function () {
+    var dune = document.querySelector('.disc .row-track[data-grow="d1"] .card[data-rec="tmm693134"]'); if (!dune || !document.getElementById('dc-add')) return null;
+    Nav.focus(dune); return true;
+  });
+  await sleep(900);
+  if (stale) stale = await page.evaluate(function () {
+    Nav.focus(document.getElementById('dc-add'));   // the cover still shows a title from the first row; this one is on the stick
+    var cur = Nav.current();
+    return { inPage: document.body.contains(cur), id: cur.id, hero: document.querySelector('#dc-hero h1').textContent, ring: cur.classList.contains('focus') };
+  });
+  check(stale && stale.inPage && stale.ring && stale.id === 'dc-open' && stale.hero === 'Dune: Part Two', 'up onto a button of an out-of-date cover: the focus lands on the new cover\'s button in the same place (' + JSON.stringify(stale) + ')');
   // a trailer on the cover: third, after "Mai multe", only when the title has one (Severance has; the YouTube one is used)
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);
