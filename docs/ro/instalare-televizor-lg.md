@@ -1,7 +1,7 @@
 # Filmoteca pe televizoarele LG – instalare pas cu pas (Windows)
 
 Pentru **LG OLED65B33LA (webOS 23)** și **LG 43QNED70A6A (webOS 25)**. Același fișier merge pe ambele:
-`com.household.player_0.3.17_all.ipk`.
+`com.household.player_0.3.18_all.ipk`.
 
 Nu costă nimic. Folosești **Developer Mode**, modul gratuit al LG pentru aplicații instalate de tine.
 Durează cam 15 minute pentru primul televizor și 5 minute pentru al doilea.
@@ -13,7 +13,7 @@ Numele din meniuri sunt în engleză. Dacă televizorul e în română, între p
 ## Ce îți trebuie
 
 - Laptopul cu Windows, în **aceeași rețea** (același Wi-Fi sau cablu la același router) cu televizorul.
-- Fișierul `com.household.player_0.3.17_all.ipk`, pe care ți l-am trimis.
+- Fișierul `com.household.player_0.3.18_all.ipk`, pe care ți l-am trimis.
 - Un **cont LG Developer** gratuit.
 
 > **Atenție, două televizoare:** cu un cont LG Developer poți fi conectat în Developer Mode pe **un singur televizor odată**. Dacă te conectezi cu același cont pe al doilea televizor, Developer Mode se oprește pe primul, iar aplicațiile instalate pe el se șterg. Așa scrie ghidul comunitar webosbrew; LG nu menționează asta. **Fă două conturi gratuite, cu două adrese de e-mail diferite**, câte unul pentru fiecare televizor.
@@ -79,10 +79,10 @@ Am scris denumirile după descrierea programului. Etichetele exacte pot diferi p
 ## Pasul 5. Instalează Filmoteca
 
 1. În Dev Manager, cu televizorul selectat, deschide secțiunea **Apps**.
-2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.17_all.ipk`.
+2. Alege instalarea dintr-un fișier `.ipk` (butonul **Install**) și selectează `com.household.player_0.3.18_all.ipk`.
 3. Așteaptă câteva secunde. **Filmoteca** apare în lista de aplicații a televizorului (butonul Home de pe telecomandă).
 
-**Actualizare** (de exemplu de la 0.3.16 la 0.3.17): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
+**Actualizare** (de exemplu de la 0.3.17 la 0.3.18): instalezi noul `.ipk` la fel, peste cel vechi. Progresul, profilurile și imaginile nu se pierd, pentru că stau pe stick. Setările televizorului (routerul și parola) ar trebui să rămână. Dacă totuși apare din nou ecranul **Configurare**, completează-l ca la pasul 6.
 
 ---
 
@@ -166,6 +166,22 @@ Dacă nu știe din niciuna, butonul nu apare. Marcajele puse de mână au fost s
 - Fără internet vezi ce s-a găsit ultima dată, cu un mesaj care spune asta. Dacă apare o problemă, apasă OK pe categorie ca să încerce din nou.
 - Folosește aceeași cheie TMDB din `tmdb-key.txt`.
 - În **Pentru tine**, **Lista mea** și **Descoperă**, titlurile și coperțile sunt în engleză, iar descrierile în română (când TMDB are traducerea; altfel în engleză). Titlurile puse în **Lista mea** înainte de 0.3.14 își primesc numele în engleză prima dată când deschizi **Lista mea**.
+- **Banda de sus** (de la 0.3.18): pe primul rând, imaginea mare rămâne ca înainte. Când cobori pe al doilea rând sau mai jos, sub meniu apare o bandă subțire cu titlul pe care stai: posterul mic, numele, de unde e („Nou pe Netflix (SUA)”) și nota. Rândul pe care ești se oprește chiar sub bandă. Când urci iar pe primul rând, banda dispare și vezi imaginea mare.
+
+### Trailer (de la 0.3.18)
+
+- Butonul **Trailer** apare doar la titlurile care au un trailer pe YouTube:
+  - în imaginea mare din **Descoperă**, **Pentru tine** și **Lista mea**, după **Mai multe**;
+  - în **Mai multe**, după **Adaugă în listă** (sau după **Deschide**, la ce e pe stick);
+  - pe pagina unui titlu de pe stick, după butoanele de redare. Aici apare după o secundă, pentru că trailerul se caută abia când deschizi pagina.
+- La OK apare scurt „Se deschide trailerul în YouTube…”, apoi se deschide aplicația **YouTube** a televizorului, direct pe trailer. Dacă aplicația YouTube lipsește, se deschide în browserul televizorului.
+- Când ai terminat, apasă **Înapoi** (sau butonul de aplicații) ca să revii în Filmoteca. **De verificat pe televizor:** dacă **Înapoi** din YouTube te întoarce direct în Filmoteca sau trece întâi prin ecranul de start YouTube.
+- Trailerele vin de la TMDB și AniList, fără altă cheie. Pentru titlurile de pe stick pleacă pe internet doar numele titlului (sau codul lui IMDb), ca la postere. Trailerul în sine îl vede YouTube, ca orice alt video de acolo.
+
+### Despre (de la 0.3.18)
+
+- Textul mic de sub pagini (de unde vin imaginile, notificarea TMDB, notele IMDb) nu mai e pe **Acasă**, **Pentru tine**, **Descoperă** și **Lista mea**. E acum în **Setări** (pe **Cine se uită?** apeși **Setări**, ecranul **Configurare**), la final, în caseta **Despre**: versiunea aplicației, de unde vin informațiile și ce pleacă pe internet. Ajungi la ea cu săgeata jos de pe **Salvează**.
+- În **Mai multe** a rămas doar rândul scurt „Unde îl vezi: date de la JustWatch, prin TMDB”, când pagina arată unde se vede titlul.
 
 ---
 

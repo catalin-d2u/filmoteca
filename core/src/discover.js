@@ -50,7 +50,7 @@
   var SOON_DETAILS = 10;                         // series in "În curând" whose next episode date is asked (one call each)
   var PREMIERE_DAYS = 60;                        // a series first shown this many days ago or less is a new series
   /** Query fields any TMDB call of the app may carry (the service lets only these through). */
-  var QUERY_FIELDS = /^(query|year|first_air_date_year|language|page|append_to_response|external_source|include_adult|region|watch_region|with_watch_providers|with_watch_monetization_types|sort_by|with_genres|without_genres|with_release_type|release_date\.(gte|lte)|primary_release_date\.(gte|lte)|first_air_date\.(gte|lte)|air_date\.(gte|lte)|vote_count\.(gte|lte)|vote_average\.gte)$/;
+  var QUERY_FIELDS = /^(query|year|first_air_date_year|language|page|append_to_response|include_video_language|external_source|include_adult|region|watch_region|with_watch_providers|with_watch_monetization_types|sort_by|with_genres|without_genres|with_release_type|release_date\.(gte|lte)|primary_release_date\.(gte|lte)|first_air_date\.(gte|lte)|air_date\.(gte|lte)|vote_count\.(gte|lte)|vote_average\.gte)$/;
 
   function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
   function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }

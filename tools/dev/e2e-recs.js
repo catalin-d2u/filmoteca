@@ -78,6 +78,7 @@ function details(type, x, lang, append) {
   if (/translations/.test(append || '')) r.translations = { translations: [{ iso_639_1: 'en', data: { overview: enText(x) } }, { iso_639_1: 'ro', iso_3166_1: 'RO', data: { title: x.title || '', name: x.name || '', overview: x.overview || '' } }] };
   if (/watch\/providers/.test(append || '')) r['watch/providers'] = { results: { US: x.whereUS || { flatrate: [{ provider_id: 386, provider_name: 'Peacock' }] }, RO: x.where || {} } };
   if (x.next) r.next_episode_to_air = x.next;
+  if (/videos/.test(append || '')) r.videos = { results: VIDEOS[type + '/' + x.id] || [] };
   r.genres = x.genre_ids.map(function (g) { return { id: g, name: G[g] || 'Gen ' + g }; }); delete r.genre_ids;
   var recIds = REC[type + '/' + x.id] || (type === 'movie' ? MOVIES : SHOWS).filter(function (y) { return y.id !== x.id && y.genre_ids.some(function (g) { return x.genre_ids.indexOf(g) >= 0; }); }).map(function (y) { return y.id; });
   r.recommendations = { results: recIds.map(function (id) { return result(byId(type, id), lang === 'en-US'); }) };
@@ -129,6 +130,13 @@ function discover(type, q) {
   }
   return ids.map(function (id) { return Object.assign(result(byId(type, id), q.get('language') === 'en-US'), RECENT[id] ? { first_air_date: RECENT[id] } : {}); });
 }
+// trailers: Severance (a teaser, the trailer, one not on YouTube), Breaking Bad (on the stick, found by its IMDb id)
+var VIDEOS = {
+  'tv/95396': [{ site: 'YouTube', key: 'sevTeaser01', type: 'Teaser', official: true, iso_639_1: 'en', published_at: '2021-11-01T00:00:00.000Z' },
+    { site: 'YouTube', key: 'xEQP4VVuyrY', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2022-01-13T00:00:00.000Z' },
+    { site: 'Vimeo', key: '123456789', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2022-02-01T00:00:00.000Z' }],
+  'tv/1396': [{ site: 'YouTube', key: 'HhesaQXLuRY', type: 'Trailer', official: true, iso_639_1: 'en', published_at: '2008-01-01T00:00:00.000Z' }]
+};
 var tmdbLog = [], tmdbUrls = [], aniLog = [], delayMs = 0, offline = false;
 var tmdbServer = http.createServer(function (req, res) {
   var u = new URL(req.url, 'http://x'), p = u.pathname, q = u.searchParams;
@@ -139,6 +147,7 @@ var tmdbServer = http.createServer(function (req, res) {
   var m;
   if (p === '/find/tt0903747') return send(200, { movie_results: [], tv_results: [{ id: 1396, name: 'Breaking Bad', first_air_date: '2008-01-20', genre_ids: [18, 80] }] });
   if (p === '/find/tt1375666') return send(200, { movie_results: [{ id: 27205, title: 'Inception', release_date: '2010-07-15', genre_ids: [28, 878, 12] }], tv_results: [] });
+  if ((m = /^\/(movie|tv)\/(\d+)\/videos$/.exec(p))) return send(200, { id: +m[2], results: VIDEOS[m[1] + '/' + m[2]] || [] });
   if ((m = /^\/(movie|tv)\/(\d+)\/recommendations$/.exec(p))) return send(200, { page: 1, results: (REC[m[1] + '/' + m[2]] || []).map(function (id) { return result(byId(m[1], id), q.get('language') === 'en-US'); }) });
   if ((m = /^\/(movie|tv)\/(\d+)$/.exec(p))) { var x = byId(m[1], +m[2]); return x ? send(200, details(m[1], x, q.get('language'), q.get('append_to_response'))) : send(404, { status_code: 34 }); }
   var en = q.get('language') === 'en-US';
@@ -164,14 +173,14 @@ var ANIME = [
   A(97940, 'Black Clover', 'Black Clover', 2017, ['Action', 'Comedy', 'Fantasy'], 79, 170, 'Asta s-a născut fără magie într-o lume în care toată lumea are, dar vrea să devină Împăratul Magilor.'),
   A(5114, 'Fullmetal Alchemist: Brotherhood', 'Hagane no Renkinjutsushi: FULLMETAL ALCHEMIST', 2009, ['Action', 'Adventure', 'Drama', 'Fantasy'], 90, 64, 'Doi frați alchimiști caută Piatra Filosofală ca să-și recapete trupurile.'),
   A(101922, 'Demon Slayer', 'Kimetsu no Yaiba', 2019, ['Action', 'Adventure', 'Drama', 'Fantasy', 'Supernatural'], 84, 26, 'Tanjiro devine vânător de demoni ca să-și salveze sora.'),
-  A(269, 'Bleach', 'BLEACH', 2004, ['Action', 'Adventure', 'Supernatural'], 76, 366, 'Ichigo primește puterile unui Shinigami.'),
+  Object.assign(A(269, 'Bleach', 'BLEACH', 2004, ['Action', 'Adventure', 'Supernatural'], 76, 366, 'Ichigo primește puterile unui Shinigami.'), { trailer: { id: 'bleachTrl269', site: 'youtube' } }),
   A(113415, 'JUJUTSU KAISEN', 'Jujutsu Kaisen', 2020, ['Action', 'Drama', 'Supernatural'], 85, 24, 'Yuji Itadori înghite un deget blestemat și intră în lumea vrăjitorilor jujutsu.')
 ];
 var aniServer = http.createServer(function (req, res) {
   var body = ''; req.on('data', function (c) { body += c; });
   req.on('end', function () {
-    var b = JSON.parse(body || '{}'), id = b.variables && b.variables.id, isDetails = /studios/.test(b.query || '');
-    aniLog.push((isDetails ? 'details/' : 'recs/') + id);
+    var b = JSON.parse(body || '{}'), id = b.variables && b.variables.id, isDetails = /studios/.test(b.query || ''), isTrailer = !isDetails && /trailer/.test(b.query || '');
+    aniLog.push((isDetails ? 'details/' : isTrailer ? 'trailer/' : 'recs/') + id);
     var media;
     if (id === 6702) media = { id: 6702, genres: ['Action', 'Adventure', 'Comedy', 'Fantasy'], recommendations: { nodes: ANIME.map(function (a, i) { return { rating: 300 - i * 20, mediaRecommendation: a }; }) } };
     else {
@@ -703,6 +712,153 @@ var META = {
     '"Lista mea": a title kept with its Romanian name now has its English name and cover, still added 2 days ago from "Inception"');
   check(tmdbLog.slice(b6).indexOf('/movie/335984') >= 0, 'one short request for it (' + tmdbLog.slice(b6).join(', ') + ')');
   await shot('lista-mea-titluri-in-engleza');
+
+  // 13. 0.3.18: no small text under the pages (it is in Setări › Despre), the thin strip from the second row of
+  //     "Descoperă", and trailers (the cover, "Mai multe", a title on the stick) opened in the TV's YouTube app
+  var launches = [], launchFails = 0;
+  await page.route(/\/luna-sys\//, function (route) {
+    var r = route.request(), body = {}; try { body = JSON.parse(r.postData() || '{}'); } catch (e) { /* none */ }
+    var isLaunch = /applicationManager\/launch$/.test(decodeURIComponent(r.url()));
+    if (isLaunch) launches.push(body);
+    var fail = isLaunch && launchFails > 0; if (fail) launchFails--;
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fail ? { returnValue: false, errorCode: -101, errorText: 'The application cannot be found' } : { returnValue: true }) });
+  });
+  var notes = {};
+  for (var pg of ['home', 'foryou', 'discover', 'mylist']) {
+    await page.evaluate(function (p) { App.go(p); }, pg);
+    await sleep(1500);
+    notes[pg] = await page.evaluate(function () { return document.querySelectorAll('.footnote').length + (/TMDB API|API-ul TMDB/.test(document.body.textContent) ? 10 : 0); });
+  }
+  check(Object.keys(notes).every(function (k) { return notes[k] === 0; }), 'the small text under Acasă, Pentru tine, Descoperă and Lista mea is gone (' + JSON.stringify(notes) + ')');
+  // the strip: on the second row, under the menu, with the title in focus; the first row keeps the big cover
+  await page.evaluate(function () { Disc.setChip('new'); App.go('discover'); });
+  await page.waitForFunction(function () { return document.querySelectorAll('.disc .row-track[data-grow="d1"] .card').length > 0; }, null, { timeout: 15000 });
+  await page.mouse.move(960, 1);
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card')); });
+  await sleep(900);
+  var row1 = await page.evaluate(function () { return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc .row-block').getBoundingClientRect().top) }; });
+  await key('ArrowDown', 1, 1600);
+  var row2 = await page.evaluate(function () {
+    var s = document.getElementById('dc-strip'), cur = Nav.current(), blocks = document.querySelectorAll('.disc #dc-body .row-block'), st = s.querySelector('.dstrip');
+    var r = st ? st.getBoundingClientRect() : {}, tb = document.querySelector('.disc .topbar').getBoundingClientRect();
+    return { on: s.classList.contains('on'), focus: cur.getAttribute('data-id'), t: (s.querySelector('.t') || {}).textContent, hero: document.querySelector('#dc-hero h1').textContent,
+      src: (s.querySelector('.src') || {}).textContent || '', meta: (s.querySelector('.metaline') || {}).textContent || '', top: Math.round(blocks[1].getBoundingClientRect().top),
+      stripTop: Math.round(r.top), stripBottom: Math.round(r.bottom), menuBottom: Math.round(tb.bottom), poster: !!s.querySelector('.sp img') };
+  });
+  console.log('   strip: ' + JSON.stringify(row2) + ' row 1: ' + JSON.stringify(row1));
+  check(!row1.on && row2.on && /^d1:/.test(row2.focus) && row2.t === row2.hero && /^Nou pe /.test(row2.src) && /★|TMDB/.test(row2.meta) && row2.poster,
+    'second row: the strip shows the title in focus ("' + row2.t + '", ' + row2.src + '); not on the first row');
+  check(row2.stripTop >= row2.menuBottom && Math.abs(row2.top - 250) <= 2 && row2.stripBottom < row2.top, 'the strip sits under the menu and the second row right under it (row at ' + row2.top + ' px)');
+  await key('ArrowRight', 1, 900);
+  var row2b = await page.evaluate(function () { var s = document.getElementById('dc-strip'); return { on: s.classList.contains('on'), t: (s.querySelector('.t') || {}).textContent, focus: Nav.current().querySelector('.cap').textContent }; });
+  check(row2b.on && row2b.t === row2b.focus, 'the strip follows the focus along the row (' + row2b.t + ')');
+  await shot('descopera-banda-randul-2');
+  await key('ArrowUp', 1, 1400);
+  var back1 = await page.evaluate(function () { return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc #dc-body .row-block').getBoundingClientRect().top), focus: Nav.current().getAttribute('data-id') }; });
+  check(!back1.on && /^d0:/.test(back1.focus) && back1.top >= 168, 'back on the first row: no strip, the cover above it as before (row at ' + back1.top + ' px; ' + row1.top + ' coming from the cover)');
+  // a trailer on the cover: third, after "Mai multe", only when the title has one (Severance has; the YouTube one is used)
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmt95396"]')); });
+  await page.waitForSelector('#dc-trailer', { timeout: 5000 }).catch(function () {});
+  var tr = await page.evaluate(function () { var b = document.getElementById('dc-trailer'); return b ? { yt: b.getAttribute('data-yt'), order: Array.prototype.map.call(document.querySelectorAll('#dc-hero .actions .btn'), function (x) { return x.id; }).join(','), text: b.textContent.trim() } : null; });
+  check(tr && tr.yt === 'xEQP4VVuyrY' && tr.order === 'dc-add,dc-more,dc-trailer' && tr.text === 'Trailer',
+    'the cover has "Trailer" after "Mai multe" (' + (tr && tr.order) + '), the YouTube trailer, not the teaser or the one elsewhere');
+  check(tmdbUrls.some(function (u) { return /\/tv\/95396\?/.test(u) && /append_to_response=[^&]*videos/.test(u) && /include_video_language=/.test(u); }), 'the trailer comes with the details already asked (one request)');
+  await page.evaluate(function () { Nav.focus(document.getElementById('dc-trailer')); });
+  await key('Enter', 1, 700);
+  var toast1 = await page.evaluate(function () { return document.getElementById('toast').textContent; });
+  check(launches.length === 1 && launches[0].id === 'youtube.leanback.v4' && launches[0].params && launches[0].params.contentTarget === 'v=xEQP4VVuyrY' && /Se deschide trailerul/.test(toast1),
+    'OK on "Trailer": the YouTube app opens on it (' + JSON.stringify(launches[0]) + '), "' + toast1 + '"');
+  await shot('descopera-trailer');
+  launchFails = 1;
+  await key('Enter', 1, 900);
+  check(launches.length === 3 && launches[2].id === 'com.webos.app.browser' && launches[2].params.target === 'https://www.youtube.com/watch?v=xEQP4VVuyrY', 'no YouTube app: the browser opens the trailer instead');
+  launchFails = 2;
+  await key('Enter', 1, 900);
+  var toast2 = await page.evaluate(function () { return document.getElementById('toast').textContent; });
+  check(launches.length === 5 && /Nu am putut deschide YouTube/.test(toast2), 'neither starts: "' + toast2 + '"');
+  // a title without a trailer: no button; "Mai multe": after "Adaugă în listă"
+  var noTr = await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmm157336"]')); return true; });
+  await sleep(1500);
+  noTr = await page.evaluate(function () { return { h: document.querySelector('#dc-hero h1').textContent, btn: !!document.getElementById('dc-trailer') }; });
+  check(noTr.h === 'Interstellar' && !noTr.btn, 'a title without a trailer: no button (' + noTr.h + ')');
+  await page.evaluate(function () { App.go('rec', { id: 'tmt95396', from: 'discover' }); });
+  await page.waitForSelector('#rc-trailer', { timeout: 8000 }).catch(function () {});
+  var rcOrder = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.rec-detail .actions .btn'), function (x) { return x.id; }).join(','); });
+  var nl = launches.length;
+  await page.evaluate(function () { Nav.focus(document.getElementById('rc-trailer')); });
+  await key('Enter', 1, 600);
+  check(/^rc-list,rc-trailer,rc-nope$/.test(rcOrder) && launches.length === nl + 1 && launches[nl].params.contentTarget === 'v=xEQP4VVuyrY', '"Mai multe": "Trailer" after "Adaugă în listă" (' + rcOrder + ') and it opens');
+  await key('Escape', 1, 600);
+  await page.evaluate(function () { App.go('rec', { id: 'tmt1398', from: 'discover' }); });
+  await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
+  await sleep(300);
+  check(await page.evaluate(function () { return !document.getElementById('rc-trailer'); }), '"Mai multe" for a title without a trailer: no button');
+  await key('Escape', 1, 600);
+  // "Lista mea" (Severance is in it): on the cover too
+  await page.evaluate(function () { App.go('mylist'); });
+  await page.waitForSelector('.mylist .card.rec', { timeout: 8000 });
+  await page.evaluate(function () { Nav.focus(document.querySelector('.mylist .card[data-rec="tmt95396"]')); });
+  await page.waitForSelector('#ml-trailer', { timeout: 5000 }).catch(function () {});
+  var mlOrder = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#ml-hero .actions .btn'), function (x) { return x.id; }).join(','); });
+  check(mlOrder === 'ml-more,ml-trailer,ml-remove', '"Lista mea": "Trailer" on the cover (' + mlOrder + ')');
+  // a title on the stick: asked when its page stays open a moment, then shown after the play buttons
+  var bT = tmdbUrls.length, bA = aniLog.length;
+  async function stickPage(name) {
+    await page.evaluate(function (n) { var lib = Data.lib(), k = Object.keys(lib.titles).filter(function (x) { return lib.titles[x].title === n; })[0]; App.go('detail', { key: k }); }, name);
+    await page.waitForSelector('#d-trailer', { timeout: 4000 }).catch(function () {});
+    await sleep(300);
+    return page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.detail-head .actions .btn'), function (x) { return x.id; }).join(','); });
+  }
+  var bbOrder = await stickPage('Breaking Bad');
+  var bbAsked = tmdbUrls.slice(bT).map(function (u) { return u.split('?')[0]; });
+  check(/d-trailer,(d-hide,)?d-correct$/.test(bbOrder) && bbAsked.join(',') === '/find/tt0903747,/tv/1396/videos',
+    'Breaking Bad on the stick: "Trailer" after the play buttons (' + bbOrder + '), found by its IMDb id (' + bbAsked.join(', ') + ')');
+  await page.evaluate(function () { Nav.focus(document.getElementById('d-trailer')); });
+  nl = launches.length;
+  await key('Enter', 1, 600);
+  check(launches.length === nl + 1 && launches[nl].params.contentTarget === 'v=HhesaQXLuRY', 'and it opens in YouTube');
+  await shot('stick-trailer');
+  await key('Escape', 1, 600);
+  var bleach = await stickPage('Bleach');
+  check(/^d-next,d-trailer,d-correct$/.test(bleach) && aniLog.slice(bA).join(',') === 'trailer/269', 'an anime on the stick: AniList\'s trailer (' + aniLog.slice(bA).join(', ') + ')');
+  await key('Escape', 1, 600);
+  var bT2 = tmdbUrls.length;
+  var inc = await stickPage('Inception');
+  check(!/d-trailer/.test(inc) && tmdbUrls.length - bT2 === 2, 'Inception: TMDB has no trailer, no button (' + inc + ')');
+  await key('Escape', 1, 600);
+  var bT3 = tmdbUrls.length;
+  bbOrder = await stickPage('Breaking Bad');
+  check(/d-trailer/.test(bbOrder) && tmdbUrls.length === bT3, 'opened again: the button at once, nothing asked again');
+  await key('Escape', 1, 600);
+  var bT4 = tmdbUrls.length;
+  await page.evaluate(function () { var lib = Data.lib(), k = Object.keys(lib.titles).filter(function (x) { return lib.titles[x].title === 'Desperate Housewives'; })[0]; App.go('detail', { key: k }); });
+  await sleep(200);
+  await page.evaluate(function () { var e = Data.lib().byItem.f1_dh1; Player.open(e, { profileId: 'demo', name: 'Cătălin' }, { mode: 'resume', title: App.titleFor(e) }); });
+  await sleep(2500);
+  check(tmdbUrls.length === bT4, 'Play pressed right away: nothing asked for the trailer (' + (tmdbUrls.length - bT4) + ' requests)');
+  await page.evaluate(function () { Player.close && Player.close(); });
+  await sleep(800);
+  // Setări › Despre: the sources and the notices, reached with the remote
+  await page.evaluate(function () { App.go('setup'); });
+  await page.waitForSelector('#about');
+  await sleep(500);
+  await page.evaluate(function () { Nav.focus(document.getElementById('b-save')); });
+  await key('ArrowDown', 1, 900);
+  var ab = await page.evaluate(function () {
+    var a = document.getElementById('about'), r = a.getBoundingClientRect();
+    return { focus: Nav.current().id, text: a.textContent, ver: document.getElementById('about-ver').textContent, top: Math.round(r.top), bottom: Math.round(r.bottom), h2: a.previousElementSibling.textContent };
+  });
+  console.log('   Despre: ' + ab.ver + ' at ' + ab.top + '–' + ab.bottom);
+  check(ab.focus === 'about' && ab.h2 === 'Despre' && ab.top >= 0 && ab.bottom <= 1080 && /^versiunea \d+\.\d+\.\d+$/.test(ab.ver),
+    'Setări: Down from "Salvează" reaches "Despre", whole on the screen (' + ab.ver + ')');
+  check(/nu este aprobat sau certificat de TMDB/.test(ab.text) && /JustWatch/.test(ab.text) && /AniList/.test(ab.text) && /Information courtesy of IMDb \(https:\/\/www\.imdb\.com\)\. Used with permission\./.test(ab.text) &&
+    /TVmaze/.test(ab.text) && /Wikidata/.test(ab.text) && /YouTube/.test(ab.text) && /rămân acasă/.test(ab.text), '"Despre": TMDB\'s notice, JustWatch, AniList, IMDb\'s notice, the other sources, trailers, what leaves the house');
+  await shot('setari-despre');
+  await key('Escape', 1, 600);
+  await page.unroute(/\/luna-sys\//);
 
   // 12. a key TMDB refuses, and no key at all
   await page.evaluate(function () { localStorage.setItem('hh.tmdbKey', JSON.stringify('wrongkey0123456789abcdef01234567')); var L = Recs.local('demo'); L.cache = null; App.go('foryou'); });

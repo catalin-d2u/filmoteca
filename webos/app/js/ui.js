@@ -104,6 +104,42 @@
       '</div><div class="cap">' + esc(t.title) + '</div></div>';
   }
 
+  /** Setări › Despre: where the lists, pictures and texts come from (the notices TMDB and IMDb ask for) and what leaves
+   *  the house. It used to be small text under the pages, where it was seldom seen. Focusable, so the remote reaches it. */
+  function aboutHtml() {
+    function li(label, text) { return '<li><b>' + esc(label) + ':</b> ' + esc(text) + '</li>'; }
+    return '<h2>' + T.about + '</h2><div class="about" data-f data-id="about" id="about"><div class="ver"><b>' + T.appName + '</b> <span id="about-ver"></span></div>' +
+      '<h3>' + T.aboutSources + '</h3><ul>' + li(T.aboutTmdbL, T.aboutTmdb) + li(T.aboutWhereL, T.aboutWhere) + li(T.aboutAnimeL, T.aboutAnime) +
+      li(T.aboutStickL, T.aboutStick) + li(T.aboutImdbL, HH.meta.IMDB_NOTICE) + li(T.aboutTrailerL, T.aboutTrailer) + '</ul>' +
+      '<h3>' + T.aboutNetTitle + '</h3><ul><li>' + esc(T.aboutNet) + '</li></ul></div>';
+  }
+  /** The app's version, from its appinfo.json (read once). */
+  var appVer = null;
+  function appVersion(then) {
+    if (appVer !== null) return then(appVer);
+    try {
+      var x = new XMLHttpRequest();
+      x.onreadystatechange = function () { if (x.readyState !== 4) return; try { appVer = String(JSON.parse(x.responseText).version || ''); } catch (err) { appVer = ''; } then(appVer); };
+      x.open('GET', 'appinfo.json', true); x.send();
+    } catch (err) { then(''); }
+  }
+  var stickTrailers = {};   // a stick title's trailer (a YouTube id) once found, for this app session
+  /** A trailer opens in the TV's own YouTube app (the web browser if that app is missing); Back there comes back here. */
+  var YT_APP = 'youtube.leanback.v4', LAUNCH = 'luna://com.webos.applicationManager/launch';
+  function openTrailer(key) {
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(String(key || ''))) return;
+    toast(T.trailerOpening, 5000);
+    Diag.log('ok', 'trailer ' + key + ': opening YouTube');
+    Luna.call(LAUNCH, { id: YT_APP, params: { contentTarget: 'v=' + key } }, 10000).then(null, function (err) {
+      if (/^timeout/.test(String(err && err.message))) throw err;   // it may still be starting: no second app over it
+      Diag.log('warn', 'YouTube app did not start (' + (err && err.message) + '), trying the browser');
+      return Luna.call(LAUNCH, { id: 'com.webos.app.browser', params: { target: 'https://www.youtube.com/watch?v=' + key } }, 10000);
+    }).then(null, function (err) { Diag.log('bad', 'trailer ' + key + ': ' + (err && err.message)); toast(T.trailerFailed); });
+  }
+  function trailerBtn(id, key, act) {
+    return key ? '<span class="btn sec" data-f data-top data-id="' + id + '" id="' + id + '"' + (act ? ' data-act="trailer" data-yt="' + esc(key) + '"' : '') + '>' + Icon.x('film') + ' ' + T.trailer + '</span>' : '';
+  }
+
   // ---------- screens ----------
   var SCREENS = {};
   SCREENS.setup = function () {
@@ -122,7 +158,8 @@
       '<label>' + T.password + '</label><input class="input" data-f id="sh-pass" type="password" value="' + esc(sh.password || '') + '">' +
       '<label>' + T.tvName + '</label><input class="input" data-f id="dev-label" placeholder="LG OLED sufragerie" value="' + esc(S.deviceLabel || '') + '">' +
       '</div><div style="margin-top:20px"><span class="btn" data-f id="b-test">' + T.testShare + '</span><span class="btn primary" data-f id="b-save">' + T.save + '</span>' + (stack.length > 1 ? '<span class="btn" data-f id="b-cancel">' + T.cancel + '</span>' : '') +
-      '<span id="sh-status" class="muted"></span></div></div>';
+      '<span id="sh-status" class="muted"></span></div>' + aboutHtml() + '<div style="height:80px"></div></div>';
+    appVersion(function (v) { var el = document.getElementById('about-ver'); if (el && v) el.textContent = T.aboutVersion.replace('{v}', v); });
     ['ro', 'en'].forEach(function (l) { document.getElementById('l-' + l).onclick = function () { if (l === LANG) return; S.lang = l; Data.saveSettings(); location.reload(); }; });
     var proto = sh.proto || 'smb';
     function shareCfg() { return { proto: proto, host: val('sh-host'), share: val('sh-share'), root: val('sh-root'), username: val('sh-user'), password: document.getElementById('sh-pass').value, port: proto === 'ftp' ? 21 : 445 }; }
@@ -356,8 +393,7 @@
       html += row('cw', T.continueWatching, cw, continueCard, function (r) { return 'cw:' + r.itemId; });
       if (all.length > 6) html += posters('recent', recent);
       html += posters('shows', shows) + posters('anime', anime) + posters('movies', movies);
-      html += '<div class="footnote">' + T.footnoteArt + esc(HH.meta.IMDB_NOTICE) +
-        T.footnoteHome + '</div><div style="height:120px"></div></div>';
+      html += '<div style="height:120px"></div></div>';   // where the pictures and texts come from: Setări › Despre
       // data-edge: the arrows reach the menu only from the top of the page (or with Back), never by skipping rows
       html += topbarHtml('home') + '</div>';
       screenEl.innerHTML = html;
@@ -445,6 +481,7 @@
     if (nextEntry && !resumeEntry) html += '<span class="btn play" data-f data-top data-id="d-next" id="d-next">' + Icon.x('play') + ' ' + (last ? T.next + ' · ' : T.play + ' · ') + HH.library.episodeLabel(nextEntry) + '</span>';
     if (main) html += '<span class="btn ' + (resumeEntry ? 'sec' : 'play') + '" data-f data-top data-id="d-start" id="d-start">' + (resumeEntry ? Icon.x('restart') + ' ' : Icon.x('play') + ' ') + T.fromStart + '</span><span class="btn sec" data-f data-top data-id="d-watched" id="d-watched">' + Icon.x('check') + ' ' + (progress[main.itemId] && progress[main.itemId].watched ? T.markUnwatched : T.markWatched) + '</span>';
     if (resumeEntry && !main) html += '<span class="btn sec" data-f data-top data-id="d-restart" id="d-restart">' + Icon.x('restart') + ' ' + T.fromStart + '</span>';
+    html += trailerBtn('d-trailer', stickTrailers[t.key]);   // known from an earlier visit: drawn at once
     var inRow = HH.progress.continueWatching(progress, 50, function (id) { var x = lib.byItem[id]; return x ? x.titleKey : null; }).filter(function (r) { var x = lib.byItem[r.itemId]; return x && x.titleKey === t.key; })[0];
     if (inRow) html += '<span class="btn ghost" data-f data-top data-id="d-hide" id="d-hide">' + Icon.x('hide') + ' ' + T.hideFromRow + '</span>';
     html += '<span class="btn ghost" data-f data-top data-id="d-correct" id="d-correct">' + Icon.x('edit') + ' ' + T.correct + '</span></div></div>';
@@ -488,16 +525,37 @@
       var el = ev.target.closest && ev.target.closest('[data-ep]'), e = el && lib.byItem[el.dataset.ep]; if (e) play(e, 'resume');
     };
     if ((b = document.getElementById('d-hide'))) b.onclick = function () { mark(lib.byItem[inRow.itemId], 'hide', this); };
+    var here = stack[stack.length - 1];
+    function bindTrailer() { var tb = document.getElementById('d-trailer'); if (tb) tb.onclick = function () { openTrailer(stickTrailers[t.key]); }; }
+    bindTrailer();
+    function onPage() { return stack[stack.length - 1] === here && !Player.isOpen(); }
+    // asked only when the page stays open a moment (not on the way to Play), never while a video plays
+    if (stickTrailers[t.key] === undefined) setTimeout(function () {
+      if (!onPage()) return;
+      Recs.stickTrailer(t, m).then(function (k) {
+        if (!k) return;   // none (kept by Recs), or no internet (asked again next time)
+        stickTrailers[t.key] = k;
+        if (!onPage() || document.getElementById('d-trailer')) return;
+        var acts = screenEl.querySelector('.detail-head .actions'); if (!acts) return;
+        var ghost = acts.querySelector('.btn.ghost'), btn = trailerBtn('d-trailer', k);
+        if (ghost) ghost.insertAdjacentHTML('beforebegin', btn); else acts.insertAdjacentHTML('beforeend', btn);
+        bindTrailer();
+      });
+    }, 1200);
   };
 
   // ---------- "Pentru tine", "Lista mea" and a suggestion's page ----------
   /* Suggestions are titles that are not on the stick (see recs.js). The big picture at the top follows the card in
    * focus and says why it is suggested; "Adaugă în listă" keeps it in "Lista mea" for downloading later. */
   var heroFollow = null;   // the page's handler when a suggestion card gets the focus
+  var stripFollow = null;  // "Descoperă": shows the thin strip when the focus is on the second row or lower
   var chipFollow = null;   // "Descoperă": a category in focus is opened after a moment
   var discNow = null;      // "Descoperă" as drawn last: an answer for a page drawn before it is dropped
   var discPanel = null;    // "Descoperă": closes the list of genres when it is open (Back), else null
-  Nav.on('focus', function (el) { if (heroFollow && el.dataset.rec) heroFollow(el.dataset.rec); else if (chipFollow && el.dataset.chip) chipFollow(el.dataset.chip); });
+  Nav.on('focus', function (el) {
+    if (stripFollow) stripFollow(el);
+    if (heroFollow && el.dataset.rec) heroFollow(el.dataset.rec); else if (chipFollow && el.dataset.chip) chipFollow(el.dataset.chip);
+  });
   /** A TMDB/AniList picture (never on the stick). One already shown is drawn at once: no fade again when the page is redrawn. */
   function recImg(url, cls) {
     if (!url) return '';
@@ -587,7 +645,7 @@
         '<h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d, false, 2) + '</div>' + whyChips(c) +
         (blurbOf(c, d) ? '<div class="blurb">' + esc(blurbOf(c, d)) + '</div>' : '') +
         '<div class="actions"><span class="btn play" data-f data-top data-first data-id="fy-add" id="fy-add" data-act="' + (inL ? 'remove' : 'add') + '">' + Icon.x(inL ? 'check' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>' +
-        '<span class="btn sec" data-f data-top data-id="fy-more" id="fy-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' +
+        '<span class="btn sec" data-f data-top data-id="fy-more" id="fy-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' + trailerBtn('fy-trailer', d && d.trailer, true) +
         '<span class="btn ghost" data-f data-top data-id="fy-nope" id="fy-nope" data-act="nope">' + Icon.x('nope') + ' ' + T.notInterested + '</span></div></div></div>';
     }
     function setHero(id, d) {
@@ -622,7 +680,6 @@
             body += '<div class="row-block" data-vis="170"><div class="rowname">' + esc(name) + '</div><div class="row"><div class="row-track" data-grow="r' + i + '">' +
               growList('r' + i, 'foryou', r.ids, function (id) { return 'r' + i + ':' + id; }, function (id) { return recCard(items[id], 'r' + i, pid); }, 12) + '</div></div></div>';
           });
-          body += '<div class="footnote">' + T.footnoteRecs + '</div>';
         }
       }
       screenEl.innerHTML = '<div class="home foryou"><div class="scroll" id="fy-scroll">' + body + '<div style="height:120px"></div></div>' + topbarHtml('foryou') + '</div>';
@@ -632,6 +689,7 @@
       homeEl.onclick = function (ev) {
         var el = ev.target.closest && ev.target.closest('[data-act], [data-rec]'); if (!el) return;
         if (el.hasAttribute('data-rec')) { Nav.remember('foryou'); go('rec', { id: el.dataset.rec, from: 'foryou' }); return; }
+        if (el.dataset.act === 'trailer') { openTrailer(el.getAttribute('data-yt')); return; }
         var c = items[heroId]; if (!c) return;
         var act = el.dataset.act;
         if (act === 'more') { Nav.remember('foryou'); go('rec', { id: c.id, from: 'foryou' }); return; }
@@ -782,15 +840,33 @@
         (blurbOf(c, d) ? '<div class="blurb">' + esc(blurbOf(c, d)) + '</div>' : '') +
         '<div class="actions">' + (st ? '<span class="btn play" data-f data-top data-id="dc-open" id="dc-open" data-act="open">' + Icon.x('play') + ' ' + T.openOnStick + '</span>'
           : '<span class="btn play" data-f data-top data-id="dc-add" id="dc-add" data-act="' + (inL ? 'remove' : 'add') + '">' + Icon.x(inL ? 'check' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>') +
-        '<span class="btn sec" data-f data-top data-id="dc-more" id="dc-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span></div></div></div>';
+        '<span class="btn sec" data-f data-top data-id="dc-more" id="dc-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' + trailerBtn('dc-trailer', d && d.trailer, true) + '</div></div></div>';
     }
     function setHero(id, d) {
       var c = items[id], el = document.getElementById('dc-hero'); if (!c || !el) return;
       var had = Nav.current(), hadId = had && had.id;
-      heroId = id; heroDetails = d || null; settled(); el.outerHTML = heroHtml(c, d);
+      heroId = id; heroDetails = d || null; settled(); el.outerHTML = heroHtml(c, d); fillStrip();
       if (hadId && /^dc-/.test(hadId)) { var again = document.getElementById(hadId); if (again) Nav.focus(again, { noScroll: true, silent: true }); }
       if (!d) laterDetails(c, function (dd) { if (heroId === id && document.getElementById('dc-hero')) setHero(id, dd); });
     }
+    /* From the second row down the big cover is out of sight, so a thin strip under the menu says what is in focus:
+     * its poster, name, where it comes from and the rating (the first row keeps the cover as it is). */
+    function stripHtml(c, d) {
+      return '<div class="dstrip" data-act="more">' + (c.backdrop ? '<div class="sbd">' + recImg(c.backdrop) + '</div>' : '') +
+        '<div class="sp">' + recImg(c.poster) + '</div><div class="st"><div class="t">' + esc(c.name) + '</div>' +
+        '<div class="l2">' + srcLine(c, d) + '<span class="metaline">' + recMeta(c, d, true, 2) + '</span></div></div></div>';
+    }
+    function fillStrip() {
+      var s = document.getElementById('dc-strip'), c = items[heroId]; if (!s) return;
+      if (!c) { s.innerHTML = ''; s.removeAttribute('data-for'); s.classList.remove('on'); return; }
+      s.innerHTML = stripHtml(c, heroDetails); s.setAttribute('data-for', heroId);
+    }
+    stripFollow = function (el) {
+      var s = document.getElementById('dc-strip'); if (!s) return;
+      var m = /^d(\d+):/.exec(el.getAttribute('data-id') || ''), on = !!(m && +m[1] >= 1 && el.dataset.rec);
+      if (on && s.getAttribute('data-for') !== heroId) fillStrip();
+      s.classList.toggle('on', on);
+    };
     function skeleton() {
       var cards = ''; for (var i = 0; i < 7; i++) cards += '<div class="card sk"><div class="art-box"></div><div class="cap">&nbsp;</div></div>';
       var row = '<div class="row-block"><div class="rowname"><span class="sk-line w30"></span></div><div class="row"><div class="row-track">' + cards + '</div></div></div>';
@@ -815,19 +891,21 @@
       heroId = first && items[first] ? first : rowsOf[0].ids[0];
       var body = heroHtml(items[heroId]) + (note ? '<div class="rec-msg" id="dc-note">' + esc(note) + '</div>' : '');
       rowsOf.forEach(function (r, i) {
-        body += '<div class="row-block" data-vis="170"><div class="rowname">' + esc(rowName(r)) + '</div><div class="row"><div class="row-track" data-grow="d' + i + '">' +
+        body += '<div class="row-block" ' + (i ? 'data-vis="250" data-snap' : 'data-vis="170"') + '><div class="rowname">' + esc(rowName(r)) + '</div><div class="row"><div class="row-track" data-grow="d' + i + '">' +
           growList('d' + i, 'discover', r.ids, function (id) { return 'd' + i + ':' + id; }, function (id) { return card(items[id], 'd' + i); }, 12) + '</div></div></div>';
       });
-      return body + '<div class="footnote">' + T.footnoteDisc + '</div>';
+      return body;
     }
     function afterBody() {
       if (rowsOf.length) heroFollow = function (id) { if (id === heroId || !items[id]) return; clearTimeout(heroFollow.t); heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
       if (heroId && items[heroId]) { var id = heroId; laterDetails(items[id], function (d) { if (heroId === id && document.getElementById('dc-hero')) setHero(id, d); }); }
     }
-    function drawBody(st) { state = st; var b = document.getElementById('dc-body'); if (!b) return; settled(); b.innerHTML = bodyHtml(st); afterBody(); }
+    function drawBody(st) { state = st; var b = document.getElementById('dc-body'); if (!b) return; settled(); b.innerHTML = bodyHtml(st); fillStrip(); afterBody(); }
     function draw(st) {
       state = st;
-      screenEl.innerHTML = '<div class="home disc"><div class="scroll" id="dc-scroll">' + chipsHtml() + '<div id="dc-body">' + bodyHtml(st) + '</div><div style="height:120px"></div></div>' + topbarHtml('discover') + '</div>';
+      screenEl.innerHTML = '<div class="home disc"><div class="scroll" id="dc-scroll">' + chipsHtml() + '<div id="dc-body">' + bodyHtml(st) + '</div><div class="dc-end"></div></div>' +
+        '<div class="dstrip-wrap" id="dc-strip"></div>' + topbarHtml('discover') + '</div>';
+      fillStrip();
       var homeEl = screenEl.firstChild, sc = document.getElementById('dc-scroll');
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };
       bindTopbar('discover');
@@ -838,6 +916,7 @@
         if (el.dataset.act === 'genre') { openGenres(); return; }
         if (el.hasAttribute('data-chip')) { select(el.dataset.chip); return; }
         if (el.hasAttribute('data-rec')) { Nav.remember('discover'); go('rec', { id: el.dataset.rec, from: 'discover', via: viaOf(el.dataset.rec) }); return; }
+        if (el.dataset.act === 'trailer') { openTrailer(el.getAttribute('data-yt')); return; }
         var c = items[heroId]; if (!c) return;
         var act = el.dataset.act;
         if (act === 'more') { Nav.remember('discover'); go('rec', { id: c.id, from: 'discover', via: viaOf(c.id) }); return; }
@@ -913,7 +992,7 @@
       return '<div class="hero rec-hero list-hero' + (c.backdrop ? '' : ' flat') + '" id="ml-hero">' + heroArt(c) + '<div class="info">' +
         '<h1>' + esc((d && d.name) || c.name) + '</h1><div class="metaline">' + recMeta(c, d, true, 2) + '<span class="dot">•</span><span class="muted">' + esc(whenAdded(x.at)) + '</span></div>' +
         (fromText(x.from) ? '<div class="chips"><span class="chip">' + T.addedFrom + '<b>' + esc(fromText(x.from)) + '</b></span></div>' : '') +
-        '<div class="actions"><span class="btn sec" data-f data-top data-first data-id="ml-more" id="ml-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' +
+        '<div class="actions"><span class="btn sec" data-f data-top data-first data-id="ml-more" id="ml-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' + trailerBtn('ml-trailer', d && d.trailer, true) +
         '<span class="btn sec" data-f data-top data-id="ml-remove" id="ml-remove" data-act="remove">' + Icon.x('close') + ' ' + T.removeFromList + '</span></div>' +
         '<div class="list-hint">' + esc(T.listHint.replace('{kind}', kindName(c.kind))) + '</div></div></div>';
     }
@@ -941,7 +1020,6 @@
                 '<div class="cap">' + esc(x.c.name) + '</div><div class="cap2">' + esc(whenAdded(x.at)) + '</div></div>';
             }, 12) + '</div></div></div>';
         });
-        body += '<div class="footnote">' + T.footnoteRecs + '</div>';
       }
       screenEl.innerHTML = '<div class="home mylist"><div class="scroll" id="ml-scroll">' + body + '<div style="height:120px"></div></div>' + topbarHtml('mylist') + '</div>';
       var homeEl = screenEl.firstChild, sc = document.getElementById('ml-scroll');
@@ -950,6 +1028,7 @@
       homeEl.onclick = function (ev) {
         var el = ev.target.closest && ev.target.closest('[data-act], [data-rec]'); if (!el) return;
         if (el.hasAttribute('data-rec')) { Nav.remember('mylist'); go('rec', { id: el.dataset.rec, from: 'mylist' }); return; }
+        if (el.dataset.act === 'trailer') { openTrailer(el.getAttribute('data-yt')); return; }
         var x = items[heroId]; if (!x) return;
         if (el.dataset.act === 'more') { Nav.remember('mylist'); go('rec', { id: x.c.id, from: 'mylist' }); return; }
         if (el.dataset.act === 'remove') {
@@ -994,8 +1073,8 @@
         '<h1>' + esc((d && d.name) || c.name) + '</h1><div class="metaline">' + recMeta(c, d) + '</div>' + whyChips(c) +
         '<div class="blurb">' + esc(blurbOf(c, d)) + '</div>' + whereBox(d) +
         (lines.length ? '<div class="crew">' + lines.join('<br>') + '</div>' : !d ? '<div class="crew muted">' + (failed ? T.detailsFailed : T.loadingDetails) + '</div>' : '') +
-        (stickTitle ? '<div class="actions"><span class="btn play" data-f data-top data-first data-id="rc-open" id="rc-open">' + Icon.x('play') + ' ' + T.openOnStick + '</span></div></div>'
-          : '<div class="actions"><span class="btn play" data-f data-top data-first data-id="rc-list" id="rc-list">' + Icon.x(inL ? 'close' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>' +
+        (stickTitle ? '<div class="actions"><span class="btn play" data-f data-top data-first data-id="rc-open" id="rc-open">' + Icon.x('play') + ' ' + T.openOnStick + '</span>' + trailerBtn('rc-trailer', d && d.trailer) + '</div></div>'
+          : '<div class="actions"><span class="btn play" data-f data-top data-first data-id="rc-list" id="rc-list">' + Icon.x(inL ? 'close' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>' + trailerBtn('rc-trailer', d && d.trailer) +
             '<span class="btn ghost" data-f data-top data-id="rc-nope" id="rc-nope">' + Icon.x('nope') + ' ' + T.notInterested + '</span></div></div>');
       if (d && d.seasons && d.seasons.length) html += '<div class="rseasons">' + d.seasons.map(function (s) {
         return '<div class="rseason"><b>' + T.season + ' ' + s.n + '</b>' + [s.year, s.eps + ' ' + T.epsShort, s.vote ? '★ ' + (LANG === 'en' ? s.vote.toFixed(1) : s.vote.toFixed(1).replace('.', ',')) : ''].filter(Boolean).join(' • ') + '</div>';
@@ -1005,7 +1084,7 @@
         var ex = Recs.excluder(pid); sim = sim.filter(function (s) { return !ex(s) && s.id !== c.id; });
       }
       if (sim.length) html += '<div class="rowname">' + T.similar + '</div><div class="row"><div class="row-track" data-grow="sim">' + growList('sim', 'rec', sim, function (s) { return 'sim:' + s.id; }, function (s) { return recCard(s, 'sim', pid); }, 12) + '</div></div>';
-      html += '<div class="attrib">' + (d && d.where ? T.whereAttrib + ' ' : '') + (params.from === 'discover' ? T.footnoteDisc : T.footnoteRecs) + '</div><div style="height:80px"></div></div></div>';
+      html += (d && d.where ? '<div class="attrib">' + T.whereAttrib + '</div>' : '') + '<div style="height:80px"></div></div></div>';
       screenEl.innerHTML = html;
       if (stickTitle) { document.getElementById('rc-open').onclick = function () { go('detail', { key: stickTitle.key }); }; }
       else {
@@ -1016,6 +1095,7 @@
         };
         document.getElementById('rc-nope').onclick = function () { Recs.nope(pid, c); toast(T.nopeDone.replace('{name}', c.name)); back(); };
       }
+      var tb = document.getElementById('rc-trailer'); if (tb) tb.onclick = function () { openTrailer(d.trailer); };
       var track = screenEl.querySelector('[data-grow="sim"]');
       if (track) track.onclick = function (ev) { var el = ev.target.closest && ev.target.closest('[data-rec]'); if (el) { Nav.remember('rec'); go('rec', { id: el.dataset.rec, from: 'similar', parent: c.name }); } };
     }

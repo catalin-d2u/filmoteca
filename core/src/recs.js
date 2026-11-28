@@ -361,11 +361,13 @@
     'id idMal type format isAdult title{romaji english} coverImage{large} bannerImage description(asHtml:false) genres averageScore popularity seasonYear startDate{year} episodes status}}}}}';
   /** AniList: one anime for its page ("Mai multe"). */
   var ANILIST_DETAILS = 'query($id:Int){Media(id:$id,type:ANIME){id idMal type format isAdult title{romaji english} coverImage{large} bannerImage description(asHtml:false) genres averageScore popularity ' +
-    'seasonYear startDate{year} endDate{year} episodes status duration studios(isMain:true){nodes{name}} recommendations(sort:RATING_DESC,perPage:12){nodes{mediaRecommendation{' +
+    'seasonYear startDate{year} endDate{year} episodes status duration trailer{id site} studios(isMain:true){nodes{name}} recommendations(sort:RATING_DESC,perPage:12){nodes{mediaRecommendation{' +
     'id idMal type format isAdult title{romaji english} coverImage{large} bannerImage description(asHtml:false) genres averageScore popularity seasonYear startDate{year} episodes status}}}}}';
+  /** AniList: only the trailer of one anime (the page of a title on the stick). */
+  var ANILIST_TRAILER = 'query($id:Int){Media(id:$id,type:ANIME){id trailer{id site}}}';
   /** TMDB paths the TV service may ask for (anything else is refused). */
   function tmdbPathOk(path) {
-    return /^\/(search\/(movie|tv)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/recommendations)?|discover\/(movie|tv)|trending\/(movie|tv)\/week|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers\/(movie|tv))$/.test(String(path || ''));
+    return /^\/(search\/(movie|tv)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/(recommendations|videos))?|discover\/(movie|tv)|trending\/(movie|tv)\/week|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers\/(movie|tv))$/.test(String(path || ''));
   }
   /** A title's text in another language, from a details answer with "translations" appended: {name, overview}. */
   function translationOf(d, lang) {
@@ -377,6 +379,22 @@
     });
     return hit ? { name: hit.title || hit.name || null, overview: hit.overview ? String(hit.overview) : null } : null;
   }
+  /** A YouTube video id as YouTube makes them (anything else is not opened). */
+  function ytKey(k) { return typeof k === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(k) ? k : null; }
+  var VIDEO_KIND = { Trailer: 2, Teaser: 1 }, VIDEO_LANG = { ro: 3, en: 2 };
+  /** The trailer to open from TMDB's videos of a title: a trailer before a teaser, the studio's own before a fan's,
+   *  Romanian, then English, then any other language, the newest of equals. Only YouTube ones; null when there is none. */
+  function pickTrailer(list) {
+    var best = null, bestScore = -1, bestAt = '';
+    (list || []).forEach(function (v) {
+      if (!v || v.site !== 'YouTube' || !ytKey(v.key) || !VIDEO_KIND[v.type]) return;
+      var score = VIDEO_KIND[v.type] * 100 + (v.official ? 10 : 0) + (VIDEO_LANG[v.iso_639_1] || (v.iso_639_1 ? 0 : 1)), at = String(v.published_at || '');
+      if (score > bestScore || (score === bestScore && at > bestAt)) { best = v.key; bestScore = score; bestAt = at; }
+    });
+    return best;
+  }
+  /** The trailer of an AniList anime (YouTube only), or null. */
+  function anilistTrailer(media) { var t = media && media.trailer; return t && /^youtube$/i.test(String(t.site || '')) ? ytKey(t.id) : null; }
   function episodeOf(x) { return x && /^\d{4}-\d{2}-\d{2}$/.test(x.air_date || '') ? { date: x.air_date, s: x.season_number || null, e: x.episode_number || null } : null; }
   /** Page of a title ("Mai multe") from a TMDB details answer (with credits and recommendations appended). */
   function tmdbDetails(d, type, lang) {
@@ -402,6 +420,7 @@
         .map(function (s) { return { n: s.season_number, year: yearOf(s.air_date), eps: s.episode_count, vote: typeof s.vote_average === 'number' && s.vote_average > 0 ? Math.round(s.vote_average * 10) / 10 : null }; });
     }
     c.similar = (((d.recommendations && d.recommendations.results) || []).map(function (r) { return fromTmdb(r, type); })).filter(Boolean).slice(0, 20);
+    c.trailer = pickTrailer(d.videos && d.videos.results);
     c.lang = lang || null;
     return c;
   }
@@ -411,13 +430,14 @@
     c.runtime = media.duration || null; c.studios = ((media.studios && media.studios.nodes) || []).map(function (s) { return s.name; }).slice(0, 2);
     // no genreNames: AniList names its genres in English; the app shows them from the genre keys, in its own language
     c.similar = (((media.recommendations && media.recommendations.nodes) || []).map(function (n) { return fromAnilist(n.mediaRecommendation); })).filter(Boolean);
+    c.trailer = anilistTrailer(media);
     return c;
   }
 
   var api = { norm: norm, genreKeys: genreKeys, genreLabel: genreLabel, history: history, mergeSeen: mergeSeen, interest: interest, seeds: seeds,
     needsTmdbLookup: needsTmdbLookup, basis: basis, stale: stale, fromTmdb: fromTmdb, fromAnilist: fromAnilist, pickTmdb: pickTmdb, excluder: excluder,
     onStick: onStick, stickIndex: stickIndex, rank: rank, rows: rows, slim: slim, mergeItems: mergeItems, listAdd: listAdd, listRemove: listRemove, listRefresh: listRefresh, listItems: listItems,
-    arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails,
-    ANILIST_RECS: ANILIST_RECS, ANILIST_DETAILS: ANILIST_DETAILS, STALE_MS: STALE_MS, MAX_SEEDS: MAX_SEEDS };
+    arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails, pickTrailer: pickTrailer, anilistTrailer: anilistTrailer, ytKey: ytKey,
+    ANILIST_RECS: ANILIST_RECS, ANILIST_DETAILS: ANILIST_DETAILS, ANILIST_TRAILER: ANILIST_TRAILER, STALE_MS: STALE_MS, MAX_SEEDS: MAX_SEEDS };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.recs = api; }
 })(this);

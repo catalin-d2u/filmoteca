@@ -18,7 +18,6 @@ var RO = {
   director: 'Regie: ', createdBy: 'Creat de: ', starring: 'Cu: ', studio: 'Studio: ', partOf: 'Face parte din: ', similar: 'Asemănătoare', likeTitle: 'Asemănător cu {name}',
   seasonsN: '{n} sezoane', seasonOne: '1 sezon', endedL: 'încheiat', runningL: 'încă apar episoade', epsShort: 'ep', minutesShort: 'min',
   loadingDetails: 'Se încarcă…', detailsFailed: 'Nu am putut încărca detaliile.',
-  footnoteRecs: 'Recomandări, imagini și descrieri: TMDB și AniList. Acest produs folosește API-ul TMDB, dar nu este aprobat sau certificat de TMDB. Pe internet pleacă doar numele titlurilor, nu fișiere, progres sau orele la care te uiți.',
   discoverTab: 'Descoperă', dc_new: 'Nou pe streaming', dc_series: 'Seriale noi', dc_pop: 'Populare', dc_cin: 'În cinema', dc_soon: 'În curând', dc_top: 'Top', dc_gems: 'Perle ascunse',
   dcRow_newShows: 'Seriale noi pe streaming', dcRow_newMovies: 'Filme noi pe streaming', dcRow_newOn: 'Nou pe {p}', dcRow_popularOn: 'Populare acum pe {p}',
   dcRow_trendMovies: 'Filme populare săptămâna asta', dcRow_trendShows: 'Seriale populare săptămâna asta', dcRow_popMovies: 'Filme populare acum', dcRow_popShows: 'Seriale populare acum', dcRow_inCinema: 'În cinema acum', dcRow_cinemaSoon: 'Apar curând în cinema',
@@ -39,7 +38,6 @@ var RO = {
   dcOffline: 'Nu am putut ajunge la TMDB. Încerc din nou când revii aici.', dcOfflineOld: 'Nu am putut ajunge la TMDB, așa că vezi ce am găsit ultima dată.',
   whereSub: 'Cu abonament', whereFree: 'Gratuit', whereBuy: 'De cumpărat sau închiriat', whereNone: 'În România nu e acum pe nicio platformă.', whereAttrib: 'Unde îl vezi: date de la JustWatch, prin TMDB.',
   nextEpisode: 'Episodul următor', nextEpisodeText: 'sezonul {s}, episodul {e} · {date}', lastEpisodeText: 'episod nou pe {date}',
-  footnoteDisc: 'Liste, imagini și descrieri: TMDB; unde se vede: JustWatch, prin TMDB. Acest produs folosește API-ul TMDB, dar nu este aprobat sau certificat de TMDB. Pe internet pleacă doar categoria aleasă, nimic despre ce aveți pe stick sau ce vă uitați.',
   appName: 'Filmoteca', whoIsWatching: 'Cine se uită?', addProfile: 'Profil nou', continueWatching: 'Continuă vizionarea',
   movies: 'Filme', shows: 'Seriale', anime: 'Anime', resume: 'Continuă', fromStart: 'De la început', next: 'Episodul următor',
   season: 'Sezonul', episodes: 'Episoade', settings: 'Setări', diagnostics: 'Diagnostic', rescan: 'Rescanează biblioteca', rescanShort: 'Rescanează', home: 'Acasă',
@@ -73,7 +71,13 @@ var RO = {
   language: 'Limba aplicației', languageHint: 'Doar pe acest televizor. Subtitrările își păstrează alegerea separată.',
   minLeft: ' min rămase', recentlyAdded: 'Adăugate recent', play: 'Redă', episode: ' episod', episodesN: ' episoade', audioAndSubs: 'Audio și subtitrări',
   dlnaUrl: 'URL descriere', useUrl: 'Folosește URL-ul', ftpLocal: 'FTP (doar rețeaua locală)', routerAddr: 'Adresa routerului', shareName: 'Nume partajare / volum', subfolder: 'Subfolder (opțional)', user: 'Utilizator', password: 'Parolă', tvName: 'Numele acestui televizor',
-  footnoteArt: 'Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: ', footnoteHome: ' Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.'
+  trailer: 'Trailer', trailerOpening: 'Se deschide trailerul în YouTube…', trailerFailed: 'Nu am putut deschide YouTube pe acest televizor.',
+  about: 'Despre', aboutVersion: 'versiunea {v}', aboutSources: 'De unde vin informațiile', aboutNetTitle: 'Ce pleacă pe internet',
+  aboutTmdbL: 'Descoperă, Pentru tine și Lista mea', aboutTmdb: 'liste, imagini și descrieri de la TMDB. Acest produs folosește API-ul TMDB, dar nu este aprobat sau certificat de TMDB.',
+  aboutWhereL: 'Unde îl vezi', aboutWhere: 'date de la JustWatch, prin TMDB.', aboutAnimeL: 'Anime', aboutAnime: 'recomandări, imagini și descrieri de la AniList.',
+  aboutStickL: 'Ce aveți pe stick', aboutStick: 'postere și descrieri de la TVmaze, AniList, Apple iTunes, Wikipedia și Wikidata.', aboutImdbL: 'Note IMDb',
+  aboutTrailerL: 'Trailere', aboutTrailer: 'de pe YouTube, așa cum le arată TMDB și AniList; se deschid în aplicația YouTube a televizorului.',
+  aboutNet: 'Doar numele titlurilor și categoria aleasă în Descoperă. Fișierele, progresul și ce vă uitați rămân acasă. Un trailer se vede în aplicația YouTube, ca orice alt video de acolo.'
 };
 
 var EN = {
@@ -94,7 +98,6 @@ var EN = {
   director: 'Director: ', createdBy: 'Created by: ', starring: 'Starring: ', studio: 'Studio: ', partOf: 'Part of: ', similar: 'More like this', likeTitle: 'Like {name}',
   seasonsN: '{n} seasons', seasonOne: '1 season', endedL: 'ended', runningL: 'still running', epsShort: 'ep', minutesShort: 'min',
   loadingDetails: 'Loading…', detailsFailed: 'Could not load the details.',
-  footnoteRecs: 'Recommendations, pictures and descriptions: TMDB and AniList. This product uses the TMDB API but is not endorsed or certified by TMDB. Only title names are sent to the internet, never files, progress or when you watch.',
   discoverTab: 'Discover', dc_new: 'New on streaming', dc_series: 'New series', dc_pop: 'Popular', dc_cin: 'In cinemas', dc_soon: 'Coming soon', dc_top: 'Top rated', dc_gems: 'Hidden gems',
   dcRow_newShows: 'New series on streaming', dcRow_newMovies: 'New films on streaming', dcRow_newOn: 'New on {p}', dcRow_popularOn: 'Popular now on {p}',
   dcRow_trendMovies: 'Popular films this week', dcRow_trendShows: 'Popular series this week', dcRow_popMovies: 'Popular films now', dcRow_popShows: 'Popular series now', dcRow_inCinema: 'In cinemas now', dcRow_cinemaSoon: 'Coming to cinemas',
@@ -115,7 +118,6 @@ var EN = {
   dcOffline: 'TMDB could not be reached. I will try again when you come back here.', dcOfflineOld: 'TMDB could not be reached, so this is what was found last time.',
   whereSub: 'With a subscription', whereFree: 'Free', whereBuy: 'To buy or rent', whereNone: 'Not on any service in Romania right now.', whereAttrib: 'Where to watch: data from JustWatch, via TMDB.',
   nextEpisode: 'Next episode', nextEpisodeText: 'season {s}, episode {e} · {date}', lastEpisodeText: 'new episode on {date}',
-  footnoteDisc: 'Lists, pictures and descriptions: TMDB; where to watch: JustWatch, via TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Only the chosen category is sent to the internet, nothing about what is on the stick or what you watch.',
   appName: 'Filmoteca', whoIsWatching: "Who's watching?", addProfile: 'Add profile', continueWatching: 'Continue watching',
   movies: 'Movies', shows: 'TV shows', anime: 'Anime', resume: 'Resume', fromStart: 'From the beginning', next: 'Next episode',
   season: 'Season', episodes: 'Episodes', settings: 'Settings', diagnostics: 'Diagnostics', rescan: 'Rescan library', rescanShort: 'Rescan', home: 'Home',
@@ -149,7 +151,13 @@ var EN = {
   language: 'App language', languageHint: 'Only on this TV. Subtitles keep their own choice.',
   minLeft: ' min left', recentlyAdded: 'Recently added', play: 'Play', episode: ' episode', episodesN: ' episodes', audioAndSubs: 'Audio and subtitles',
   dlnaUrl: 'Description URL', useUrl: 'Use this URL', ftpLocal: 'FTP (local network only)', routerAddr: 'Router address', shareName: 'Share / volume name', subfolder: 'Subfolder (optional)', user: 'User name', password: 'Password', tvName: 'Name of this TV',
-  footnoteArt: 'Posters and descriptions: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. IMDb ratings: ', footnoteHome: ' Only titles are sent to the internet; the films and the history stay at home.'
+  trailer: 'Trailer', trailerOpening: 'Opening the trailer in YouTube…', trailerFailed: 'Could not open YouTube on this TV.',
+  about: 'About', aboutVersion: 'version {v}', aboutSources: 'Where the information comes from', aboutNetTitle: 'What goes to the internet',
+  aboutTmdbL: 'Discover, For you and My list', aboutTmdb: 'lists, pictures and descriptions from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.',
+  aboutWhereL: 'Where to watch', aboutWhere: 'data from JustWatch, via TMDB.', aboutAnimeL: 'Anime', aboutAnime: 'recommendations, pictures and descriptions from AniList.',
+  aboutStickL: 'What is on the stick', aboutStick: 'posters and descriptions from TVmaze, AniList, Apple iTunes, Wikipedia and Wikidata.', aboutImdbL: 'IMDb ratings',
+  aboutTrailerL: 'Trailers', aboutTrailer: 'from YouTube, as TMDB and AniList list them; they open in the TV\'s YouTube app.',
+  aboutNet: 'Only the names of titles and the category chosen in Discover. The files, the progress and what you watch stay at home. A trailer plays in the YouTube app, like any other video there.'
 };
 window.LANG = (function () { try { return (JSON.parse(localStorage.getItem('hh.settings') || '{}').lang) === 'en' ? 'en' : 'ro'; } catch (e) { return 'ro'; } })();
 window.T = window.LANG === 'en' ? EN : RO;

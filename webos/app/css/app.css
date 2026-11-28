@@ -401,3 +401,29 @@ body.pointer [data-f] { cursor: pointer; }
 .where .w span { display: inline-flex; align-items: center; gap: 8px; margin-right: 16px; color: #fff; font-weight: 600; }
 .where .w span:last-child { margin-right: 0; }
 .where .w span i { width: 11px; height: 11px; }
+/* "Descoperă", from the second row down: a thin strip under the menu instead of the big cover (it covers the rows above) */
+.home.disc .dc-end { height: 420px; }   /* the last row can stop under the strip too */
+.dstrip-wrap { position: absolute; left: 0; right: 0; top: 0; height: 248px; z-index: 4; background: linear-gradient(var(--bg) 93%, rgba(11,13,18,0)); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .18s ease, visibility 0s linear .18s; }
+.dstrip-wrap.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .18s ease; }
+.dstrip { position: absolute; top: 112px; left: 96px; right: 96px; height: 118px; border-radius: 18px; overflow: hidden; background: #1a1e28; box-shadow: 0 14px 34px rgba(0,0,0,.45); display: flex; align-items: center; padding: 0 30px 0 14px; }
+.dstrip .sbd { position: absolute; right: 0; top: 0; bottom: 0; width: 46%; }
+.dstrip .sbd img, .dstrip .sp img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .3s ease; }
+.dstrip .sbd img { object-position: right 40%; }
+.dstrip img.in { opacity: 1; }
+.dstrip .sbd:after { content: ""; position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(90deg, #1a1e28 0%, rgba(26,30,40,.55) 45%, rgba(26,30,40,0) 100%); }
+.dstrip .sp { position: relative; z-index: 1; width: 62px; height: 92px; border-radius: 9px; overflow: hidden; flex: none; margin-right: 22px; background: var(--card); box-shadow: 0 6px 16px rgba(0,0,0,.5); }
+.dstrip .st { position: relative; z-index: 1; min-width: 0; flex: 1; }
+.dstrip .t { font-size: 38px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 1150px; }
+.dstrip .l2 { display: flex; align-items: center; gap: 14px; margin-top: 6px; white-space: nowrap; overflow: hidden; }
+.dstrip .l2 .src { margin: 0; font-size: 19px; padding: 3px 12px; flex: none; max-width: 640px; }
+.dstrip .l2 .metaline { font-size: 23px; margin: 0; color: #c7ccd8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Setări › Despre: the sources and the notices TMDB and IMDb ask for */
+.about { margin-top: 18px; background: rgba(255,255,255,.05); border: 3px solid rgba(255,255,255,.08); border-radius: 20px; padding: 26px 34px; max-width: 1560px; }
+.about.focus { border-color: var(--accent); transform: none; }   /* a box of text: the frame only, not bigger */
+.about .ver { font-size: 26px; color: #c7ccd8; margin-bottom: 18px; }
+.about .ver b { color: #fff; }
+.about h3 { font-size: 24px; color: var(--accent); margin: 18px 0 10px; letter-spacing: .3px; text-transform: uppercase; }
+.about ul { margin: 0; padding: 0; list-style: none; }
+.about li { font-size: 24px; line-height: 1.45; color: #dfe3ea; padding: 6px 0 6px 26px; position: relative; }
+.about li:before { content: ""; position: absolute; left: 4px; top: 19px; width: 8px; height: 8px; border-radius: 50%; background: #7d8598; }
+.about li b { color: #fff; }

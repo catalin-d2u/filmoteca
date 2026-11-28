@@ -305,8 +305,8 @@
     if (c.src === 'anilist') p = anilist(c.anilistId, 'details').then(function (m) { return R.anilistDetails(m); });
     else p = key().then(function (k) {
       if (!k) { var e = new Error('no TMDB key'); e.code = 'HH_TMDB_KEY'; throw e; }
-      var extra = (c.type === 'movie' ? 'credits,recommendations' : 'aggregate_credits,recommendations') + ',watch/providers' + (window.LANG === 'en' ? '' : ',translations');
-      return tmdb(k, '/' + c.type + '/' + c.tmdbId, { language: NAMES_LANG, append_to_response: extra }).then(function (d) {
+      var extra = (c.type === 'movie' ? 'credits,recommendations' : 'aggregate_credits,recommendations') + ',watch/providers,videos' + (window.LANG === 'en' ? '' : ',translations');
+      return tmdb(k, '/' + c.type + '/' + c.tmdbId, { language: NAMES_LANG, append_to_response: extra, include_video_language: VIDEO_LANGS }).then(function (d) {
         var full = R.tmdbDetails(d, c.type, window.LANG);   // English names; the text in the TV's language when TMDB has it
         if (full && window.HH.discover) { full.where = HH.discover.where(d['watch/providers'], window.Disc ? Disc.providerIds() : null); full.whereAsked = true; }
         return full;
@@ -315,6 +315,33 @@
     details[c.id] = p.then(function (d) { if (d) { known[c.id] = known[c.id] || c; (d.similar || []).forEach(function (s) { if (!known[s.id]) known[s.id] = s; }); } return d; },
       function (e) { delete details[c.id]; throw e; });
     return details[c.id];
+  }
+  /** The trailer of a title on the stick (a YouTube id, or null), asked when its page opens, once per app session:
+   *  AniList's for an anime it knows, else TMDB's (the title found by its IMDb id, or by name and year). Never throws. */
+  var VIDEO_LANGS = 'ro,en,null,ja,ko,es,fr,de,it,zh';   // TMDB gives only the asked language's videos without this
+  var stickTrailers = {};
+  function stickTrailer(t, m) {
+    if (!t || !t.key) return Promise.resolve(null);
+    if (stickTrailers[t.key]) return stickTrailers[t.key];
+    var type = t.kind === 'movie' ? 'movie' : 'tv', name = (m && m.name) || t.title, year = (m && m.year) || t.year || null;
+    var ani = m && m.source === 'anilist' && +m.sourceId > 0 ? anilist(+m.sourceId, 'trailer').then(function (media) { return R.anilistTrailer(media); }, function () { return null; }) : Promise.resolve(null);
+    var p = ani.then(function (found) {
+      if (found) return found;
+      return key().then(function (k) {
+        if (!k) return null;
+        function search() { return tmdb(k, '/search/' + type, type === 'movie' ? { query: name, year: year || '', language: NAMES_LANG } : { query: name, first_air_date_year: year || '', language: NAMES_LANG }); }
+        var ask = m && m.imdbId ? tmdb(k, '/find/' + m.imdbId, { external_source: 'imdb_id', language: NAMES_LANG }) : search();
+        return ask.then(function (ans) {
+          var hit = R.pickTmdb(ans, type, year);
+          return hit || !(m && m.imdbId) ? hit : search().then(function (a2) { return R.pickTmdb(a2, type, year); });   // TMDB may not know the IMDb id
+        }).then(function (hit) {
+          if (!hit) return null;
+          return tmdb(k, '/' + hit.type + '/' + hit.id + '/videos', { language: NAMES_LANG, include_video_language: VIDEO_LANGS }).then(function (v) { return R.pickTrailer(v && v.results); });
+        });
+      });
+    }).then(null, function (e) { log('warn', 'trailer of ' + t.title + ': ' + e.message); delete stickTrailers[t.key]; return null; });
+    stickTrailers[t.key] = p;
+    return p;
   }
   /** A suggestion by id: from the page, the list or a page opened before. */
   function find(pid, id) {
@@ -339,7 +366,7 @@
     load: load, remember: remember, rememberNow: rememberNow, compute: compute, cached: cached, visible: visible,
     cancel: function () { gen++; busyFor = null; },
     list: listOf, inList: inList, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived, englishNames: englishNames,
-    details: detailsOf, find: find, local: local, excluder: excluder,
+    details: detailsOf, find: find, local: local, excluder: excluder, stickTrailer: stickTrailer,
     tmdbGet: tmdbGet, stickCheck: stickCheck, know: function (c) { if (c && c.id) known[c.id] = c; }
   };
 })();

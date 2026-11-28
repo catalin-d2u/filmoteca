@@ -33,6 +33,13 @@ test('tmdb: listed paths and fields only, short key as api_key, long token as Be
     assert.strictEqual(u.searchParams.get('append_to_response'), null, 'only credits and recommendations may be appended');
     await H.tmdb({ key: KEY, path: '/tv/1396', query: { append_to_response: 'aggregate_credits,recommendations,watch/providers' } });
     assert.strictEqual(new URL(f.seen[f.seen.length - 1].url, 'http://x').searchParams.get('append_to_response'), 'aggregate_credits,recommendations,watch/providers');
+    // trailers: "videos" may be appended, in the languages asked; a stick title's videos by their own path
+    await H.tmdb({ key: KEY, path: '/movie/27205', query: { append_to_response: 'credits,recommendations,watch/providers,videos', include_video_language: 'ro,en,null' } });
+    var vq = new URL(f.seen[f.seen.length - 1].url, 'http://x').searchParams;
+    assert.strictEqual(vq.get('append_to_response'), 'credits,recommendations,watch/providers,videos'); assert.strictEqual(vq.get('include_video_language'), 'ro,en,null');
+    await H.tmdb({ key: KEY, path: '/tv/1396/videos', query: { include_video_language: 'en' } });
+    assert.strictEqual(new URL(f.seen[f.seen.length - 1].url, 'http://x').pathname, '/tv/1396/videos');
+    await assert.rejects(Promise.resolve().then(function () { return H.tmdb({ key: KEY, path: '/tv/1396/videos/extra' }); }), /not allowed/);
     var before = f.seen.length;
     await H.tmdb({ key: KEY, path: '/discover/tv', query: { watch_region: 'RO', with_watch_providers: '8|119', 'air_date.gte': '2026-11-06', sort_by: 'popularity.desc', include_adult: true, with_people: '1' } });
     var dq = new URL(f.seen[before].url, 'http://x').searchParams;
@@ -88,14 +95,15 @@ test('tmdb: 401 is a refused key, 404 is "not known", other failures say HTTP wi
 });
 
 test('anilist: the fans\' suggestions or one anime\'s page, by id only', async function () {
-  var f = await fake(function (req, body) { var b = JSON.parse(body); return [200, { data: { Media: { id: b.variables.id, q: /studios/.test(b.query) ? 'details' : 'recs' } } }]; });
+  var f = await fake(function (req, body) { var b = JSON.parse(body); return [200, { data: { Media: { id: b.variables.id, q: /studios/.test(b.query) ? 'details' : /recommendations/.test(b.query) ? 'recs' : /trailer/.test(b.query) ? 'trailer' : '?' } } }]; });
   process.env.HH_ANILIST_URL = f.url;
   try {
     assert.deepStrictEqual((await H.anilist({ id: 6702 })).media, { id: 6702, q: 'recs' });
     assert.deepStrictEqual((await H.anilist({ id: '269', query: 'details' })).media, { id: 269, q: 'details' });
+    assert.deepStrictEqual((await H.anilist({ id: 269, query: 'trailer' })).media, { id: 269, q: 'trailer' }, 'only the trailer, for an anime on the stick');
     assert.strictEqual(f.seen[0].method, 'POST');
     await assert.rejects(Promise.resolve().then(function () { return H.anilist({ id: 'x' }); }), /id required/);
     await assert.rejects(Promise.resolve().then(function () { return H.anilist({ id: 1.5 }); }), /id required/);
-    assert.strictEqual(f.seen.length, 2);
+    assert.strictEqual(f.seen.length, 3);
   } finally { f.close(); delete process.env.HH_ANILIST_URL; }
 });

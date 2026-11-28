@@ -80,7 +80,8 @@
       var r = box.getBoundingClientRect(), s = sc.getBoundingClientRect(), cur = scrolled(sc, 'y');
       // position inside the content (a page that slides moves its own box with it; a list that scrolls does not)
       var base = slider(sc) ? 0 : sc.scrollTop, y0 = r.top - s.top + base, y1 = r.bottom - s.top + base;
-      if (y0 - cur < top) scrollTo(sc, 'y', y0 - top, instant);
+      if (box.hasAttribute('data-snap')) { if (Math.abs(y0 - top - cur) > 1) scrollTo(sc, 'y', y0 - top, instant); }   // always that far from the top
+      else if (y0 - cur < top) scrollTo(sc, 'y', y0 - top, instant);
       else if (y1 - cur > sc.clientHeight - bottom) scrollTo(sc, 'y', y1 - sc.clientHeight + bottom, instant);
     }
   }

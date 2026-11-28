@@ -218,3 +218,23 @@ test('TMDB details: director, creators, cast, seasons, similar; only safe paths 
   var an = R.anilistDetails({ id: 5, type: 'ANIME', title: { romaji: 'A' }, status: 'FINISHED', endDate: { year: 2010 }, studios: { nodes: [{ name: 'Pierrot' }] }, recommendations: { nodes: [{ mediaRecommendation: { id: 6, type: 'ANIME', title: { romaji: 'B' } } }, { mediaRecommendation: null }] } });
   assert.deepStrictEqual(an.studios, ['Pierrot']); assert.strictEqual(an.similar.length, 1); assert.strictEqual(an.ended, true);
 });
+
+test('trailers: the best YouTube trailer from TMDB, the AniList one, odd ids refused', function () {
+  var v = function (key, type, lang, official, at, site) { return { key: key, type: type, iso_639_1: lang, official: official, published_at: at, site: site || 'YouTube' }; };
+  assert.strictEqual(R.pickTrailer([v('teaserEN01', 'Teaser', 'en', true, '2024'), v('trailerJA1', 'Trailer', 'ja', true, '2024'), v('clipEN0001', 'Clip', 'en', true, '2025')]), 'trailerJA1', 'a trailer in any language before a teaser; clips are not trailers');
+  assert.strictEqual(R.pickTrailer([v('fanTrlEN01', 'Trailer', 'en', false, '2025'), v('offTrlEN01', 'Trailer', 'en', true, '2023')]), 'offTrlEN01', "the studio's own first");
+  assert.strictEqual(R.pickTrailer([v('trailerEN1', 'Trailer', 'en', true, '2023'), v('trailerRO1', 'Trailer', 'ro', true, '2022'), v('trailerXX1', 'Trailer', null, true, '2025')]), 'trailerRO1', 'Romanian, then English, then none');
+  assert.strictEqual(R.pickTrailer([v('trailerEN1', 'Trailer', 'en', true, '2023-01-01'), v('trailerEN2', 'Trailer', 'en', true, '2024-05-01')]), 'trailerEN2', 'the newest of equals');
+  assert.strictEqual(R.pickTrailer([v('vimeo00001', 'Trailer', 'en', true, '2024', 'Vimeo'), v('bad key!', 'Trailer', 'en', true, '2024'), v('x', 'Trailer', 'en', true, '2024')]), null, 'only YouTube, only real ids');
+  assert.strictEqual(R.pickTrailer(null), null); assert.strictEqual(R.pickTrailer([]), null);
+  var d = R.tmdbDetails({ id: 7, name: 'S', first_air_date: '2020-01-01', genres: [], videos: { results: [v('dQw4w9WgXcQ', 'Trailer', 'en', true, '2020')] } }, 'tv', 'ro');
+  assert.strictEqual(d.trailer, 'dQw4w9WgXcQ');
+  assert.strictEqual(R.tmdbDetails({ id: 7, name: 'S', genres: [] }, 'tv', 'ro').trailer, null, 'no videos: no trailer');
+  assert.strictEqual(R.anilistTrailer({ trailer: { id: 'abcDEF12345', site: 'youtube' } }), 'abcDEF12345');
+  assert.strictEqual(R.anilistTrailer({ trailer: { id: 'x2abcd', site: 'dailymotion' } }), null, 'only YouTube');
+  assert.strictEqual(R.anilistTrailer({ trailer: null }), null); assert.strictEqual(R.anilistTrailer(null), null);
+  assert.strictEqual(R.anilistDetails({ id: 5, type: 'ANIME', title: { romaji: 'A' }, trailer: { id: 'abcDEF12345', site: 'youtube' } }).trailer, 'abcDEF12345');
+  assert.ok(/trailer\{id site\}/.test(R.ANILIST_DETAILS) && /trailer\{id site\}/.test(R.ANILIST_TRAILER));
+  ['/movie/27205/videos', '/tv/1396/videos'].forEach(function (p) { assert.ok(R.tmdbPathOk(p), p); });
+  ['/movie/1/videos/2', '/person/1/videos'].forEach(function (p) { assert.ok(!R.tmdbPathOk(p), p); });
+});
