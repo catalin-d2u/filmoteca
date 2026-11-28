@@ -1,6 +1,6 @@
 /* "Descoperă": what is new or popular on the streaming services in Romania, in cinemas, coming soon, top rated…
  * from TMDB's lists (which service has what comes from JustWatch, through TMDB). Not personal: only the category, the
- * region and today's date go out, nothing about the household. This file says what to ask for each category and how
+ * genre picked, the region and today's date go out, nothing about the household. This file says what to ask for each category and how
  * the answers become rows; the app asks, keeps the answers for a while and draws them. */
 (function (g) {
   'use strict';
@@ -50,7 +50,7 @@
   var SOON_DETAILS = 10;                         // series in "În curând" whose next episode date is asked (one call each)
   var PREMIERE_DAYS = 60;                        // a series first shown this many days ago or less is a new series
   /** Query fields any TMDB call of the app may carry (the service lets only these through). */
-  var QUERY_FIELDS = /^(query|year|first_air_date_year|language|page|append_to_response|external_source|include_adult|region|watch_region|with_watch_providers|with_watch_monetization_types|sort_by|with_genres|without_genres|primary_release_date\.(gte|lte)|first_air_date\.(gte|lte)|air_date\.(gte|lte)|vote_count\.(gte|lte)|vote_average\.gte)$/;
+  var QUERY_FIELDS = /^(query|year|first_air_date_year|language|page|append_to_response|external_source|include_adult|region|watch_region|with_watch_providers|with_watch_monetization_types|sort_by|with_genres|without_genres|with_release_type|release_date\.(gte|lte)|primary_release_date\.(gte|lte)|first_air_date\.(gte|lte)|air_date\.(gte|lte)|vote_count\.(gte|lte)|vote_average\.gte)$/;
 
   function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
   function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
@@ -129,24 +129,29 @@
   }
   /** The calls a category needs: [{id, path, type, query}]. Ids are shared between categories ("Nou pe Netflix" is part
    *  of "Nou pe streaming"), so an answer kept for one serves the other. ctx: {today: 'YYYY-MM-DD', lang, ids}. */
-  function plan(chip, ctx) { return withGenre(plain0(chip, ctx), genre(ctx.genre)); }
-  /** Cinema lists are asked whatever the genre (the genre is picked out on the TV); the other calls ask for the genre
-   *  (lists with no genre of their own, "Populare" and "Top", the same from /discover), under ids of their own. */
-  var FIXED = { 'cin:now': 1, 'cin:soon': 1 };
+  function plan(chip, ctx) { return withGenre(plain0(chip, ctx), genre(ctx.genre), ctx); }
+  /** With a genre every call asks for it, under an id of its own (id#genre). The lists that have no genre of their own
+   *  are asked the same from /discover: "Populare" (popular now, not this week's), "Top" (best rated with enough votes),
+   *  cinema (films out in Romania's cinemas lately, or coming in the next four months). */
   var BY_GENRE = {
-    trend: function (type) { return type === 'movie' ? { sort_by: 'popularity.desc', 'vote_count.gte': 100 } : { sort_by: 'popularity.desc', 'vote_count.gte': 50, without_genres: NOT_SHOWS }; },
-    top: function (type) { return type === 'movie' ? { sort_by: 'vote_average.desc', 'vote_count.gte': 1000 } : { sort_by: 'vote_average.desc', 'vote_count.gte': 300, without_genres: NOT_SHOWS }; }
+    trend: function (r) { return r.type === 'movie' ? { sort_by: 'popularity.desc', 'vote_count.gte': 100 } : { sort_by: 'popularity.desc', 'vote_count.gte': 50, without_genres: NOT_SHOWS }; },
+    top: function (r) { return r.type === 'movie' ? { sort_by: 'vote_average.desc', 'vote_count.gte': 1000 } : { sort_by: 'vote_average.desc', 'vote_count.gte': 300, without_genres: NOT_SHOWS }; },
+    cin: function (r, ctx) {
+      var now = r.id === 'cin:now';
+      return { region: REGION, with_release_type: '2|3', sort_by: 'popularity.desc',
+        'release_date.gte': now ? addDays(ctx.today, -42) : addDays(ctx.today, 1), 'release_date.lte': now ? ctx.today : addDays(ctx.today, 120) };
+    }
   };
-  function gid(id, g) { return g && !FIXED[id] ? id + '#' + g.key : id; }
-  function withGenre(calls, g) {
+  function gid(id, g) { return g ? id + '#' + g.key : id; }
+  function withGenre(calls, g, ctx) {
     if (!g) return calls;
     return calls.map(function (r) {
-      if (FIXED[r.id] || r.details) return r;
+      if (r.details) return r;
       var ids = g[r.type]; if (!ids) return null;   // horror, romance: films only
       var kind = r.id.split(':')[0], q = {}, path = r.path, k;
-      if (!/^\/discover\//.test(path) && !BY_GENRE[kind]) return r;   // a list with no genre: picked out on the TV
       if (/^\/discover\//.test(path)) { for (k in r.query) q[k] = r.query[k]; }
-      else { path = '/discover/' + r.type; q = BY_GENRE[kind](r.type); q.language = r.query.language; }
+      else if (BY_GENRE[kind]) { path = '/discover/' + r.type; q = BY_GENRE[kind](r, ctx); q.language = r.query.language; }
+      else return null;   // a list with no genre and no /discover twin (none today): nothing to show for a genre
       q.with_genres = ids.join('|');
       return { id: gid(r.id, g), path: path, type: r.type, query: q };
     }).filter(Boolean);
@@ -216,7 +221,7 @@
 
   /**
    * The page of a category: {rows: [{name, p, ids}], items: {id: suggestion}}. Each suggestion also has
-   * dsrc ({t: newOn|on|popular|cinema|cinemaOn|episodeOn|top|gem|premiere, p, here, date, s, e}: what the big picture says
+   * dsrc ({t: newOn|on|popular|popularNow|cinema|cinemaOn|episodeOn|top|gem|premiere, p, here, date, s, e}: what the big picture says
    * about it), prov (its service, or "cin"), date (a coming date, for the badge) and note (newSeries|newEpisodes|film|{s}).
    * A title shows once on a page. res: {call id: parsed answer}.
    */
@@ -266,9 +271,9 @@
       add('premieresOn', null, merged(HERE_FIRST.map(function (p) { return [cid('prem', p.key, 'tv'), p.key, 'tv']; }), newOnOurs).filter(function (x) { return fresh(x.e); }));
       add('returning', null, merged(HERE_FIRST.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), newOnOurs).filter(function (x) { return !fresh(x.e); }));
       add('premieres', null, at('prem:tv').filter(fresh).map(function (e) { return { e: e, src: { t: 'premiere', date: e.rel }, note: 'newSeries' }; }));
-    } else if (chip === 'pop') {
-      add('trendMovies', null, plain('trend:movie', function () { return { t: 'popular' }; }));
-      add('trendShows', null, plain('trend:tv', function () { return { t: 'popular' }; }));
+    } else if (chip === 'pop') {   // with a genre: popular now (TMDB has this week's only without a genre)
+      add(G ? 'popMovies' : 'trendMovies', null, plain('trend:movie', function () { return { t: G ? 'popularNow' : 'popular' }; }));
+      add(G ? 'popShows' : 'trendShows', null, plain('trend:tv', function () { return { t: G ? 'popularNow' : 'popular' }; }));
     } else if (chip === 'cin') {
       add('inCinema', null, plain('cin:now', function () { return { t: 'cinema', p: 'cin' }; }));
       add('cinemaSoon', null, comingToCinemas());

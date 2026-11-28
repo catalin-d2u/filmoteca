@@ -368,12 +368,11 @@ body.pointer [data-f] { cursor: pointer; }
 .dchip.sep { margin-left: 18px; }
 .dchip i, .src i, .card .prov i, .where .w span i { display: inline-block; flex: none; border-radius: 50%; }
 .dchip i { width: 12px; height: 12px; }
-.dchip.sel i { box-shadow: 0 0 0 1px rgba(11,13,18,.45); }
+.dchip.sel i { box-shadow: 0 0 0 1px rgba(11,13,18,.45); }   /* a light dot (Apple TV+) still shows on the white chip */
 /* "Gen": the button first in the row of categories, and the list of genres over the page */
 .dchip.gen { background: transparent; border-color: rgba(255,255,255,.4); color: #e6e9ef; margin-right: 18px; }
 .dchip.gen .ico { width: 22px; height: 22px; fill: currentColor; }
 .dchip.gen.on { background: rgba(245,181,68,.16); border-color: #f5b544; color: #f5b544; }
-.dchip.gen.focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(245,181,68,.25); }
 .gback { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(5,7,10,.62); z-index: 9; }
 .gpanel { position: absolute; left: 96px; top: 186px; width: 1180px; background: #161b25; border-radius: 20px; padding: 30px 34px 34px; z-index: 10; box-shadow: 0 24px 70px rgba(0,0,0,.65); }
 .gpanel h3 { font-size: 30px; margin: 0 0 6px; color: #fff; }
@@ -382,7 +381,8 @@ body.pointer [data-f] { cursor: pointer; }
 .gpill { display: inline-flex; align-items: center; margin: 0 14px 14px 0; padding: 11px 24px; border-radius: 26px; border: 2px solid rgba(255,255,255,.25); color: #e6e9ef; font-size: 23px; font-weight: 600; }
 .gpill.sel { background: #fff; color: #0b0d12; border-color: #fff; }
 .gpill.focus { border: 3px solid #f5b544; box-shadow: 0 0 0 4px rgba(245,181,68,.25); padding: 10px 23px; }
-.gpill small { color: #9aa3b5; font-weight: 500; margin-left: 8px; font-size: 19px; }   /* a light dot (Apple TV+) still shows on the white chip */
+.gpill small { color: #9aa3b5; font-weight: 500; margin-left: 8px; font-size: 19px; }
+.gpill.sel small { color: #4a5262; }
 .home.disc .hero { margin-top: 14px; height: 500px; }
 .home.disc .hero h1 { font-size: 66px; }
 .src { display: inline-flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 600; color: #e6e9ef; background: rgba(0,0,0,.45); border-radius: 10px; padding: 5px 14px; margin-bottom: 14px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

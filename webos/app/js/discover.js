@@ -6,7 +6,7 @@
   'use strict';
   var D = window.HH.discover;
   var TTL = 12 * 3600e3, PROVIDERS_TTL = 7 * 864e5, KEEP_MS = 30 * 864e5, LS = 'hh.disc';
-  var GENRE_KEEP_MS = 2 * 864e5, GENRE_MAX = 120;   // answers for a genre: a couple of days, and not too many (the TV's storage is small)
+  var GENRE_KEEP_MS = 2 * 864e5, GENRE_MAX = 120;   // answers for a genre: only in memory (the genre is not kept either), not too many
   var kept = null, gen = 0, pending = null, genreKey = null;   // the genre chosen: until the app is closed
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
   function lang() { return 'en-US'; }   // titles keep their English names; a title's page has the text in the TV's language
@@ -20,13 +20,15 @@
   }
   function fresh0() { return { lang: lang(), ui: ui(), ans: {}, prov: null }; }
   /** Writes the answers down; prune: also drops those not asked again for a month (only after TMDB answered, so that
-   *  without internet the old ones are still there to show). */
+   *  without internet the old ones are still there to show). The answers for a genre stay in memory only: the TV's
+   *  storage is small and shared with the library and the progress, and the genre itself is forgotten at closing. */
   function save(prune) {
-    var s = store(), now = Date.now();
+    var s = store(), now = Date.now(), out = { lang: s.lang, ui: s.ui, prov: s.prov, ans: {} };
     if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > (id.indexOf('#') > 0 ? GENRE_KEEP_MS : KEEP_MS)) delete s.ans[id]; });
     Object.keys(s.ans).filter(function (id) { return id.indexOf('#') > 0; }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
       .slice(GENRE_MAX).forEach(function (id) { delete s.ans[id]; });
-    Data.lsSet(LS, s);
+    Object.keys(s.ans).forEach(function (id) { if (id.indexOf('#') < 0) out.ans[id] = s.ans[id]; });
+    Data.lsSet(LS, out);
   }
   function troubled(p) { return !!(p.noKey || p.badKey || p.keyUnread || p.offline); }
   function fresh(a) { return !!a && Date.now() - a.at < TTL; }

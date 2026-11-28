@@ -122,7 +122,8 @@
     e.preventDefault();
   });
   // Pointer clicks (Magic Remote) move the focus; clicks made by the OK key (detail 0) must not, or a panel opened by OK loses its focus.
-  document.addEventListener('click', function (e) { if (!e.detail) return; var el = e.target.closest('[data-f]'); if (el && el !== current) setFocus(el, { silent: true, noScroll: true }); });
+  // Only within the layer that has the remote, and not an item the click just took away (a panel closed by it).
+  document.addEventListener('click', function (e) { if (!e.detail) return; var el = e.target.closest('[data-f]'); if (el && el !== current && rootEl().contains(el)) setFocus(el, { silent: true, noScroll: true }); });
   // ---------- Magic Remote pointer ----------
   // While the pointer is in use (body.pointer), what is under it is highlighted, the wheel moves the page, and rows get
   // arrows at their ends (see ui.js). Any key on the remote goes back to the usual focus navigation.

@@ -196,7 +196,7 @@
         (Data.pendingCount() ? '<div class="muted who-wait">' + T.waiting + '</div>' : '') + '</div>' + note + '</div>';
       bind('[data-pid]', function (el) {
         if (manage) { params.last = el.dataset.pid; go('editProfile', { pid: el.dataset.pid }); return; }
-        Recs.cancel(); Disc.cancel();   // suggestions still being worked out for the profile before
+        Recs.cancel(); Disc.cancel(); Disc.setGenre(null);   // suggestions still being worked out for the profile before; each person picks a genre
         profile = profileById(el.dataset.pid); progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings(); go('home');
       });
       var b;
@@ -747,6 +747,7 @@
         if (last && last.s && Date.parse(last.date) <= Date.now() && Date.now() - Date.parse(last.date) < 45 * 864e5) text += ' · ' + T.dcSeasonDate.replace('{s}', last.s).replace('{date}', D.dayMonth(last.date, LANG, true));
       } else if (s.t === 'on') text = T.dcSrc_on.replace('{p}', p);
       else if (s.t === 'popular') text = T.dcSrc_popular;
+      else if (s.t === 'popularNow') text = T.dcSrc_popularNow;
       else if (s.t === 'cinema') text = T.dcSrc_cinema;
       else if (s.t === 'cinemaOn') { text = T.dcSrc_cinemaOn.replace('{date}', date); soon = true; }
       else if (s.t === 'episodeOn') {

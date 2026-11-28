@@ -263,9 +263,11 @@ test('a genre: the /discover calls ask for it under ids of their own; "Populare"
   var top = D.plan('top', c);
   assert.deepStrictEqual(top.map(function (r) { return [r.id, r.path, r.query.sort_by]; }), [['top:movie#mys', '/discover/movie', 'vote_average.desc'], ['top:tv#mys', '/discover/tv', 'vote_average.desc']]);
   assert.ok(+top[0].query['vote_count.gte'] >= 1000 && /10767/.test(top[1].query.without_genres));
-  assert.deepStrictEqual(D.plan('cin', c).map(function (r) { return r.id; }), ['cin:now', 'cin:soon'], 'cinema: the same lists, picked out on the TV');
+  var cin = D.plan('cin', c);
+  assert.deepStrictEqual(cin.map(function (r) { return [r.id, r.path, r.query.region, r.query.with_release_type, r.query['release_date.gte'], r.query['release_date.lte']]; }),
+    [['cin:now#mys', '/discover/movie', 'RO', '2|3', '2026-10-16', TODAY], ['cin:soon#mys', '/discover/movie', 'RO', '2|3', '2026-11-28', '2027-03-27']], 'cinema in Romania, by release date');
   var soon = D.plan('soon', c).map(function (r) { return r.id; });
-  assert.deepStrictEqual(soon, ['cin:soon', 'soon2:tv#mys', 'soon2:tv@US#mys', 'cin:now']);
+  assert.deepStrictEqual(soon, ['cin:soon#mys', 'soon2:tv#mys', 'soon2:tv@US#mys', 'cin:now#mys']);
   // every genre, every category: only allowed paths and fields, the language kept
   D.GENRES.forEach(function (g) {
     D.CHIPS.forEach(function (k) {
@@ -284,15 +286,15 @@ test('a genre for films only (horror, romance): no series calls; "Seriale noi" h
   assert.ok(D.plan('nf', c).every(function (r) { return r.type === 'movie' && r.query.with_genres === '27'; }));
   assert.strictEqual(D.plan('nf', c).length, 2);
   assert.strictEqual(D.plan('series', c).length, 0);
-  assert.deepStrictEqual(D.plan('soon', c).map(function (r) { return r.id; }), ['cin:soon', 'cin:now']);
+  assert.deepStrictEqual(D.plan('soon', c).map(function (r) { return r.id; }), ['cin:soon#horror', 'cin:now#horror']);
   assert.deepStrictEqual(D.rows('series', {}, c).rows, []);
 });
 
-test('a genre: rows read its answers and keep only titles of the genre (cinema lists picked out here)', function () {
+test('a genre: rows read its answers and keep only titles of the genre; "popular now" instead of this week', function () {
   var c = ctx({ genre: 'mys', today: TODAY });
   var res = answers('cin', c, {
-    'cin:now': [movie(1, 'Knives Out 3', '2026-11-20', 50, { genre_ids: [35, 80, 9648] }), movie(2, 'Zootopia 2', '2026-11-26', 200, { genre_ids: [16, 35] })],
-    'cin:soon': [movie(3, 'Mystery soon', '2026-12-20', 10, { genre_ids: [9648] })]
+    'cin:now#mys': [movie(1, 'Knives Out 3', '2026-11-20', 50, { genre_ids: [35, 80, 9648] }), movie(2, 'Zootopia 2', '2026-11-26', 200, { genre_ids: [16, 35] })],
+    'cin:soon#mys': [movie(3, 'Mystery soon', '2026-12-20', 10, { genre_ids: [9648] })]
   });
   var out = D.rows('cin', res, c);
   assert.deepStrictEqual(out.rows.map(function (r) { return [r.name, r.ids]; }), [['inCinema', ['tmm1']], ['cinemaSoon', ['tmm3']]]);
@@ -303,7 +305,10 @@ test('a genre: rows read its answers and keep only titles of the genre (cinema l
   assert.deepStrictEqual(page.rows.map(function (r) { return r.ids; }), [['tmt5']]);
   // a series of a TV-only genre id folded into the film ones (Action & Adventure → action, adventure)
   var act = {}; act['trend:tv#act'] = D.parse({ type: 'tv' }, { results: [show(7, 'Reacher', '2022-02-04', 80, { genre_ids: [10759, 80] })] });
-  assert.deepStrictEqual(D.rows('pop', act, ctx({ genre: 'act' })).rows.map(function (r) { return r.ids; }), [['tmt7']]);
+  var popAct = D.rows('pop', act, ctx({ genre: 'act' }));
+  assert.deepStrictEqual(popAct.rows.map(function (r) { return [r.name, r.ids]; }), [['popShows', ['tmt7']]]);
+  assert.strictEqual(popAct.items.tmt7.dsrc.t, 'popularNow');
+  assert.strictEqual(D.rows('pop', answers('pop', ctx(), { 'trend:tv': [show(9, 'X', '2020-01-01', 1)] }), ctx()).rows[0].name, 'trendShows', 'no genre: this week\'s');
   // "În curând": the series asked for the genre, their details shared
   var s = {}; s['soon2:tv#mys'] = D.parse({ type: 'tv' }, { results: [show(8, 'Mystery show', '2020-01-01', 10, { genre_ids: [9648] })] });
   var f = D.followUps('soon', s, c);
