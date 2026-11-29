@@ -25,11 +25,12 @@ var out = [
       await page.close();
       console.log('wrote ' + out[i][1] + ' (' + size + ' px)');
     }
-    // the launch screen: dark like the app, the rounded icon in the middle and the name under it (variant A, 2026-11-29)
+    // the launch screen: dark like the app, the rounded icon in the middle and the name under it (variant A, 2026-11-29).
+    // Fixed places (icon 300 px at 810,310): webos/app/css/app.css #intro cuts its hole through the play sign right there.
     var sp = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
-    await sp.setContent('<html><body style="margin:0;width:1920px;height:1080px;background:#0b0d12;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:Inter,\'Segoe UI\',Roboto,Arial,sans-serif">' +
-      '<div style="width:300px;height:300px;border-radius:59px;overflow:hidden;box-shadow:0 30px 60px rgba(0,0,0,.6)">' + svg.replace('<svg ', '<svg width="300" height="300" ') + '</div>' +
-      '<div style="margin-top:48px;font-size:92px;font-weight:800;letter-spacing:1px;color:#F5A93A">Filmoteca</div></body></html>');
+    await sp.setContent('<html><body style="margin:0;width:1920px;height:1080px;background:#0b0d12;position:relative;font-family:Inter,\'Segoe UI\',Roboto,Arial,sans-serif">' +
+      '<div style="position:absolute;left:810px;top:310px;width:300px;height:300px;border-radius:59px;overflow:hidden;box-shadow:0 30px 60px rgba(0,0,0,.6)">' + svg.replace('<svg ', '<svg width="300" height="300" ') + '</div>' +
+      '<div style="position:absolute;left:0;right:0;top:658px;text-align:center;font-size:92px;line-height:111px;font-weight:800;letter-spacing:1px;color:#F5A93A">Filmoteca</div></body></html>');
     await sp.screenshot({ path: path.join(root, 'webos/app/img/splash.png') });
     await sp.close();
     console.log('wrote webos/app/img/splash.png (1920 x 1080)');

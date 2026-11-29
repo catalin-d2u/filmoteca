@@ -151,6 +151,7 @@
     var d = S.dlna || {}, sh = S.share || { proto: 'smb' };
     screenEl.innerHTML = '<div class="page scroll" style="padding:60px 96px"><div class="brand"><span class="dot"></span>' + T.appName + '</div><h1 style="margin-top:30px">' + T.setupTitle + '</h1>' +
       '<h2>' + T.language + '</h2><div><span class="btn' + (LANG === 'ro' ? ' primary' : '') + '" data-f id="l-ro">' + (LANG === 'ro' ? '✓ ' : '') + 'Română</span><span class="btn' + (LANG === 'en' ? ' primary' : '') + '" data-f id="l-en">' + (LANG === 'en' ? '✓ ' : '') + 'English</span></div><p class="muted">' + T.languageHint + '</p>' +
+      '<h2>' + T.introSound + '</h2><div>' + ['on', 'off'].map(function (k) { var sel = (S.introSound !== false) === (k === 'on'); return '<span class="btn' + (sel ? ' primary' : '') + '" data-f id="snd-' + k + '">' + (sel ? '✓ ' : '') + (k === 'on' ? T.soundOn : T.soundOff) + '</span>'; }).join('') + '</div><p class="muted">' + T.introSoundHint + '</p>' +
       '<h2>' + T.mediaServer + '</h2><div id="servers"></div>' +
       '<div class="form"><label>' + T.dlnaUrl + '</label><input class="input" data-f id="dlna-loc" placeholder="http://192.168.0.1:8200/rootDesc.xml" value="' + esc(d.location || '') + '"></div>' +
       '<div style="margin-top:16px"><span class="btn" data-f id="b-disc">' + T.discover + '</span><span class="btn" data-f id="b-desc">' + T.useUrl + '</span><span id="dlna-status" class="muted"></span></div>' +
@@ -165,7 +166,11 @@
       '</div><div style="margin-top:20px"><span class="btn" data-f id="b-test">' + T.testShare + '</span><span class="btn primary" data-f id="b-save">' + T.save + '</span>' + (stack.length > 1 ? '<span class="btn" data-f id="b-cancel">' + T.cancel + '</span>' : '') +
       '<span id="sh-status" class="muted"></span></div>' + aboutHtml() + '<div style="height:80px"></div></div>';
     appVersion(function (v) { var el = document.getElementById('about-ver'); if (el && v) el.textContent = T.aboutVersion.replace('{v}', v); });
-    ['ro', 'en'].forEach(function (l) { document.getElementById('l-' + l).onclick = function () { if (l === LANG) return; S.lang = l; Data.saveSettings(); location.reload(); }; });
+    ['ro', 'en'].forEach(function (l) { document.getElementById('l-' + l).onclick = function () { if (l === LANG) return; S.lang = l; Data.saveSettings(); try { sessionStorage.setItem('hh.quietStart', '1'); } catch (e) {} location.reload(); }; });
+    ['on', 'off'].forEach(function (k) { document.getElementById('snd-' + k).onclick = function () {
+      S.introSound = k === 'on'; Data.saveSettings();   // marked in place: a redraw would lose what was typed below and not saved yet
+      ['on', 'off'].forEach(function (j) { var b = document.getElementById('snd-' + j), sel = j === k; b.classList.toggle('primary', sel); b.textContent = (sel ? '✓ ' : '') + (j === 'on' ? T.soundOn : T.soundOff); });
+    }; });
     var proto = sh.proto || 'smb';
     function shareCfg() { return { proto: proto, host: val('sh-host'), share: val('sh-share'), root: val('sh-root'), username: val('sh-user'), password: document.getElementById('sh-pass').value, port: proto === 'ftp' ? 21 : 445 }; }
     function useLocation(loc) {
@@ -1283,6 +1288,20 @@
     return ka.length === kb.length && ka.every(function (k) { return b[k] && a[k] && b[k].hlc === a[k].hlc; });
   }
   window.App = { go: go, back: back, toast: toast, titleFor: titleFor, refresh: refresh };
+  // the launch: index.html's #intro zooms through the logo's play sign by itself (css); here it goes away when done and the
+  // short sound plays (Setări › Sunet la pornire). A restart after a language change starts quietly, without either.
+  (function () {
+    var el = document.getElementById('intro'), sign = document.getElementById('intro-play'); if (!el) return;
+    function gone() { [el, sign].forEach(function (x) { if (x && x.parentNode) x.parentNode.removeChild(x); }); }
+    var quiet = false; try { quiet = sessionStorage.getItem('hh.quietStart') === '1'; sessionStorage.removeItem('hh.quietStart'); } catch (e) {}
+    if (quiet) return gone();
+    el.addEventListener('animationend', function (e) { if (e.target === el) gone(); }); setTimeout(gone, 3000);   // not the play sign's own
+    if (S.introSound === false) return;
+    try {
+      var a = new Audio('snd/intro.m4a'); a.volume = 0.6;
+      var p = a.play(); if (p && p.catch) p.catch(function (e) { Diag.log('warn', 'intro sound: ' + e.message); });
+    } catch (e) { Diag.log('warn', 'intro sound: ' + e.message); }
+  })();
   // Opened again from the launcher while it was still running behind (Home, then the Filmoteca icon): the TV shows it only
   // after activate(). It never asked for that, so the app stayed hidden and the icon seemed to do nothing.
   document.addEventListener('webOSRelaunch', function () {

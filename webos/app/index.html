@@ -7,6 +7,10 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+  <!-- the TV's launch picture (appinfo.json splashBackground) again, with a hole cut through the play sign; css zooms into
+       that hole until the app behind fills the screen (#intro-play is the play sign, zooming along until it clears); ui.js
+       removes both and plays snd/intro.m4a -->
+  <div id="intro"></div><svg id="intro-play" width="1920" height="1080" viewBox="0 0 1920 1080"><path d="M999.84 497.5L946.26 466.38L946.26 528.62Z" fill="#F5B544" stroke="#F5B544" stroke-width="7.6" stroke-linejoin="round"/></svg>
   <div id="app">
     <div id="screen"></div>
     <div id="player" class="hidden">
