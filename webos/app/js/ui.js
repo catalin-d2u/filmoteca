@@ -62,15 +62,17 @@
     if (stack.length <= 1) { if (window.webOS && webOS.platformBack) webOS.platformBack(); else if (window.PalmSystem && PalmSystem.platformBack) PalmSystem.platformBack(); return; }
     stack.pop(); render(true);
   }
-  var shown = null;
+  var shown = null, launched = false;
   function render(restore) {
     var top = stack[stack.length - 1]; Nav.setLayer(null); GROW = {};
     SCREENS[top.name](top.params);
     if (stack[stack.length - 1] !== top) return;   // the screen went somewhere else by itself (a title gone after a rescan)
     // a new screen fades in (forward slides up a little, back slides down); redrawing the same screen does not
     var id = top.name + ':' + (top.params.key || ''), el = screenEl.firstElementChild;
-    if (el && id !== shown) el.classList.add(restore ? 'screen-back' : 'screen-in');
-    shown = id;
+    // the first screen after the launch picture (appinfo.json splashBackground) appears at once: an entrance there looked
+    // like the app was loading a second time
+    if (el && id !== shown && launched) el.classList.add(restore ? 'screen-back' : 'screen-in');
+    shown = id; launched = true;
     if (restore) Nav.restore(top.name); else Nav.first();
   }
   function titleFor(entry) {
@@ -1276,13 +1278,6 @@
     return ka.length === kb.length && ka.every(function (k) { return b[k] && a[k] && b[k].hlc === a[k].hlc; });
   }
   window.App = { go: go, back: back, toast: toast, titleFor: titleFor, refresh: refresh };
-  // the launch picture stays a moment over the first screen, then fades away (only opacity animates: one layer, no repaint).
-  // Started before anything else at boot, so a failure further down still shows the app (app.css also fades it after 4 s).
-  (function () {
-    var boot = document.getElementById('boot'); if (!boot) return;
-    function gone() { if (boot.parentNode) boot.parentNode.removeChild(boot); }
-    setTimeout(function () { boot.classList.add('out'); boot.addEventListener('transitionend', gone); setTimeout(gone, 900); }, 250);
-  })();
   // Opened again from the launcher while it was still running behind (Home, then the Filmoteca icon): the TV shows it only
   // after activate(). It never asked for that, so the app stayed hidden and the icon seemed to do nothing.
   document.addEventListener('webOSRelaunch', function () {

@@ -3,7 +3,7 @@
  *   iOS   ios/App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png  (1024 x 1024, opaque)
  *   webOS webos/app/img/icon.png (80 x 80) and webos/app/img/largeIcon.png (130 x 130)
  *   webOS webos/app/img/splash.png (1920 x 1080): the launch screen (appinfo.json splashBackground) that the TV shows instead
- *         of its spinning dots; index.html paints the same picture first and fades it into "Cine se uită?"
+ *         of its spinning dots; the first screen then appears at once, with no entrance animation
  * Run: node tools/make-icons.js */
 'use strict';
 var fs = require('fs'), path = require('path');
