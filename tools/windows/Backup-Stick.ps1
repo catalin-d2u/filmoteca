@@ -73,11 +73,16 @@ $root = $Share
 $reachable = $false
 if (-not $Credential) { try { $reachable = Test-Path -LiteralPath $Share } catch { $reachable = $false } }
 if (-not $reachable) {
+  # the router must answer at all before an account can help
+  $hostName = ($Share.TrimStart('\') -split '\\')[0]
+  $tcp = New-Object Net.Sockets.TcpClient
+  try { $up = $tcp.ConnectAsync($hostName, 445).Wait(4000) -and $tcp.Connected } catch { $up = $false } finally { $tcp.Close() }
+  if (-not $up) { Fail "Nu pot ajunge la $Share. Verifică că laptopul e pe Wi-Fi-ul de acasă și că adresa e corectă (îl poți deschide în File Explorer?)." }
   $cred = $Credential
   if (-not $cred) {
     Say '   Routerul cere un cont pentru stick (cel din Advanced > USB > Sharing Access). Nu este salvat.' Gray
     try { $cred = Get-Credential -Message 'Contul pentru stickul din router (nu este salvat)' } catch { $cred = $null }
-    if (-not $cred) { Fail "Nu pot ajunge la $Share. Verifică că laptopul e pe Wi-Fi-ul de acasă și că adresa e corectă (îl poți deschide în File Explorer?)." }
+    if (-not $cred) { Fail "Fără cont nu pot deschide $Share." }
   }
   $drive = 'HHBACKUP'
   try { New-PSDrive -Name $drive -PSProvider FileSystem -Root $Share -Credential $cred -Scope Script | Out-Null }
@@ -91,6 +96,7 @@ if (-not $reachable) {
   $root = "${drive}:\"
 }
 $src = Join-Path $root 'HouseholdPlayer'
+$ZipPattern = '^Filmoteca-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$'
 $zipPart = $null
 
 try {
@@ -98,7 +104,7 @@ try {
   if ($Restaureaza) {
     $zipPath = $Restaureaza
     if ($zipPath -eq 'ultimul') {
-      $last = Get-ChildItem -LiteralPath $Destinatie -Filter 'Filmoteca-*.zip' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+      $last = Get-ChildItem -LiteralPath $Destinatie -Filter 'Filmoteca-*.zip' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $ZipPattern } | Sort-Object Name | Select-Object -Last 1
       if (-not $last) { Fail "Nu am găsit nicio arhivă Filmoteca-*.zip în $Destinatie." }
       $zipPath = $last.FullName
     }
@@ -106,7 +112,7 @@ try {
     $zipPath = (Resolve-Path -LiteralPath $zipPath).ProviderPath
     Say "Restaurez din $zipPath" Cyan
     Say '   Pun pe stick doar fișierele care lipsesc. Nimic de pe stick nu este suprascris sau șters.' Gray
-    $added = 0; $present = 0; $bad = 0
+    $added = 0; $present = 0; $bad = 0; $failed = 0
     $zip = [IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
       foreach ($e in $zip.Entries) {
@@ -122,15 +128,19 @@ try {
         $in = $e.Open(); try { $in.CopyTo($ms) } finally { $in.Dispose() }
         $bytes = $ms.ToArray()
         # CreateNew: if an app wrote the same file a moment ago, keep theirs
-        try { $fs = [IO.File]::Open((Convert-Path -LiteralPath $dir) + '\' + (Split-Path -Leaf $target), [IO.FileMode]::CreateNew) }
-        catch [IO.IOException] { $present++; continue }
-        try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
-        $added++
+        $targetFull = (Convert-Path -LiteralPath $dir) + '\' + (Split-Path -Leaf $target)
+        try { $fs = [IO.File]::Open($targetFull, [IO.FileMode]::CreateNew) }
+        catch { if (Test-Path -LiteralPath $targetFull) { $present++ } else { $failed++ }; continue }
+        $written = $false
+        try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush(); $written = $true } catch { } finally { try { $fs.Dispose() } catch { $written = $false } }
+        # a half-written file would look present to the next restore, so it goes
+        if ($written) { $added++ } else { Remove-Item -LiteralPath $targetFull -Force -ErrorAction SilentlyContinue; $failed++ }
       }
     } finally { $zip.Dispose() }
     Say ''
     Say "Gata. Am pus înapoi $added fișiere; $present erau deja pe stick." Green
     if ($bad) { Say "   Am sărit peste $bad intrări cu nume nepermise din arhivă." Yellow }
+    if ($failed) { Fail "$failed fișiere nu au putut fi scrise pe stick (contul are drept de scriere? stickul e plin?). Rulează din nou; ce e deja pus nu se dublează." }
     Say '   Deschide aplicația pe televizor sau pe telefon ca să vadă datele.' Gray
     exit 0
   }
@@ -146,25 +156,39 @@ try {
   $zipPart = "$zipFinal.partial"
   Say "Copiez HouseholdPlayer în $zipFinal ..." Cyan
 
-  $files = @(Get-ChildItem -LiteralPath $srcFull -Recurse -File -Force | Where-Object { -not (Skip (Rel $_.FullName $srcFull)) })
-  $hashes = @{}; $total = 0L; $gone = 0; $i = 0
+  # Another device may save a newer version and delete the old one while we copy. A file that vanished is replaced
+  # by a newer one, so list again and copy what is new, until a whole pass finds every listed file.
+  $hashes = @{}; $total = 0L; $gone = 0; $pass = 0
   $fsZip = [IO.File]::Open($zipPart, [IO.FileMode]::Create)
   try {
     $zip = New-Object IO.Compression.ZipArchive($fsZip, [IO.Compression.ZipArchiveMode]::Create, $true)
     try {
-      foreach ($f in $files) {
-        $i++
-        if ($i % 50 -eq 0) { Write-Progress -Activity 'Backup Filmoteca' -Status "$i / $($files.Count)" -PercentComplete (100 * $i / $files.Count) }
-        $rel = Rel $f.FullName $srcFull
-        try { $bytes = [IO.File]::ReadAllBytes($f.FullName) }
-        catch [IO.FileNotFoundException] { $gone++; continue }   # an app tidied it up meanwhile; a newer copy exists
-        catch [IO.DirectoryNotFoundException] { $gone++; continue }
-        $entry = $zip.CreateEntry($rel, [IO.Compression.CompressionLevel]::Optimal)
-        $entry.LastWriteTime = $f.LastWriteTime
-        $out = $entry.Open(); try { $out.Write($bytes, 0, $bytes.Length) } finally { $out.Dispose() }
-        $hashes[$rel] = Sha $bytes
-        $total += $bytes.Length
-      }
+      do {
+        $pass++; $lost = 0; $i = 0
+        $files = @(Get-ChildItem -LiteralPath $srcFull -Recurse -File -Force | Where-Object { $r = Rel $_.FullName $srcFull; -not (Skip $r) -and -not $hashes.ContainsKey($r) })
+        foreach ($f in $files) {
+          $i++
+          if ($i % 50 -eq 0) { Write-Progress -Activity 'Backup Filmoteca' -Status "$i / $($files.Count)" -PercentComplete (100 * $i / $files.Count) }
+          $rel = Rel $f.FullName $srcFull
+          $bytes = $null
+          for ($try = 1; $try -le 3 -and $null -eq $bytes; $try++) {
+            try { $bytes = [IO.File]::ReadAllBytes($f.FullName) }
+            catch [IO.FileNotFoundException] { break }
+            catch [IO.DirectoryNotFoundException] { break }
+            catch { if ($try -eq 3) { Fail "Nu am putut citi $rel de pe stick: $($_.Exception.Message). Încearcă din nou peste un minut." }; Start-Sleep -Milliseconds 700 }
+          }
+          if ($null -eq $bytes) { $lost++; continue }
+          $entry = $zip.CreateEntry($rel, [IO.Compression.CompressionLevel]::Optimal)
+          # zip times exist only for 1980-2107; a router clock that was not set yet gives 1970
+          $t = $f.LastWriteTime
+          if ($t.Year -ge 1980 -and $t.Year -le 2107) { $entry.LastWriteTime = $t }
+          $out = $entry.Open(); try { $out.Write($bytes, 0, $bytes.Length) } finally { $out.Dispose() }
+          $hashes[$rel] = Sha $bytes
+          $total += $bytes.Length
+        }
+        $gone += $lost
+      } while ($lost -gt 0 -and $pass -lt 6)
+      if ($lost -gt 0) { Fail 'Aplicațiile schimbă datele de pe stick chiar acum, prea des ca să prind o copie întreagă. Oprește redarea pe televizor sau pe telefon și încearcă din nou.' }
     } finally { $zip.Dispose() }
   } finally { $fsZip.Dispose(); Write-Progress -Activity 'Backup Filmoteca' -Completed }
 
@@ -191,7 +215,7 @@ try {
   # ---------- 4. keep the newest $Pastreaza ----------
   $removed = 0
   if ($Pastreaza -gt 0) {
-    $old = @(Get-ChildItem -LiteralPath $Destinatie -Filter 'Filmoteca-*.zip' -File | Where-Object { $_.Name -match '^Filmoteca-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.zip$' } | Sort-Object Name -Descending | Select-Object -Skip $Pastreaza)
+    $old = @(Get-ChildItem -LiteralPath $Destinatie -Filter 'Filmoteca-*.zip' -File | Where-Object { $_.Name -match $ZipPattern -and $_.Name -ne (Split-Path -Leaf $zipFinal) } | Sort-Object Name -Descending | Select-Object -Skip ($Pastreaza - 1))
     foreach ($o in $old) { Remove-Item -LiteralPath $o.FullName -Force; $removed++ }
   }
 
@@ -200,7 +224,7 @@ try {
   Say "Gata. Backup verificat: $ok fișiere, $(Size $total) -> $(Size (Get-Item -LiteralPath $zipFinal).Length) arhivat." Green
   Say "   $zipFinal" Green
   if ($profiles -eq 0) { Say '   Atenție: în arhivă nu e niciun profil. Ai ales stickul corect?' Yellow }
-  if ($gone) { Say "   $gone fișiere vechi au fost șterse de aplicații chiar în timpul copierii (normal, există versiuni mai noi)." Gray }
+  if ($gone) { Say "   $gone fișiere vechi au fost înlocuite de aplicații chiar în timpul copierii; am luat versiunile noi." Gray }
   if ($removed) { Say "   Am șters $removed arhive vechi (păstrez ultimele $Pastreaza)." Gray }
   exit 0
 } finally {
