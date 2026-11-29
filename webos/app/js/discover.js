@@ -26,7 +26,12 @@
   function save(prune) {
     var s = store(), now = Date.now(), out = { lang: s.lang, ui: s.ui, prov: s.prov, ans: {} };
     if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > (id.indexOf('#') > 0 || paged(id) ? GENRE_KEEP_MS : KEEP_MS)) delete s.ans[id]; });
-    Object.keys(s.ans).filter(function (id) { return id.indexOf('#') > 0 || paged(id); }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
+    var shown = {};   // the further pages of the genre chosen now are not dropped: the grids showing them would shrink
+    Object.keys(pages).forEach(function (k) {
+      var chip = k.split('#')[0]; if (k !== chip + '#' + (genreKey || '')) return;
+      D.plan(chip, ctx(chip)).forEach(function (r) { if (paged(r.id)) shown[r.id] = true; });
+    });
+    Object.keys(s.ans).filter(function (id) { return (id.indexOf('#') > 0 || paged(id)) && !shown[id]; }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
       .slice(GENRE_MAX).forEach(function (id) { delete s.ans[id]; });
     Object.keys(s.ans).forEach(function (id) { if (id.indexOf('#') < 0 && !paged(id)) out.ans[id] = s.ans[id]; });   // further pages: in memory only too
     Data.lsSet(LS, out);
@@ -125,7 +130,9 @@
     more: function (chip, row) {
       var k = chip + '#' + (genreKey || ''), m = pages[k] = pages[k] || {}, n = (m[row] || 1) + 1;
       if (!D.ROW_CALLS[row] || n > D.MAX_PAGES) return false;
-      m[row] = n; return load(chip);
+      m[row] = n;
+      function back() { if (m[row] === n) m[row] = n - 1; }   // not answered (no internet, called off): that page is not counted
+      return load(chip).then(function (out) { if (troubled(out.problems || {})) back(); return out; }, function (e) { back(); throw e; });
     }
   };
 })();

@@ -156,7 +156,7 @@
   /** A call's answer with the further pages asked for it ("Încarcă mai multe"), in page order. */
   function paged(res, id) {
     var all = res[id] || [];
-    for (var pg = 2; res[id + '~p' + pg]; pg++) all = all.concat(res[id + '~p' + pg]);
+    for (var pg = 2; pg <= MAX_PAGES; pg++) if (res[id + '~p' + pg]) all = all.concat(res[id + '~p' + pg]);   // a page missing: the others still count
     return all;
   }
   /** With a genre every call asks for it, under an id of its own (id#genre). The lists that have no genre of their own

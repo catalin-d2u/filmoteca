@@ -180,7 +180,7 @@
 
   /** The "Continuă vizionarea" row, newest first. Without groupOf: every open item (resumable, not watched, not hidden).
    * With groupOf(itemId) → the title it belongs to, a series has one card, decided by the episode played last (like the
-   * streaming apps): still open → that episode; finished → the next one, from nextOf(itemId) → next item id (from where it
+   * streaming apps): still open → that episode; finished → the next one not watched yet, from nextOf(itemId) → next item id (from where it
    * was left if it was started before, else from the start; marked upNext); hidden → nothing (its older episodes stay out
    * too). An episode only just opened (under MIN_RESUME_MS) decides nothing, so the one before it still counts. Items
    * groupOf knows nothing about (no longer on the stick) are left out. */
@@ -197,8 +197,9 @@
       seen[g] = true;
       if (r.hidden) return;
       if (!r.watched) { out.push(r); return; }
-      var n = nextOf ? nextOf(r.itemId) : null, nr = n ? recordsByItem[n] : null;
-      if (!n || (nr && (nr.watched || nr.hidden))) return;   // the last episode on the stick, or the next one is done too
+      var n = nextOf ? nextOf(r.itemId) : null, nr = n ? recordsByItem[n] : null, steps = 0;
+      while (n && nr && nr.watched && !nr.hidden && steps++ < 1000) { n = nextOf(n); nr = n ? recordsByItem[n] : null; }   // watched again: past the ones seen already
+      if (!n || (nr && (nr.watched || nr.hidden))) return;   // the last episode on the stick, or the next one taken out
       out.push({ itemId: n, positionMs: nr ? nr.positionMs || 0 : 0, durationMs: nr ? nr.durationMs || 0 : 0, watched: false, hlc: r.hlc, upNext: true });
     });
     return out.slice(0, limit || 30);

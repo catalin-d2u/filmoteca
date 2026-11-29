@@ -904,6 +904,15 @@ var META = {
   check(m1.n > n0 && m1.idx === n0 && / II$/.test(m1.focus) && m1.btn && asked2.length === 2 && asked2.every(function (u) { return /with_watch_providers=8\b/.test(u); }),
     '"Încarcă mai multe": page 2 of this list\'s two calls only, the new titles at the end, the focus on the first new one (' + JSON.stringify(m1) + ', ' + asked2.length + ' requests)');
   await shot('descopera-grila-mai-multe');
+  // no internet while asking for more: says so, the button stays, the page is asked again later (review, 2026-11-30)
+  offline = true;
+  await page.evaluate(function () { document.getElementById('toast').textContent = ''; Nav.focus(document.getElementById('dc-loadmore')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { return /internet|TMDB/i.test(document.getElementById('toast').textContent); }, null, { timeout: 15000 }).catch(function () {});
+  var mo = await page.evaluate(function () { var b = document.getElementById('dc-loadmore'); return { btn: !!b, label: b && b.textContent, toast: document.getElementById('toast').textContent, n: document.querySelectorAll('.disc .dgrid .card').length, pages: Disc.pagesOf('nf', 'popularOn') }; });
+  offline = false;
+  check(mo.btn && /Încarcă mai multe/.test(mo.label) && !/Nu mai sunt/.test(mo.toast) && mo.toast && mo.n === m1.n && mo.pages === 2,
+    '"Încarcă mai multe" without internet: not "nothing more", the button stays, page 3 not counted (' + JSON.stringify(mo) + ')');
   await page.evaluate(function () { Nav.focus(document.getElementById('dc-loadmore')); });
   await key('Enter', 1, 300);
   await page.waitForFunction(function () { return !document.getElementById('dc-loadmore'); }, null, { timeout: 15000 }).catch(function () {});

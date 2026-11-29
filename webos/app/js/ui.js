@@ -1015,10 +1015,14 @@
       if (g.n < g.list.length) { g.m.n = g.n + GRID_STEP; show(); return; }
       if (!canAsk(r) || btn.busy) return;
       var k = chip, gk = Disc.genre();
-      var p = Disc.more(k, name); if (!p) { g.m.done = true; show(); return; }
+      var p = Disc.more(k, name); if (!p) { g.m.done = true; toast(T.noMore); show(); return; }
       btn.busy = true; btn.innerHTML = Icon.x('plus') + ' ' + T.loadingDetails;
       p.then(function (st) {
         if (!onScreen() || chip !== k || Disc.genre() !== gk) return;
+        if (troubled(st)) {   // no internet or a key problem: not "nothing more"; the page is asked again next time
+          btn.busy = false; btn.innerHTML = Icon.x('plus') + ' ' + T.loadMore;
+          toast(noteOf(st.problems, true) || T.dcOffline); return;
+        }
         state = st;
         var row = (st.rows || []).filter(function (x) { return x.name === name; })[0], fresh = row ? row.ids.filter(function (id) { return g.list.indexOf(id) < 0; }).length : 0;
         if (!fresh) { g.m.done = true; toast(T.noMore); } else g.m.n = was + GRID_STEP;
@@ -1353,7 +1357,7 @@
     el.addEventListener('animationend', function (e) { if (e.target === el) gone(); }); setTimeout(gone, 3000);   // not the play sign's own
     if (S.introSound === false) return;
     try {
-      var a = new Audio('snd/intro.m4a'); a.volume = 0.6;
+      var a = new Audio('snd/intro.m4a'); a.volume = 0.25;
       var p = a.play(); if (p && p.catch) p.catch(function (e) { Diag.log('warn', 'intro sound: ' + e.message); });
     } catch (e) { Diag.log('warn', 'intro sound: ' + e.message); }
   })();
