@@ -1276,6 +1276,13 @@
     return ka.length === kb.length && ka.every(function (k) { return b[k] && a[k] && b[k].hlc === a[k].hlc; });
   }
   window.App = { go: go, back: back, toast: toast, titleFor: titleFor, refresh: refresh };
+  // the launch picture stays a moment over the first screen, then fades away (only opacity animates: one layer, no repaint).
+  // Started before anything else at boot, so a failure further down still shows the app (app.css also fades it after 4 s).
+  (function () {
+    var boot = document.getElementById('boot'); if (!boot) return;
+    function gone() { if (boot.parentNode) boot.parentNode.removeChild(boot); }
+    setTimeout(function () { boot.classList.add('out'); boot.addEventListener('transitionend', gone); setTimeout(gone, 900); }, 250);
+  })();
   // Opened again from the launcher while it was still running behind (Home, then the Filmoteca icon): the TV shows it only
   // after activate(). It never asked for that, so the app stayed hidden and the icon seemed to do nothing.
   document.addEventListener('webOSRelaunch', function () {
@@ -1293,10 +1300,4 @@
   setInterval(function () { if (Data.pendingCount()) Data.flushLeftovers().catch(function () {}); }, 20000);
   if (!S.dlna && !S.share) go('setup');
   else { Data.loadCorrections().catch(function () {}); go('profiles'); }
-  // the launch picture stays a moment over the first screen, then fades away (only opacity animates: one layer, no repaint)
-  (function () {
-    var boot = document.getElementById('boot'); if (!boot) return;
-    function gone() { if (boot.parentNode) boot.parentNode.removeChild(boot); }
-    setTimeout(function () { boot.classList.add('out'); boot.addEventListener('transitionend', gone); setTimeout(gone, 900); }, 250);
-  })();
 })();

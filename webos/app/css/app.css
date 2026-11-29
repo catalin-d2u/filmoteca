@@ -44,7 +44,8 @@ p, .muted { color: var(--muted); }
   border: 2px solid rgba(255,255,255,.25); font-size: 34px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .osd-row { display: flex; justify-content: space-between; margin-top: 14px; font-size: 28px; color: #dfe4ee; }
 .sync { font-size: 24px; font-weight: 500; padding: 8px 18px; border-radius: 30px; background: rgba(0,0,0,.5); }
-#boot { position: absolute; inset: 0; z-index: 100; background: var(--bg); pointer-events: none; transition: opacity .45s ease-out; }
+#boot { position: absolute; inset: 0; z-index: 100; background: var(--bg); pointer-events: none; transition: opacity .45s ease-out; will-change: opacity; animation: hh-boot-out .45s ease-out 4s forwards; }
+@keyframes hh-boot-out { to { opacity: 0; visibility: hidden; } }   /* safety net if the app never got to fade it */
 #boot img { display: block; width: 1920px; height: 1080px; }
 #boot.out { opacity: 0; }
 #toast { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); background: rgba(20,24,33,.96); border: 2px solid #333b4f; padding: 18px 34px; border-radius: 16px; z-index: 50; font-size: 28px; }
