@@ -41,10 +41,10 @@ struct TitleMeta: Codable, Hashable, Sendable {
 
     var attribution: String {
         switch source {
-        case "tvmaze": return "Imagini și descrieri: TVmaze (CC BY-SA 4.0)"
-        case "anilist": return "Imagini și descrieri: AniList"
-        case "itunes": return "Imagine și descriere: Apple iTunes"
-        case "wikipedia": return "Imagine și descriere: Wikipedia (CC BY-SA 4.0)"
+        case "tvmaze": return L("Imagini și descrieri: TVmaze (CC BY-SA 4.0)", "Pictures and descriptions: TVmaze (CC BY-SA 4.0)")
+        case "anilist": return L("Imagini și descrieri: AniList", "Pictures and descriptions: AniList")
+        case "itunes": return L("Imagine și descriere: Apple iTunes", "Picture and description: Apple iTunes")
+        case "wikipedia": return L("Imagine și descriere: Wikipedia (CC BY-SA 4.0)", "Picture and description: Wikipedia (CC BY-SA 4.0)")
         default: return ""
         }
     }
@@ -95,7 +95,7 @@ final class MetaService: ObservableObject {
         return TitleInfo.yearsLabel(year: m?.year, endYear: m?.endYear, running: m?.running, fallbackYear: t.year)
     }
     /// IMDb rating as "8,2", or "".
-    func rating(_ t: Title) -> String { TitleInfo.ratingText(ratings?.rating(meta(t)?.imdbId)?.rating) }
+    func rating(_ t: Title) -> String { let r = TitleInfo.ratingText(ratings?.rating(meta(t)?.imdbId)?.rating); return AppLanguage.isEnglish ? r.replacingOccurrences(of: ",", with: ".") : r }
     func attribution(_ t: Title) -> String {
         let a = meta(t)?.attribution ?? ""
         return rating(t).isEmpty ? a : a + (a.isEmpty ? "" : " · ") + "Nota IMDb: " + ImdbRatings.notice

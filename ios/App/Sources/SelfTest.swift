@@ -69,10 +69,25 @@ final class SelfTest: ObservableObject {
         await check("an episode marked seen and not seen; \"Scoate din Continuă\" keeps the spot and playing brings it back") { await self.marks() }
         await check("looks for new episodes by itself after 6 hours, and waits 30 minutes after a scan that failed") { await self.quietRescan() }
         await check("signature expiry read from the provisioning profile; the notice shows only on the last day") { self.signingExpiry() }
+        await check("app language: Română by default, English after picking it in Settings, back to Română") { self.language() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
 
     // MARK: helpers
+    func language() -> String? {
+        let before = AppLanguage.code
+        defer { AppLanguage.set(before) }
+        AppLanguage.set("ro")
+        let m = AppModel()
+        guard m.language == "ro", L("Continuă vizionarea", "Continue watching") == "Continuă vizionarea", formatRemaining(15 * 60_000) == "15 min rămase" else { return "not Romanian by default" }
+        m.language = "en"
+        guard AppLanguage.isEnglish, UserDefaults.standard.string(forKey: AppLanguage.key) == "en" else { return "English not saved" }
+        guard L("Continuă vizionarea", "Continue watching") == "Continue watching", formatRemaining(15 * 60_000) == "15 min left" else { return "texts still Romanian" }
+        guard HomeRows.rows([], kind: { _ in "show" }).isEmpty else { return "rows" }
+        m.language = "ro"
+        guard !AppLanguage.isEnglish, L("Redă", "Play") == "Redă" else { return "not back to Romanian" }
+        return nil
+    }
     func makeModel(_ share: FakeShare) async -> AppModel {
         let m = AppModel()
         await m.use(share: share)

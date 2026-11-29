@@ -37,15 +37,15 @@ struct HomeView: View {
                     if let f = featured { HeroView(title: f, resume: continueItems.first { $0.entry.titleKey == f.key }) }
                     else { emptyState }
                     if !continueItems.isEmpty {
-                        RowView(name: "Continuă vizionarea") {
+                        RowView(name: L("Continuă vizionarea", "Continue watching")) {
                             ForEach(continueItems) { item in
                                 NavigationLink { PlayerView(entry: item.entry, fromStart: false) } label: { ContinueCard(item: item, width: regular ? 320 : 250) }
                                     .buttonStyle(CardButtonStyle())
                                     .contextMenu {   // a long press: the same choices as on the TV's title page
-                                        Button { mark(item.entry, "hide") } label: { Label("Scoate din Continuă", systemImage: "eye.slash") }
-                                        Button { mark(item.entry, "markWatched") } label: { Label("Marchează ca văzut", systemImage: "checkmark.circle") }
+                                        Button { mark(item.entry, "hide") } label: { Label(L("Scoate din Continuă", "Remove from Continue watching"), systemImage: "eye.slash") }
+                                        Button { mark(item.entry, "markWatched") } label: { Label(L("Marchează ca văzut", "Mark as watched"), systemImage: "checkmark.circle") }
                                         if let t = model.library.titles[item.entry.titleKey] {
-                                            Button { openDetail = t } label: { Label("Detalii", systemImage: "info.circle") }
+                                            Button { openDetail = t } label: { Label(L("Detalii", "Details"), systemImage: "info.circle") }
                                         }
                                     }
                             }
@@ -87,8 +87,9 @@ struct HomeView: View {
         .task {
             guard AppModel.isDemo, let screen = AppModel.demoScreen else { return }
             try? await Task.sleep(for: .seconds(6))
+            if screen == "settings" { showSettings = true }
             if screen == "detail" { openDetail = model.library.titles.values.first { $0.title == "Bleach" } }
-            if screen == "autoscan" { scanning = true; scanText = "Caut episoade noi…" }
+            if screen == "autoscan" { scanning = true; scanText = L("Caut episoade noi…", "Looking for new episodes…") }
             if ["player", "tracks", "upnext"].contains(screen) || screen.hasPrefix("subsize") { demoPlayer = model.library.byItem["f1_demo0"] }
         }
         .navigationDestination(item: $openDetail) { t in TitleDetailView(title: t) }
@@ -103,15 +104,15 @@ struct HomeView: View {
                 Text(n).font(.caption).lineLimit(1).padding(.horizontal, 12).frame(height: 32).background { GlassCapsule() }
                     .transition(.opacity)
             } else if scanning || meta.busy {
-                HStack(spacing: 6) { ProgressView().tint(.white); Text(scanning ? scanText : "Imagini…").font(.caption).lineLimit(1) }
+                HStack(spacing: 6) { ProgressView().tint(.white); Text(scanning ? scanText : L("Imagini…", "Pictures…")).font(.caption).lineLimit(1) }
                     .padding(.horizontal, 12).frame(height: 32).background { GlassCapsule() }
             }
             Menu {
-                Button { model.profile = nil } label: { Label("Schimbă profilul", systemImage: "person.2") }
-                Button { startScan() } label: { Label("Rescanează biblioteca", systemImage: "arrow.clockwise") }
-                Button { Task { await meta.ensure(model: model, force: true) } } label: { Label("Reîncarcă imaginile", systemImage: "photo.on.rectangle") }
-                Button { showSettings = true } label: { Label("Setări", systemImage: "gearshape") }
-                Button { showDiagnostics = true } label: { Label("Diagnostic", systemImage: "stethoscope") }
+                Button { model.profile = nil } label: { Label(L("Schimbă profilul", "Switch profile"), systemImage: "person.2") }
+                Button { startScan() } label: { Label(L("Rescanează biblioteca", "Rescan library"), systemImage: "arrow.clockwise") }
+                Button { Task { await meta.ensure(model: model, force: true) } } label: { Label(L("Reîncarcă imaginile", "Reload pictures"), systemImage: "photo.on.rectangle") }
+                Button { showSettings = true } label: { Label(L("Setări", "Settings"), systemImage: "gearshape") }
+                Button { showDiagnostics = true } label: { Label(L("Diagnostic", "Diagnostics"), systemImage: "stethoscope") }
             } label: {
                 // the face and the name, so it is clear whose list this is
                 HStack(spacing: 8) {
@@ -126,7 +127,7 @@ struct HomeView: View {
                 }
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 1))
                 .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
-                .accessibilityLabel("Profil: \(model.profile?["name"] as? String ?? "")")
+                .accessibilityLabel(L("Profil: \(model.profile?["name"] as? String ?? "")", "Profile: \(model.profile?["name"] as? String ?? "")"))
             }
         }
         .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 14)
@@ -151,15 +152,15 @@ struct HomeView: View {
     var emptyState: some View {
         VStack(spacing: 16) {
             Image(systemName: "film.stack").font(.system(size: 54)).foregroundStyle(Theme.accent)
-            Text("Biblioteca e goală").font(.title2.bold())
-            Text("Scanează stick-ul ca să apară filmele și serialele.").foregroundStyle(.secondary)
-            Button { startScan() } label: { Label("Scanează biblioteca", systemImage: "arrow.clockwise") }.buttonStyle(PrimaryButtonStyle())
+            Text(L("Biblioteca e goală", "The library is empty")).font(.title2.bold())
+            Text(L("Scanează stick-ul ca să apară filmele și serialele.", "Scan the stick so the films and shows appear.")).foregroundStyle(.secondary)
+            Button { startScan() } label: { Label(L("Scanează biblioteca", "Scan the library"), systemImage: "arrow.clockwise") }.buttonStyle(PrimaryButtonStyle())
         }
         .frame(maxWidth: .infinity).padding(.top, 160)
     }
 
     var footer: some View {
-        Text("Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: \(ImdbRatings.notice) Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.")
+        Text(L("Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: \(ImdbRatings.notice) Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.", "Posters and descriptions: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. IMDb ratings: \(ImdbRatings.notice) Only titles are sent to the internet; the films and the history stay at home."))
             .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 18)
     }
 
@@ -169,7 +170,7 @@ struct HomeView: View {
             Image(systemName: "clock.badge.exclamationmark").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
             Text(text).font(.footnote).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
             Button { withAnimation { expiryClosed = true } } label: { Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.7)).frame(width: 28, height: 28) }
-                .accessibilityLabel("Închide")
+                .accessibilityLabel(L("Închide", "Close"))
         }
         .padding(12)
         .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.55))).environment(\.colorScheme, .dark) }
@@ -182,12 +183,12 @@ struct HomeView: View {
     /// its own, so opening a title meanwhile does not stop it.
     func startAutoScan() {
         guard !scanning, model.autoScanDue() else { return }
-        scanning = true; scanText = "Caut episoade noi…"
+        scanning = true; scanText = L("Caut episoade noi…", "Looking for new episodes…")
         Task {
             let added = await model.autoScan()
             scanning = false
             if let n = added, n > 0 {
-                show(n == 1 ? "Am găsit un episod nou." : "Am găsit \(n) episoade noi.")
+                show(n == 1 ? L("Am găsit un episod nou.", "Found 1 new episode.") : L("Am găsit \(n) episoade noi.", "Found \(n) new episodes."))
                 await meta.ensure(model: model)
             }
         }
@@ -197,7 +198,7 @@ struct HomeView: View {
         Task { try? await Task.sleep(for: .seconds(5)); if notice == text { withAnimation { notice = nil } } }
     }
     func mark(_ e: Entry, _ event: String) {
-        Task { do { try await model.mark(e, event) } catch { show("Nu s-a salvat: stick-ul nu răspunde") } }
+        Task { do { try await model.mark(e, event) } catch { show(L("Nu s-a salvat: stick-ul nu răspunde", "Not saved: the stick is not answering")) } }
     }
 
     func startScan() {
@@ -249,10 +250,10 @@ struct HeroView: View {
                 if let info { info.font(.subheadline).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center) }
                 HStack(spacing: 12) {
                     NavigationLink { PlayerView(entry: playEntry, fromStart: false) } label: {
-                        Label(resume != nil ? "Continuă" : "Redă", systemImage: "play.fill")
+                        Label(resume != nil ? L("Continuă", "Resume") : L("Redă", "Play"), systemImage: "play.fill")
                     }.buttonStyle(PrimaryButtonStyle())
                     NavigationLink { TitleDetailView(title: title) } label: {
-                        Label("Detalii", systemImage: "info.circle")
+                        Label(L("Detalii", "Details"), systemImage: "info.circle")
                     }.buttonStyle(SecondaryButtonStyle())
                 }
                 if let r = resume {
@@ -374,7 +375,7 @@ struct TitleDetailView: View {
         guard !marking.contains(e.id) else { return }
         marking.insert(e.id); markError = nil
         Task {
-            do { try await model.mark(e, event) } catch { markError = "Nu s-a salvat pe stick: \(Redact.redact(error.localizedDescription))" }
+            do { try await model.mark(e, event) } catch { markError = L("Nu s-a salvat pe stick: \(Redact.redact(error.localizedDescription))", "Not saved on the stick: \(Redact.redact(error.localizedDescription))") }
             marking.remove(e.id)
         }
     }
@@ -383,14 +384,14 @@ struct TitleDetailView: View {
     /// Main action: resume, next episode, or play from the first entry.
     var primary: (entry: Entry, label: String, icon: String) {
         if let l = last, (l.1["watched"] as? Bool) != true, ProgressRules.int64(l.1["positionMs"]) > 5000 {
-            let lbl = title.kind == "movie" ? "Continuă" : "Continuă \(Library.episodeLabel(l.0))"
+            let lbl = title.kind == "movie" ? L("Continuă", "Resume") : L("Continuă \(Library.episodeLabel(l.0))", "Resume \(Library.episodeLabel(l.0))")
             return (l.0, lbl, "play.fill")
         }
         if let l = last, title.kind != "movie", let nx = model.library.nextEpisode(after: l.0.id) {
-            return (nx, "Redă \(Library.episodeLabel(nx))", "play.fill")
+            return (nx, L("Redă \(Library.episodeLabel(nx))", "Play \(Library.episodeLabel(nx))"), "play.fill")
         }
         let first = title.entries.first!
-        return (first, title.kind == "movie" ? "Redă" : "Redă \(Library.episodeLabel(first))", "play.fill")
+        return (first, title.kind == "movie" ? L("Redă", "Play") : L("Redă \(Library.episodeLabel(first))", "Play \(Library.episodeLabel(first))"), "play.fill")
     }
 
     var body: some View {
@@ -414,18 +415,18 @@ struct TitleDetailView: View {
                         Label(p.label, systemImage: p.icon).frame(maxWidth: .infinity)
                     }.buttonStyle(PrimaryButtonStyle(fullWidth: true))
                     NavigationLink { PlayerView(entry: p.entry, fromStart: true) } label: {
-                        Label("De la început", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
+                        Label(L("De la început", "From the beginning"), systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
                     }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
                     let hideable = inRow
                     if title.kind == "movie" || hideable != nil {
                         HStack(spacing: 22) {
                             if title.kind == "movie", let e = title.entries.first {
                                 let w = isWatched(e)
-                                Button { toggle(e) } label: { Label(w ? "Marchează ca nevăzut" : "Marchează ca văzut", systemImage: w ? "checkmark.circle.fill" : "checkmark.circle") }
+                                Button { toggle(e) } label: { Label(w ? L("Marchează ca nevăzut", "Mark as unwatched") : L("Marchează ca văzut", "Mark as watched"), systemImage: w ? "checkmark.circle.fill" : "checkmark.circle") }
                                     .disabled(marking.contains(e.id))
                             }
                             if let h = hideable {
-                                Button { mark(h, "hide") } label: { Label("Scoate din Continuă", systemImage: "eye.slash") }
+                                Button { mark(h, "hide") } label: { Label(L("Scoate din Continuă", "Remove from Continue watching"), systemImage: "eye.slash") }
                                     .disabled(marking.contains(h.id))
                             }
                         }
@@ -442,7 +443,7 @@ struct TitleDetailView: View {
                                 HStack(spacing: 8) {
                                     ForEach(keys, id: \.self) { k in
                                         Button { withAnimation(.easeInOut(duration: 0.2)) { season = k } } label: {
-                                            Text(k == 0 ? "Extra" : "Sezonul \(k)").font(.subheadline.weight(.semibold))
+                                            Text(k == 0 ? "Extra" : L("Sezonul \(k)", "Season \(k)")).font(.subheadline.weight(.semibold))
                                                 .padding(.horizontal, 14).padding(.vertical, 8)
                                                 .foregroundStyle(season == k ? .black : .white)
                                                 .background(season == k ? Color.white : Color.white.opacity(0.12), in: Capsule())
@@ -474,7 +475,7 @@ struct TitleDetailView: View {
                     Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 34, height: 34).background(.black.opacity(0.45), in: Circle())
                 }
-                .accessibilityLabel("Corectează titlul")
+                .accessibilityLabel(L("Corectează titlul", "Fix title"))
             }
         }
         .onAppear {
@@ -487,7 +488,7 @@ struct TitleDetailView: View {
     /// Episode count (series), then up to three genres.
     func infoRest(_ m: TitleMeta?) -> [String] {
         var rest = [String]()
-        if title.kind != "movie" { rest.append("\(title.entries.count) episoade") }
+        if title.kind != "movie" { rest.append(L("\(title.entries.count) episoade", "\(title.entries.count) episodes")) }
         rest.append(contentsOf: (m?.genres ?? []).prefix(3))
         return rest
     }
@@ -512,11 +513,11 @@ struct TitleDetailView: View {
                         .frame(width: 150, height: 84)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes?.first.map { "Episodul \($0)" } ?? e.parsed.absolute.map { "Episodul \($0)" } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes?.first.map { L("Episodul \($0)", "Episode \($0)") } ?? e.parsed.absolute.map { L("Episodul \($0)", "Episode \($0)") } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
                             HStack(spacing: 6) {
                                 Text(Library.episodeLabel(e))
                                 if let rt = ep?.runtime { Text("· \(rt) min") }
-                                if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { Text("· oprit la \(formatClock(ProgressRules.int64(r["positionMs"])))") }
+                                if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { Text(L("· oprit la \(formatClock(ProgressRules.int64(r["positionMs"])))", "· stopped at \(formatClock(ProgressRules.int64(r["positionMs"])))")) }
                             }.font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
@@ -525,8 +526,8 @@ struct TitleDetailView: View {
                 }
                 .buttonStyle(CardButtonStyle())
                 .contextMenu {
-                    Button { toggle(e) } label: { Label(watched ? "Marchează ca nevăzut" : "Marchează ca văzut", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle") }
-                    Button { correcting = e } label: { Label("Corectează", systemImage: "pencil") }
+                    Button { toggle(e) } label: { Label(watched ? L("Marchează ca nevăzut", "Mark as unwatched") : L("Marchează ca văzut", "Mark as watched"), systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle") }
+                    Button { correcting = e } label: { Label(L("Corectează", "Fix"), systemImage: "pencil") }
                 }
                 // the round mark, as on the TV: green once seen, a tap marks it seen or not seen
                 Button { toggle(e) } label: {
@@ -539,7 +540,7 @@ struct TitleDetailView: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(watched ? "Marchează ca nevăzut" : "Marchează ca văzut")
+                .accessibilityLabel(watched ? L("Marchează ca nevăzut", "Mark as unwatched") : L("Marchează ca văzut", "Mark as watched"))
             }
             if let o = ep?.overview { Text(o).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
         }
@@ -563,18 +564,18 @@ struct CorrectionView: View {
         NavigationStack {
             Form {
                 Text(entry.fileName).font(.footnote)
-                Picker("Tip", selection: $kind) { Text("Film").tag("movie"); Text("Serial").tag("show"); Text("Anime").tag("anime") }.pickerStyle(.segmented)
-                TextField("Titlu", text: $title)
-                TextField("An", text: $year).keyboardType(.numberPad)
-                TextField("Sezon", text: $season).keyboardType(.numberPad)
-                TextField("Episod(e), ex. 3 sau 3-4", text: $episodes)
-                TextField("Episod absolut (anime)", text: $absolute).keyboardType(.numberPad)
-                Text("Corecția se salvează în folderul partajat și apare pe toate dispozitivele.").font(.footnote).foregroundStyle(.secondary)
+                Picker(L("Tip", "Type"), selection: $kind) { Text(L("Film", "Movie")).tag("movie"); Text(L("Serial", "Show")).tag("show"); Text("Anime").tag("anime") }.pickerStyle(.segmented)
+                TextField(L("Titlu", "Title"), text: $title)
+                TextField(L("An", "Year"), text: $year).keyboardType(.numberPad)
+                TextField(L("Sezon", "Season"), text: $season).keyboardType(.numberPad)
+                TextField(L("Episod(e), ex. 3 sau 3-4", "Episode(s), e.g. 3 or 3-4"), text: $episodes)
+                TextField(L("Episod absolut (anime)", "Absolute episode (anime)"), text: $absolute).keyboardType(.numberPad)
+                Text(L("Corecția se salvează în folderul partajat și apare pe toate dispozitivele.", "The fix is saved in the shared folder and shows on every device.")).font(.footnote).foregroundStyle(.secondary)
             }
-            .navigationTitle("Corectează")
+            .navigationTitle(L("Corectează", "Fix"))
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Salvează") { save() } }
-                ToolbarItem(placement: .cancellationAction) { Button("Renunță") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L("Salvează", "Save")) { save() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L("Renunță", "Cancel")) { dismiss() } }
             }
             .onAppear {
                 kind = entry.kind; title = entry.parsed.title; year = entry.parsed.year.map(String.init) ?? ""; season = entry.parsed.season.map(String.init) ?? ""
@@ -628,17 +629,17 @@ final class HomeRows {
         }
     }
     static func rows(_ all: [Title], kind: (Title) -> String) -> [Row] {
-        let ro = Locale(identifier: "ro")
+        let ro = Locale(identifier: AppLanguage.code)
         var shows = [Title](), anime = [Title](), movies = [Title]()
         for t in all.sorted(by: { $0.title.compare($1.title, locale: ro) == .orderedAscending }) {
             switch kind(t) { case "movie": movies.append(t); case "anime": anime.append(t); default: shows.append(t) }
         }
         let recent = all.map { (t: $0, n: newest($0)) }.sorted { $0.n > $1.n }.prefix(15).map { $0.t }
         var out = [Row]()
-        if all.count > 6 { out.append(Row(id: "recent", name: "Adăugate recent", titles: recent)) }
-        if !shows.isEmpty { out.append(Row(id: "shows", name: "Seriale", titles: shows)) }
+        if all.count > 6 { out.append(Row(id: "recent", name: L("Adăugate recent", "Recently added"), titles: recent)) }
+        if !shows.isEmpty { out.append(Row(id: "shows", name: L("Seriale", "TV shows"), titles: shows)) }
         if !anime.isEmpty { out.append(Row(id: "anime", name: "Anime", titles: anime)) }
-        if !movies.isEmpty { out.append(Row(id: "movies", name: "Filme", titles: movies)) }
+        if !movies.isEmpty { out.append(Row(id: "movies", name: L("Filme", "Movies"), titles: movies)) }
         return out
     }
     static func newest(_ t: Title) -> Int64 { t.entries.compactMap { $0.file.mtime }.max() ?? 0 }

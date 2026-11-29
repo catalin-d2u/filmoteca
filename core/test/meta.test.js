@@ -181,3 +181,10 @@ test('subtitles: English when there is no Romanian; the choice is shared per pro
   assert.strictEqual(S.rememberedChoice({ sub: 'en', at: 1 }), 'en');
   assert.strictEqual(S.rememberedChoice('off'), null); assert.strictEqual(S.rememberedChoice(null), null);
 });
+
+test('attribution: Romanian by default, English when the app is in English', function () {
+  assert.strictEqual(M.attribution({ source: 'tvmaze' }), 'Imagini și descrieri: TVmaze (CC BY-SA 4.0)');
+  assert.strictEqual(M.attribution({ source: 'tvmaze' }, 'en'), 'Pictures and descriptions: TVmaze (CC BY-SA 4.0)');
+  assert.strictEqual(M.attribution({ source: 'itunes' }, 'en'), 'Picture and description: Apple iTunes');
+  assert.strictEqual(M.attribution(null, 'en'), '');
+});

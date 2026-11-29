@@ -122,7 +122,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
-        guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = "Neconectat"; return }
+        guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = L("Neconectat", "Not connected"); return }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         subPref = localPref("hh.subPref.\(pid).\(e.titleKey)")
         if let c = try? Subtitles.prefCollection(pid), let r = try? await store.get(c, Subtitles.prefKey(e.titleKey)) { subPref = Self.newerPref(subPref, r) }
@@ -131,15 +131,15 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         session = s
         let key = pid + "|" + e.id
         s?.persistQueue = { [weak m] l, obs in Task { @MainActor in m?.persistPending(key, l, obs) } }
-        s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = st.superseded ? "Progres mai nou de pe alt dispozitiv păstrat" : st.error != nil ? "Se așteaptă sincronizarea…" : st.waitingToSync ? "Se salvează…" : "✓ Salvat" } }
+        s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = st.superseded ? L("Progres mai nou de pe alt dispozitiv păstrat", "Kept newer progress from another device") : st.error != nil ? L("Se așteaptă sincronizarea…", "Waiting to sync…") : st.waitingToSync ? L("Se salvează…", "Saving…") : "✓ Salvat" } }
         var resume: Int64 = 0
-        do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = "Folderul partajat nu răspunde – se continuă local"; resume = ProgressRules.resumePoint(m.progress[e.id]) }
+        do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = L("Folderul partajat nu răspunde – se continuă local", "The shared folder is not answering – carrying on locally"); resume = ProgressRules.resumePoint(m.progress[e.id]) }
         guard gen == generation, !closing else { return }
         if fromStart { resume = 0; if (m.progress[e.id].map { ProgressRules.int64($0["positionMs"]) } ?? 0) > 0 { _ = try? await s?.startOver() } }
         guard gen == generation, !closing else { return }
         targetMs = resume
         guard let pb = try? adapter.playback(e.file.smbPath ?? e.file.path, user: m.share.username, password: m.password, domain: m.share.domain) else {
-            syncText = "Adresa fișierului nu e bună"; return
+            syncText = L("Adresa fișierului nu e bună", "The file address is not valid"); return
         }
         mediaURL = pb.0; mediaOpts = pb.1
         if playerScale != subScale { retire(player); install(Self.makePlayer(scale: subScale), scale: subScale) }
@@ -166,7 +166,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             let utf8 = Subtitles.utf8ForPlayer(raw, format: t.format, lang: t.lang)
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subs-\(e.id)", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let label = t.label.isEmpty ? "Extern \(i + 1)" : t.label
+            let label = t.lang == nil && t.label.isEmpty ? L("Extern \(i + 1)", "External \(i + 1)") : Subtitles.label(t.lang, t.flags, t.format, english: AppLanguage.isEnglish)
             let tmp = dir.appendingPathComponent("\(label.replacingOccurrences(of: "/", with: "-")).\(t.format)")
             try? utf8.data.write(to: tmp)
             sidecarFiles.append(tmp)
@@ -206,7 +206,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
                 reopen(at: timeMs, playing: !inBackground)
                 return
             }
-            syncText = "Redarea a eșuat"
+            syncText = L("Redarea a eșuat", "Playback failed")
         default: break
         }
     }
@@ -228,7 +228,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let a = zip(player.audioTrackIndexes as? [NSNumber] ?? [], player.audioTrackNames as? [String] ?? []).map { Track(id: $0.int32Value, name: $1) }
         audioTracks = a.filter { $0.id >= 0 }   // VLC lists "Disable" as -1; muting is not a track choice here
         subtitleTracks = zip(player.videoSubTitlesIndexes as? [NSNumber] ?? [], player.videoSubTitlesNames as? [String] ?? [])
-            .map { Track(id: $0.int32Value, name: $0.int32Value < 0 ? "Dezactivate" : Self.prettyTrack($1)) }
+            .map { Track(id: $0.int32Value, name: $0.int32Value < 0 ? L("Dezactivate", "Off") : Self.prettyTrack($1)) }
         currentAudio = player.currentAudioTrackIndex; currentSub = player.currentVideoSubTitleIndex
         if restoreSub != nil || restoreAudio != nil { restoreChoices() } else { applyDefaultSubtitle() }
     }
@@ -610,7 +610,7 @@ struct PlayerView: View {
                     demoSkip = false
                     pc.skipIntro()
                 } label: {
-                    Label("Sari peste intro", systemImage: "forward.fill")
+                    Label(L("Sari peste intro", "Skip intro"), systemImage: "forward.fill")
                         .font(.headline).foregroundStyle(.black)
                         .padding(.horizontal, 20).padding(.vertical, 13)
                         .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -678,17 +678,17 @@ struct PlayerView: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .top) {
-                            Text("EPISODUL URMĂTOR").font(.caption.weight(.heavy)).tracking(1).foregroundStyle(Theme.accent)
+                            Text(L("EPISODUL URMĂTOR", "NEXT EPISODE")).font(.caption.weight(.heavy)).tracking(1).foregroundStyle(Theme.accent)
                             Spacer()
                             Button { upNextDismissed = true; cancelUpNext() } label: {
                                 Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
                                     .frame(width: 26, height: 26).background(.white.opacity(0.15), in: Circle())
                             }
-                            .accessibilityLabel("Închide")
+                            .accessibilityLabel(L("Închide", "Close"))
                         }
                         Text(label).font(.headline).lineLimit(2)
                         Button { goNext(nx, auto: false) } label: {
-                            Label("Redă acum", systemImage: "play.fill")
+                            Label(L("Redă acum", "Play now"), systemImage: "play.fill")
                                 .font(.headline).foregroundStyle(.black)
                                 .frame(maxWidth: .infinity).padding(.vertical, 11)
                                 .background(alignment: .leading) {
@@ -699,7 +699,7 @@ struct PlayerView: View {
                         }
                         .buttonStyle(CardButtonStyle())
                         if upNextAuto, let left = upNextLeft {
-                            Text("Începe în \(left) s").font(.caption).foregroundStyle(.white.opacity(0.75))
+                            Text(L("Începe în \(left) s", "Starts in \(left) s")).font(.caption).foregroundStyle(.white.opacity(0.75))
                         }
                     }
                     .padding(14)
@@ -792,13 +792,13 @@ struct PlayerView: View {
                 Text("−" + formatClock(max(0, pc.lengthMs - Int64(shown)))).font(.caption.monospacedDigit())
             }
             HStack(spacing: 10) {
-                pill("captions.bubble.fill", "Audio și subtitrări") {
+                pill("captions.bubble.fill", L("Audio și subtitrări", "Audio and subtitles")) {
                     pc.refreshTracks(); hideTask?.cancel()
                     withAnimation(.easeInOut(duration: 0.2)) { showTracks = true }
                 }
-                pill("arrow.counterclockwise", "De la început") { pc.startOver(); scheduleHide() }
+                pill("arrow.counterclockwise", L("De la început", "From the beginning")) { pc.startOver(); scheduleHide() }
                 Spacer(minLength: 0)
-                if let nx = next { pill("forward.end.fill", Theme.isPhone ? "Următorul" : "Episodul următor") { playNext(nx) } }
+                if let nx = next { pill("forward.end.fill", Theme.isPhone ? L("Următorul", "Next") : L("Episodul următor", "Next episode")) { playNext(nx) } }
             }
         }
     }
@@ -846,7 +846,7 @@ struct TrackPanel: View {
             Color.black.opacity(0.6).ignoresSafeArea().onTapGesture(perform: close)
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("Audio și subtitrări").font(.title3.bold())
+                    Text(L("Audio și subtitrări", "Audio and subtitles")).font(.title3.bold())
                     Spacer()
                     Button(action: close) {
                         Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
@@ -874,22 +874,22 @@ struct TrackPanel: View {
         }
     }
     var audioColumn: some View {
-        column("Audio", icon: "speaker.wave.2.fill", tracks: pc.audioTracks, selected: pc.currentAudio, empty: "O singură pistă audio") { pc.setAudio($0) }
+        column("Audio", icon: "speaker.wave.2.fill", tracks: pc.audioTracks, selected: pc.currentAudio, empty: L("O singură pistă audio", "Only one audio track")) { pc.setAudio($0) }
     }
     var subtitleColumn: some View {
-        column("Subtitrări", icon: "captions.bubble.fill", tracks: pc.subtitleTracks, selected: pc.currentSub, empty: "Nicio subtitrare găsită") { pc.setSubtitle($0) }
+        column(L("Subtitrări", "Subtitles"), icon: "captions.bubble.fill", tracks: pc.subtitleTracks, selected: pc.currentSub, empty: L("Nicio subtitrare găsită", "No subtitles found")) { pc.setSubtitle($0) }
     }
     var delayText: String {
-        let s = String(format: "%.1f", Double(pc.subDelayMs) / 1000).replacingOccurrences(of: ".", with: ",").replacingOccurrences(of: "-", with: "−")
+        let s = String(format: "%.1f", Double(pc.subDelayMs) / 1000).replacingOccurrences(of: ".", with: AppLanguage.isEnglish ? "." : ",").replacingOccurrences(of: "-", with: "−")
         return (pc.subDelayMs > 0 ? "+" : "") + s + " s"
     }
     var adjustments: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Reglaje subtitrare", systemImage: "slider.horizontal.3").font(.subheadline.weight(.bold)).foregroundStyle(Theme.accent)
-            stepper("Mărime", icon: "textformat.size", value: "\(Int((pc.subScale * 100).rounded()))%", minus: "A−", plus: "A+",
+            Label(L("Reglaje subtitrare", "Subtitle settings"), systemImage: "slider.horizontal.3").font(.subheadline.weight(.bold)).foregroundStyle(Theme.accent)
+            stepper(L("Mărime", "Size"), icon: "textformat.size", value: "\(Int((pc.subScale * 100).rounded()))%", minus: "A−", plus: "A+",
                     canMinus: pc.subScale > PlayerController.sizes.first!, canPlus: pc.subScale < PlayerController.sizes.last!) { pc.changeSize($0) }
-            stepper("Decalaj", icon: "clock", value: delayText, minus: "−0,5", plus: "+0,5", canMinus: pc.subDelayMs > -60_000, canPlus: pc.subDelayMs < 60_000) { pc.changeDelay($0) }
-            Text(pc.applyingSize ? "Se aplică noua mărime…" : "+ înseamnă că subtitrarea apare mai târziu, − mai devreme. Decalajul se ține minte pentru acest serial. Subtitrările cu stil (ASS) își păstrează mărimea lor.")
+            stepper(L("Decalaj", "Delay"), icon: "clock", value: delayText, minus: L("−0,5", "−0.5"), plus: L("+0,5", "+0.5"), canMinus: pc.subDelayMs > -60_000, canPlus: pc.subDelayMs < 60_000) { pc.changeDelay($0) }
+            Text(pc.applyingSize ? L("Se aplică noua mărime…", "Applying the new size…") : L("+ înseamnă că subtitrarea apare mai târziu, − mai devreme. Decalajul se ține minte pentru acest serial. Subtitrările cu stil (ASS) își păstrează mărimea lor.", "+ means the subtitles appear later, − earlier. The delay is remembered for this show. Styled (ASS) subtitles keep their own size."))
                 .font(.caption).foregroundStyle(pc.applyingSize ? Theme.accent : .secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -14,20 +14,21 @@ public enum Signing {
     }
 
     /// "Aplicația expiră mâine la 14:20. …" during the last 24 hours before `expiry`; nil before that or once it passed.
-    public static func notice(expiry: Date?, now: Date, timeZone: TimeZone = .current) -> String? {
+    public static func notice(expiry: Date?, now: Date, timeZone: TimeZone = .current, english: Bool = false) -> String? {
         guard let expiry, expiry > now, expiry.timeIntervalSince(now) <= 24 * 3600 else { return nil }
         var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
-        let day = cal.isDate(expiry, inSameDayAs: now) ? "azi" : "mâine"
+        let today = cal.isDate(expiry, inSameDayAs: now)
         let c = cal.dateComponents([.hour, .minute], from: expiry)
         let time = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
-        return "Aplicația expiră \(day) la \(time). Reînnoiește-o cu Sideloadly de pe laptop, ca să pornească și după."
+        if english { return "The app expires \(today ? "today" : "tomorrow") at \(time). Renew it with Sideloadly from the laptop so it keeps starting." }
+        return "Aplicația expiră \(today ? "azi" : "mâine") la \(time). Reînnoiește-o cu Sideloadly de pe laptop, ca să pornească și după."
     }
 
-    /// "1 dec. 2026, 14:20" for Diagnostic.
-    public static func dateText(_ d: Date, timeZone: TimeZone = .current) -> String {
+    /// "1 dec. 2026, 14:20" for Diagnostic (English: "1 Dec 2026, 14:20").
+    public static func dateText(_ d: Date, timeZone: TimeZone = .current, english: Bool = false) -> String {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
         let c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: d)
-        let months = ["ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sept.", "oct.", "nov.", "dec."]
+        let months = english ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] : ["ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sept.", "oct.", "nov.", "dec."]
         return String(format: "%d %@ %d, %02d:%02d", c.day ?? 0, months[max(0, min(11, (c.month ?? 1) - 1))], c.year ?? 0, c.hour ?? 0, c.minute ?? 0)
     }
 }

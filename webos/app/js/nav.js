@@ -80,7 +80,8 @@
       var r = box.getBoundingClientRect(), s = sc.getBoundingClientRect(), cur = scrolled(sc, 'y');
       // position inside the content (a page that slides moves its own box with it; a list that scrolls does not)
       var base = slider(sc) ? 0 : sc.scrollTop, y0 = r.top - s.top + base, y1 = r.bottom - s.top + base;
-      if (y0 - cur < top) scrollTo(sc, 'y', y0 - top, instant);
+      if (box.hasAttribute('data-snap')) { if (Math.abs(y0 - top - cur) > 1) scrollTo(sc, 'y', y0 - top, instant); }   // always that far from the top
+      else if (y0 - cur < top) scrollTo(sc, 'y', y0 - top, instant);
       else if (y1 - cur > sc.clientHeight - bottom) scrollTo(sc, 'y', y1 - sc.clientHeight + bottom, instant);
     }
   }
@@ -103,6 +104,9 @@
       if (el.hasAttribute('data-edge') && !current.hasAttribute('data-edge')) score += 1e6;   // a menu at the edge: only when nothing else is that way
       if (score < bestScore) { bestScore = score; best = el; }
     });
+    // a group entered from outside starts on its chosen item ("Descoperă": the category shown), not on the nearest one
+    var group = best && best.closest('[data-entry]');
+    if (group && !group.contains(current)) best = group.querySelector('[data-f][data-first]') || best;
     if (best) setFocus(best);
     else if (handlers.edge) handlers.edge(dir, current);
   }
@@ -119,7 +123,8 @@
     e.preventDefault();
   });
   // Pointer clicks (Magic Remote) move the focus; clicks made by the OK key (detail 0) must not, or a panel opened by OK loses its focus.
-  document.addEventListener('click', function (e) { if (!e.detail) return; var el = e.target.closest('[data-f]'); if (el && el !== current) setFocus(el, { silent: true, noScroll: true }); });
+  // Only within the layer that has the remote, and not an item the click just took away (a panel closed by it).
+  document.addEventListener('click', function (e) { if (!e.detail) return; var el = e.target.closest('[data-f]'); if (el && el !== current && rootEl().contains(el)) setFocus(el, { silent: true, noScroll: true }); });
   // ---------- Magic Remote pointer ----------
   // While the pointer is in use (body.pointer), what is under it is highlighted, the wheel moves the page, and rows get
   // arrows at their ends (see ui.js). Any key on the remote goes back to the usual focus navigation.

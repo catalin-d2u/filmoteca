@@ -41,6 +41,7 @@ struct RootView: View {
             }
             .overlay(alignment: .bottom) { if let e = error { Text(e).font(.footnote).padding(10).background(.red.opacity(0.8), in: Capsule()).padding() } }
         }
+        .id(model.language)   // a new language draws every screen again
         .task { await boot() }
         .onChange(of: phase) { _, p in
             if p == .background { wasInBackground = true }
@@ -68,25 +69,28 @@ struct SetupView: View {
     @State var test = ""
     var body: some View {
         Form {
-            Section("Folder partajat pe router (SMB)") {
-                TextField("Adresa routerului, ex. 192.168.0.1", text: $host).keyboardType(.URL).textInputAutocapitalization(.never)
-                TextField("Nume partajare / volum, ex. sda1", text: $share).textInputAutocapitalization(.never)
-                TextField("Subfolder (opțional)", text: $root).textInputAutocapitalization(.never)
-                TextField("Utilizator", text: $user).textInputAutocapitalization(.never)
-                SecureField("Parolă (se păstrează în Keychain)", text: $pass)
-            }
-            Section("Server media DLNA (opțional pe iPhone/iPad)") {
-                TextField("URL descriere, ex. http://192.168.0.1:8200/rootDesc.xml", text: $dlna).keyboardType(.URL).textInputAutocapitalization(.never)
-                Text("Dacă îl lași gol, aplicația preia adresa salvată de televizor în folderul partajat.").font(.footnote).foregroundStyle(.secondary)
-            }
-            Section("Acest dispozitiv") { TextField("Nume, ex. iPad sufragerie", text: $label) }
             Section {
-                Button("Testează conexiunea") { Task { await apply(); do { try await model.connect(); test = "✓ Conectat" } catch { test = Redact.redact(error.localizedDescription) } } }
+                Picker(L("Limba aplicației", "App language"), selection: $model.language) { Text("Română").tag("ro"); Text("English").tag("en") }.pickerStyle(.segmented)
+            } header: { Text(L("Limba aplicației", "App language")) } footer: { Text(L("Doar pe acest dispozitiv. Subtitrările își păstrează alegerea separată.", "Only on this device. Subtitles keep their own choice.")) }
+            Section(L("Folder partajat pe router (SMB)", "Shared folder on the router (SMB)")) {
+                TextField(L("Adresa routerului, ex. 192.168.0.1", "Router address, e.g. 192.168.0.1"), text: $host).keyboardType(.URL).textInputAutocapitalization(.never)
+                TextField(L("Nume partajare / volum, ex. sda1", "Share / volume name, e.g. sda1"), text: $share).textInputAutocapitalization(.never)
+                TextField(L("Subfolder (opțional)", "Subfolder (optional)"), text: $root).textInputAutocapitalization(.never)
+                TextField(L("Utilizator", "User name"), text: $user).textInputAutocapitalization(.never)
+                SecureField(L("Parolă (se păstrează în Keychain)", "Password (kept in the Keychain)"), text: $pass)
+            }
+            Section(L("Server media DLNA (opțional pe iPhone/iPad)", "DLNA media server (optional on iPhone/iPad)")) {
+                TextField(L("URL descriere, ex. http://192.168.0.1:8200/rootDesc.xml", "Description URL, e.g. http://192.168.0.1:8200/rootDesc.xml"), text: $dlna).keyboardType(.URL).textInputAutocapitalization(.never)
+                Text(L("Dacă îl lași gol, aplicația preia adresa salvată de televizor în folderul partajat.", "If you leave it empty, the app takes the address the TV saved in the shared folder.")).font(.footnote).foregroundStyle(.secondary)
+            }
+            Section(L("Acest dispozitiv", "This device")) { TextField(L("Nume, ex. iPad sufragerie", "Name, e.g. living room iPad"), text: $label) }
+            Section {
+                Button(L("Testează conexiunea", "Test the connection")) { Task { await apply(); do { try await model.connect(); test = L("✓ Conectat", "✓ Connected") } catch { test = Redact.redact(error.localizedDescription) } } }
                 if !test.isEmpty { Text(test).font(.footnote) }
-                Button("Salvează") { Task { await apply(); onDone() } }.bold()
+                Button(L("Salvează", "Save")) { Task { await apply(); onDone() } }.bold()
             }
         }
-        .navigationTitle("Configurare")
+        .navigationTitle(L("Configurare", "Settings"))
         .onAppear { host = model.share.host; share = model.share.share; root = model.share.root; user = model.share.username; pass = model.password; dlna = model.dlnaLocation; label = model.deviceLabel }
     }
     func apply() async {
