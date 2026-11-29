@@ -154,7 +154,11 @@ var tmdbServer = http.createServer(function (req, res) {
   if ((m = /^\/(movie|tv)\/(\d+)$/.exec(p))) { var x = byId(m[1], +m[2]); return x ? send(200, details(m[1], x, q.get('language'), q.get('append_to_response'))) : send(404, { status_code: 34 }); }
   var en = q.get('language') === 'en-US';
   if (p === '/watch/providers/movie') return send(200, { results: SERVICES });
-  if ((m = /^\/discover\/(movie|tv)$/.exec(p))) return send(200, { page: 1, results: discover(m[1], q) });
+  if ((m = /^\/discover\/(movie|tv)$/.exec(p))) {   // "Încarcă mai multe": page 2 has other titles (made from the same, ids moved), page 3 none
+    var pg = +(q.get('page') || 1), list = discover(m[1], q);
+    if (pg === 2) list = list.map(function (x) { var y = Object.assign({}, x, { id: x.id + 500000 }); if (y.title) y.title += ' II'; if (y.name) y.name += ' II'; return y; });
+    return send(200, { page: pg, results: pg > 2 ? [] : list });
+  }
   if ((m = /^\/trending\/(movie|tv)\/week$/.exec(p))) return send(200, { results: (m[1] === 'movie' ? MOVIES : SHOWS).slice(0, 8).map(function (x) { return result(x, en); }) });
   if ((m = /^\/(movie|tv)\/top_rated$/.exec(p))) return send(200, { results: (m[1] === 'movie' ? MOVIES : SHOWS).slice(4, 12).map(function (x) { return result(x, en); }) });
   if (p === '/movie/now_playing') return send(200, { results: [577922, 137113].map(function (id) { return result(byId('movie', id), en); }) });
@@ -242,6 +246,35 @@ var META = {
   var url = 'http://127.0.0.1:' + dev.address().port + '/';
   var browser = await chromium.launch();
   var page = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage();
+  // "Descoperă" shows one list at a time (tabs under the cover, 2026-11-29): these look through every tab, and put back
+  // the tab and the focus as they were
+  await page.addInitScript(function () {
+    function tabs() { return Array.prototype.map.call(document.querySelectorAll('#dc-body [data-tab]'), function (t) { return t.getAttribute('data-tab'); }); }
+    function pick(n) { var t = document.querySelector('#dc-body [data-tab="' + n + '"]'); if (t) t.click(); }
+    function each(fn) {
+      var names = tabs(), sel = document.querySelector('#dc-body .dtab.sel'), was = sel && sel.getAttribute('data-tab'), cur = Nav.current(), out;
+      if (!names.length) return fn();
+      for (var i = 0; i < names.length && out === undefined; i++) { pick(names[i]); out = fn(names[i]); }
+      return out;
+    }
+    window.__discAll = function () {
+      var names = tabs(), sel = document.querySelector('#dc-body .dtab.sel'), was = sel && sel.getAttribute('data-tab'), cur = Nav.current(), out = [];
+      if (!names.length) return Array.prototype.slice.call(document.querySelectorAll('.disc .card.rec'));
+      names.forEach(function (n) { pick(n); Array.prototype.forEach.call(document.querySelectorAll('.disc .card.rec'), function (c) { out.push(c.cloneNode(true)); }); });
+      if (was) pick(was); if (cur && document.body.contains(cur)) Nav.focus(cur, { noScroll: true });
+      return out;
+    };
+    window.__discRows = function () {   // {list name: the names on its cards}
+      var out = {}, sel = document.querySelector('#dc-body .dtab.sel'), was = sel && sel.getAttribute('data-tab'), cur = Nav.current();
+      tabs().forEach(function (n) { pick(n); out[document.querySelector('#dc-body .dtab.sel').textContent] = Array.prototype.map.call(document.querySelectorAll('.disc .dgrid .card .cap'), function (e) { return e.textContent; }); });
+      if (was) pick(was); if (cur && document.body.contains(cur)) Nav.focus(cur, { noScroll: true });
+      return out;
+    };
+    window.__discShow = function (id) {   // the tab that has this title, and its card
+      var q = '.disc .card[data-rec="' + id + '"]';
+      return document.querySelector(q) || each(function () { return document.querySelector(q) || undefined; }) || null;
+    };
+  });
   var errors = [];
   page.on('pageerror', function (e) { errors.push(e.message); console.log('PAGE ERROR', e.message); });
   if (process.env.HH_DEBUG) page.on('console', function (m) { console.log('console:', m.text()); });
@@ -440,8 +473,8 @@ var META = {
   await sleep(1500);
   var disc = await page.evaluate(function () {
     function caps(sel) { return Array.prototype.map.call(document.querySelectorAll(sel), function (e) { return e.textContent; }); }
-    var cardsOf = {}; Array.prototype.forEach.call(document.querySelectorAll('.disc .card.rec'), function (c) { cardsOf[c.querySelector('.cap').textContent] = { prov: (c.querySelector('.prov') || {}).textContent || '', stick: !!c.querySelector('.onstick'), sub: c.querySelector('.cap2').textContent }; });
-    return { rows: caps('.disc .rowname'), focus: Nav.current() && Nav.current().getAttribute('data-chip'), chips: caps('.dchip'), cards: cardsOf, src: (document.querySelector('#dc-hero .src') || {}).textContent || '', blurb: (document.querySelector('#dc-hero .blurb') || {}).textContent || '' };
+    var cardsOf = {}; __discAll().forEach(function (c) { cardsOf[c.querySelector('.cap').textContent] = { prov: (c.querySelector('.prov') || {}).textContent || '', stick: !!c.querySelector('.onstick'), sub: c.querySelector('.cap2').textContent }; });
+    return { rows: caps('.disc .dtab'), focus: Nav.current() && Nav.current().getAttribute('data-chip'), chips: caps('.dchips .dchip'), cards: cardsOf, src: (document.querySelector('#dc-hero .src') || {}).textContent || '', blurb: (document.querySelector('#dc-hero .blurb') || {}).textContent || '' };
   });
   var asked = tmdbLog.length - b0;
   console.log('   rows: ' + disc.rows.join(' | ') + '; ' + asked + ' requests; hero: ' + disc.src);
@@ -455,9 +488,9 @@ var META = {
   // one service: the "new" answers are reused, only "Populare acum pe Netflix" is asked
   var b1 = tmdbLog.length;
   await key('ArrowRight', 1, 1400);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Netflix/.test(r.textContent); }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && /Netflix/.test(r.textContent); }, null, { timeout: 15000 });
   await sleep(500);
-  var nf = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .rowname'), function (e) { return e.textContent; }), sel: document.querySelector('.dchip.sel').textContent }; });
+  var nf = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .dtab'), function (e) { return e.textContent; }), sel: document.querySelector('.dchip.sel').textContent }; });
   var nfAsked = tmdbLog.slice(b1).filter(function (x) { return /^\/discover/.test(x); }).length;
   var nfCalls = tmdbUrls.filter(function (u) { return /with_watch_providers=8(&|$)/.test(u); });
   check(nf.rows.join('|') === 'Nou pe Netflix (SUA)|Populare acum pe Netflix (SUA)' && nf.sel === 'Netflix' && nfAsked === 2 && nfCalls.length >= 4 && nfCalls.every(function (u) { return /watch_region=US/.test(u); }),
@@ -467,9 +500,9 @@ var META = {
   var bA = tmdbUrls.length;
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="at"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Apple TV\+/.test(r.textContent); }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && /Apple TV\+/.test(r.textContent); }, null, { timeout: 15000 });
   await sleep(500);
-  var ap = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .rowname'), function (e) { return e.textContent; }), cards: Array.prototype.map.call(document.querySelectorAll('.disc .card.rec .cap'), function (e) { return e.textContent; }), src: (document.querySelector('#dc-hero .src') || {}).textContent || '' }; });
+  var ap = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .dtab'), function (e) { return e.textContent; }), cards: __discAll().map(function (c) { return c.querySelector('.cap').textContent; }), src: (document.querySelector('#dc-hero .src') || {}).textContent || '' }; });
   var apple = tmdbUrls.filter(function (u) { return /with_watch_providers=350\b/.test(u); });
   console.log('   Apple TV+: ' + ap.rows.join(' | ') + ' · ' + ap.cards.join(', ') + ' · ' + ap.src);
   check(ap.rows[0] === 'Nou pe Apple TV+ (SUA)' && ap.cards.indexOf('Severance') >= 0 && /\(SUA\)/.test(ap.src) && apple.length >= 2 && apple.every(function (u) { return /watch_region=US/.test(u); }) && tmdbUrls.length - bA <= 3,
@@ -479,11 +512,11 @@ var META = {
   var bS = tmdbLog.length;
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="series"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'Seriale apărute de curând pe streaming'; }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && r.textContent === 'Seriale apărute de curând pe streaming'; }, null, { timeout: 15000 });
   await sleep(500);
   var sn = await page.evaluate(function () {
-    var chips = Array.prototype.map.call(document.querySelectorAll('.dchip'), function (e) { return e.textContent; });
-    var rows = {}; Array.prototype.forEach.call(document.querySelectorAll('.disc .row-block'), function (b) { rows[b.querySelector('.rowname').textContent] = Array.prototype.map.call(b.querySelectorAll('.card .cap'), function (e) { return e.textContent; }); });
+    var chips = Array.prototype.map.call(document.querySelectorAll('.dchips .dchip'), function (e) { return e.textContent; });
+    var rows = __discRows();
     return { chips: chips, rows: rows };
   });
   console.log('   Seriale noi: ' + JSON.stringify(sn.rows));
@@ -494,9 +527,9 @@ var META = {
   // Crunchyroll: Romania's catalogue, anime
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="cr"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Crunchyroll/.test(r.textContent); }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && /Crunchyroll/.test(r.textContent); }, null, { timeout: 15000 });
   await sleep(500);
-  var crn = await page.evaluate(function () { return { row: document.querySelector('.disc .rowname').textContent, card: (document.querySelector('.disc .card.rec .cap') || {}).textContent, prov: (document.querySelector('.disc .card.rec .prov') || {}).textContent }; });
+  var crn = await page.evaluate(function () { return { row: document.querySelector('.disc .dtab').textContent, card: (document.querySelector('.disc .card.rec .cap') || {}).textContent, prov: (document.querySelector('.disc .card.rec .prov') || {}).textContent }; });
   var crCalls = tmdbUrls.filter(function (u) { return /with_watch_providers=283\b/.test(u); });
   check(crn.row === 'Nou pe Crunchyroll' && crn.card === 'Naruto Shippūden' && crn.prov === 'Crunchyroll' && crCalls.length >= 2 && crCalls.every(function (u) { return /watch_region=RO/.test(u); }),
     'Crunchyroll: "Nou pe Crunchyroll" from Romania\'s catalogue (' + JSON.stringify(crn) + ')');
@@ -504,9 +537,9 @@ var META = {
   // Hulu: from the US catalogue, like Apple TV+
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="hu"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Hulu/.test(r.textContent); }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && /Hulu/.test(r.textContent); }, null, { timeout: 15000 });
   await sleep(500);
-  var hun = await page.evaluate(function () { return { row: document.querySelector('.disc .rowname').textContent, card: (document.querySelector('.disc .card.rec .cap') || {}).textContent, prov: (document.querySelector('.disc .card.rec .prov') || {}).textContent }; });
+  var hun = await page.evaluate(function () { return { row: document.querySelector('.disc .dtab').textContent, card: (document.querySelector('.disc .card.rec .cap') || {}).textContent, prov: (document.querySelector('.disc .card.rec .prov') || {}).textContent }; });
   var huCalls = tmdbUrls.filter(function (u) { return /with_watch_providers=15\b/.test(u); });
   check(hun.row === 'Nou pe Hulu (SUA)' && hun.card === 'Peaky Blinders' && hun.prov === 'Hulu' && huCalls.length >= 2 && huCalls.every(function (u) { return /watch_region=US/.test(u); }),
     'Hulu: "Nou pe Hulu (SUA)" from the US catalogue (' + JSON.stringify(hun) + ')');
@@ -537,9 +570,9 @@ var META = {
     '"Mister" picked: the button says so, Hulu has no mystery here, every call asked for the genre (' + gh.msg + ')');
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="nf"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Netflix .* · Mister$/.test(r.textContent); }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && /Netflix .* · Mister$/.test(r.textContent); }, null, { timeout: 15000 });
   await sleep(500);
-  var gn = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .rowname'), function (e) { return e.textContent; }), cards: Array.prototype.map.call(document.querySelectorAll('.disc .card.rec .cap'), function (e) { return e.textContent; }), btn: document.getElementById('dc-gen').textContent }; });
+  var gn = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .dtab'), function (e) { return e.textContent; }), cards: __discAll().map(function (c) { return c.querySelector('.cap').textContent; }), btn: document.getElementById('dc-gen').textContent }; });
   console.log('   Netflix · Mister: ' + gn.rows.join(' | ') + ' · ' + gn.cards.join(', '));
   check(gn.rows[0] === 'Nou pe Netflix (SUA) · Mister' && gn.cards.indexOf('Stranger Things') >= 0 && gn.cards.indexOf('Source Code') >= 0 && gn.cards.indexOf('Ozark') < 0 && gn.cards.indexOf('Edge of Tomorrow') < 0 && gn.btn === 'Gen: Mister ✕',
     'the genre stays when the category changes: "Nou pe Netflix (SUA) · Mister", only mysteries (' + gn.cards.join(', ') + ')');
@@ -549,7 +582,7 @@ var META = {
   await page.waitForFunction(function () { var m = document.querySelector('#dc-body .rec-msg'); return m && /Mister/.test(m.textContent); }, null, { timeout: 15000 });
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="nf"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /Netflix .* · Mister$/.test(r.textContent); }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && /Netflix .* · Mister$/.test(r.textContent); }, null, { timeout: 15000 });
   var keptG = await page.evaluate(function () { var d = JSON.parse(localStorage.getItem('hh.disc') || '{}'), ids = Object.keys(d.ans || {}); return { genre: ids.filter(function (id) { return id.indexOf('#') > 0; }).length, all: ids.length }; });
   check(keptG.genre === 0 && keptG.all > 10 && tmdbUrls.length === bM, 'the answers for the genre stay in memory only (none of ' + keptG.all + ' on the TV\'s storage), going back asks nothing (' + (tmdbUrls.length - bM) + ')');
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="nf"]')); });
@@ -570,7 +603,7 @@ var META = {
   await page.evaluate(function () { Nav.focus(document.getElementById('dc-gen')); });
   await key('Enter', 1, 400);
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'Seriale apărute de curând pe streaming'; }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && r.textContent === 'Seriale apărute de curând pe streaming'; }, null, { timeout: 15000 });
   var ga = await page.evaluate(function () { var b = document.getElementById('dc-gen'); return { btn: b.textContent, on: b.classList.contains('on') }; });
   check(ga.btn === 'Gen: Toate' && !ga.on, '"Toate genurile": every genre again, the rows as before');
   // with the Magic Remote pointer: a click opens the list, a click on a genre picks it, the focus stays usable
@@ -585,22 +618,22 @@ var META = {
   // "În curând": by date, with the date on the card and the service or the cinema
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
   await sleep(800);
   var soon = await page.evaluate(function () {
-    return Array.prototype.map.call(document.querySelector('.disc .row-track[data-grow="d0"]').querySelectorAll('.card'), function (c) { return [c.querySelector('.cap').textContent, (c.querySelector('.date') || {}).textContent || '', (c.querySelector('.prov') || {}).textContent || '', c.querySelector('.cap2').textContent]; });
+    return Array.prototype.map.call(document.querySelectorAll('.disc .dgrid .card'), function (c) { return [c.querySelector('.cap').textContent, (c.querySelector('.date') || {}).textContent || '', (c.querySelector('.prov') || {}).textContent || '', c.querySelector('.cap2').textContent]; });
   });
   console.log('   În curând: ' + soon.map(function (x) { return x.join(' / '); }).join(' | '));
   var order = soon.map(function (x) { return x[0]; });
   check(order.join('|') === 'Interstellar|Severance|Blade Runner 2049|Stranger Things' && soon[1][2] === 'Apple TV+' && soon[1][3] === 'Sezonul 3' && soon[0][2] === 'În cinema' && !!soon[0][1],
     '"În curând": by date (a film already out and a series without a date left out), dates on the cards, "Sezonul 3" for a new season');
   await shot('descopera-in-curand');
-  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmt66732"]')); });
+  await page.evaluate(function () { Nav.focus(__discShow('tmt66732')); });
   await sleep(900);
   var stSrc = await page.evaluate(function () { return document.querySelector('#dc-hero .src').textContent; });
   check(/pe Netflix/.test(stSrc) && !/SUA/.test(stSrc), '"În curând": a series on Netflix here says plain "Netflix" (' + stSrc + ')');
   // add to "Lista mea" from here: the card says so, the list says where it came from
-  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmt95396"]')); });
+  await page.evaluate(function () { Nav.focus(__discShow('tmt95396')); });
   await sleep(900);
   var hsrc = await page.evaluate(function () { return document.querySelector('#dc-hero .src').textContent; });
   await page.evaluate(function () { Nav.focus(document.getElementById('dc-add')); });
@@ -612,7 +645,7 @@ var META = {
   // "Mai multe": where it can be watched
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="hb"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && /HBO Max/.test(r.textContent); }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && /HBO Max/.test(r.textContent); }, null, { timeout: 15000 });
   await sleep(600);
   await page.evaluate(function () { App.go('rec', { id: 'tmt1398', from: 'discover', via: 'Nou pe HBO Max' }); });
   await page.waitForSelector('.rec-detail .where', { timeout: 10000 }).catch(function () {});
@@ -662,11 +695,11 @@ var META = {
   await page.waitForSelector('.disc .rec-hero', { timeout: 30000 });
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
   await sleep(600);
   await page.evaluate(function () { Nav.focus(document.getElementById('dc-more')); });
   await key('ArrowUp', 1, 1400);
-  var up = await page.evaluate(function () { return { focus: Nav.current().getAttribute('data-chip'), sel: document.querySelector('.dchip.sel').getAttribute('data-chip'), row: document.querySelector('.disc .rowname').textContent }; });
+  var up = await page.evaluate(function () { return { focus: Nav.current().getAttribute('data-chip'), sel: document.querySelector('.dchip.sel').getAttribute('data-chip'), row: document.querySelector('.disc .dtab').textContent }; });
   check(up.focus === 'soon' && up.sel === 'soon' && up.row === 'În curând', 'Up from the big picture: on "În curând", the category shown, and it stays (' + JSON.stringify(up) + ')');
 
   // 11c. no internet, answers kept for days: the old rows and a note; a title kept with its Romanian name (0.3.13)
@@ -681,7 +714,7 @@ var META = {
   var b4 = tmdbLog.length;
   await page.evaluate(function () { App.go('discover'); });
   await page.waitForSelector('#dc-note', { timeout: 30000 }).catch(function () {});
-  var off = await page.evaluate(function () { return { row: (document.querySelector('.disc .rowname') || {}).textContent, note: (document.getElementById('dc-note') || {}).textContent || '', cards: document.querySelectorAll('.disc .card.rec').length }; });
+  var off = await page.evaluate(function () { return { row: (document.querySelector('.disc .dtab') || {}).textContent, note: (document.getElementById('dc-note') || {}).textContent || '', cards: __discAll().length }; });
   check(off.row === 'În curând' && off.cards > 0 && /ce am găsit ultima dată/.test(off.note) && tmdbLog.length - b4 <= 4,
     'no internet: the rows found 5 days ago, and "' + off.note + '" (' + (tmdbLog.length - b4) + ' requests, then it stopped)');
   await sleep(1200);
@@ -690,7 +723,7 @@ var META = {
   await sleep(1500);
   await page.evaluate(function () { App.go('discover'); });
   await sleep(1500);
-  var off2 = await page.evaluate(function () { return document.querySelectorAll('.disc .card.rec').length; });
+  var off2 = await page.evaluate(function () { return __discAll().length; });
   check(off2 > 0 && off2 === off.cards, 'still no internet, opened again: the old rows are still there (' + off2 + ' cards)');
   // TMDB refuses the key: the rows stay, the note says so; OK on the category tries again
   offline = false;
@@ -698,7 +731,7 @@ var META = {
   await page.evaluate(function () { var n = document.getElementById('dc-note'); if (n) n.parentNode.removeChild(n); });
   var b5 = tmdbLog.length;
   await key('Enter', 1, 2500);
-  var bad = await page.evaluate(function () { return { note: (document.getElementById('dc-note') || {}).textContent || '', cards: document.querySelectorAll('.disc .card.rec').length }; });
+  var bad = await page.evaluate(function () { return { note: (document.getElementById('dc-note') || {}).textContent || '', cards: __discAll().length }; });
   check(tmdbLog.length > b5 && /nu a acceptat cheia/.test(bad.note) && bad.cards === off.cards, 'OK on the category tries again; a key TMDB refuses: "' + bad.note + '", the rows stay');
   // the key is good again: the list's title gets its English name, in the same place
   await page.evaluate(function (k) { localStorage.setItem('hh.tmdbKey', JSON.stringify(k)); }, KEY);
@@ -734,9 +767,9 @@ var META = {
   check(Object.keys(notes).every(function (k) { return notes[k] === 0; }), 'the small text under Acasă, Pentru tine, Descoperă and Lista mea is gone (' + JSON.stringify(notes) + ')');
   // the strip: on the second row, under the menu, with the title in focus; the first row keeps the big cover
   await page.evaluate(function () { Disc.setChip('new'); App.go('discover'); });
-  await page.waitForFunction(function () { return document.querySelectorAll('.disc .row-track[data-grow="d1"] .card').length > 0; }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { return document.querySelectorAll('.disc .dgrid + .dgrid .card').length > 0; }, null, { timeout: 15000 });
   await page.mouse.move(960, 1);
-  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card')); });
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .dgrid .card')); });
   await sleep(900);
   var row1 = await page.evaluate(function () {
     window.__dcBd = document.querySelector('#dc-hero .bd');
@@ -751,7 +784,7 @@ var META = {
       stripTop: Math.round(r.top), stripBottom: Math.round(r.bottom), menuBottom: Math.round(tb.bottom), poster: !!s.querySelector('.sp img') };
   });
   console.log('   strip: ' + JSON.stringify(row2) + ' row 1: ' + JSON.stringify(row1));
-  check(!row1.on && row2.on && /^d1:/.test(row2.focus) && row2.t === row2.cap && /^Nou pe /.test(row2.src) && /★|TMDB/.test(row2.meta) && row2.poster,
+  check(!row1.on && row2.on && /^g:/.test(row2.focus) && row2.t === row2.cap && /^Nou pe /.test(row2.src) && /★|TMDB/.test(row2.meta) && row2.poster,
     'second row: the strip shows the title in focus ("' + row2.t + '", ' + row2.src + '); not on the first row');
   check(row2.cap !== row1.hero && row2.hero === row1.hero && row2.sameBd, 'the cover out of sight is not drawn again while the strip is shown (still "' + row2.hero + '")');
   check(row2.stripTop >= row2.menuBottom && Math.abs(row2.top - 250) <= 2 && row2.stripBottom < row2.top, 'the strip sits under the menu and the second row right under it (row at ' + row2.top + ' px)');
@@ -768,7 +801,7 @@ var META = {
   });
   check(!bk.on && bk.focus === 'm-discover' && bk.chipHit, 'Back from the second row: on the menu, the categories visible and clickable, no strip (' + JSON.stringify(bk) + ')');
   // the wheel (Magic Remote): the strip comes with the page, not with the focus
-  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card')); });
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .dgrid .card')); });
   await sleep(700);
   await page.evaluate(function () { var sc = document.getElementById('dc-scroll'), b = sc.querySelectorAll('#dc-body .row-block')[1]; Nav.scrollBy(sc, 'y', Math.round(b.getBoundingClientRect().top - 250)); });
   await sleep(700);
@@ -778,7 +811,7 @@ var META = {
   var wh2 = await page.evaluate(function () { return document.getElementById('dc-strip').classList.contains('on'); });
   check(wh1.on && wh1.t === wh1.hero && !wh2, 'moved by the wheel: the strip at the second row (' + wh1.t + '), gone at the top');
   // down from the second card, two steps along the second row, then up: the focus lands on another card of the first row
-  await page.evaluate(function () { Nav.focus(document.querySelectorAll('.disc .row-track[data-grow="d0"] .card')[1]); });
+  await page.evaluate(function () { Nav.focus(document.querySelectorAll('.disc .dgrid')[0].querySelectorAll('.card')[1]); });
   await sleep(900);
   await key('ArrowDown', 1, 700);
   await key('ArrowRight', 2, 400);
@@ -788,38 +821,40 @@ var META = {
   console.log('   up: cover before "' + upBefore + '", ' + JSON.stringify(up0));
   await sleep(1400);
   var back1 = await page.evaluate(function () { return { on: document.getElementById('dc-strip').classList.contains('on'), top: Math.round(document.querySelector('.disc #dc-body .row-block').getBoundingClientRect().top), focus: Nav.current().getAttribute('data-id'), hero: document.querySelector('#dc-hero h1').textContent }; });
-  check(!back1.on && /^d0:/.test(back1.focus) && back1.top >= 168, 'back on the first row: no strip, the cover above it as before (row at ' + back1.top + ' px; ' + row1.top + ' coming from the cover)');
+  check(!back1.on && /^g:/.test(back1.focus) && back1.top >= 168, 'back on the first row: no strip, the cover above it as before (row at ' + back1.top + ' px; ' + row1.top + ' coming from the cover)');
   check(upBefore !== up0.cap && up0.hero === up0.cap && back1.hero === up0.cap, 'going up, the cover is already the card the focus lands on ("' + up0.hero + '") before it comes into sight');
   // down and straight back up to the same card: the cover already shows it, with its details, so nothing is drawn
-  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card')); });
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .dgrid .card')); });
   await sleep(1600);
-  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .row-track[data-grow="d1"] .card')); });
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .dgrid + .dgrid .card')); });
   await sleep(900);
   await page.evaluate(function () {
     window.__dcMut = 0; window.__dcObs = new MutationObserver(function (l) { window.__dcMut += l.length; });
     window.__dcObs.observe(document.getElementById('dc-hero'), { subtree: true, childList: true, attributes: true, characterData: true });
-    Nav.focus(document.querySelector('.disc .row-track[data-grow="d0"] .card'));
+    Nav.focus(document.querySelector('.disc .dgrid .card'));
   });
   await sleep(1400);
   var du = await page.evaluate(function () { window.__dcObs.disconnect(); return { mut: window.__dcMut, hero: document.querySelector('#dc-hero h1').textContent, cap: Nav.current().querySelector('.cap').textContent, blurb: !!document.querySelector('#dc-hero .blurb') }; });
   check(du.mut === 0 && du.hero === du.cap && du.blurb, 'down and back up to the same card: the cover is not drawn again (' + du.mut + ' changes, "' + du.hero + '")');
   // up from the second row straight onto a button of a cover that is out of date: the focus stays on the cover
+  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .dgrid .card')); });
+  await sleep(1400);
   var stale = await page.evaluate(function () {
-    var dune = document.querySelector('.disc .row-track[data-grow="d1"] .card[data-rec="tmm693134"]'); if (!dune || !document.getElementById('dc-add')) return null;
-    Nav.focus(dune); return true;
+    var two = document.querySelector('.disc .dgrid + .dgrid .card'); if (!two || !document.querySelector('#dc-hero .actions .btn')) return null;
+    Nav.focus(two); return two.querySelector('.cap').textContent;
   });
   await sleep(900);
-  if (stale) stale = await page.evaluate(function () {
-    Nav.focus(document.getElementById('dc-add'));   // the cover still shows a title from the first row; this one is on the stick
-    var cur = Nav.current();
-    return { inPage: document.body.contains(cur), id: cur.id, hero: document.querySelector('#dc-hero h1').textContent, ring: cur.classList.contains('focus') };
-  });
-  check(stale && stale.inPage && stale.ring && stale.id === 'dc-open' && stale.hero === 'Dune: Part Two', 'up onto a button of an out-of-date cover: the focus lands on the new cover\'s button in the same place (' + JSON.stringify(stale) + ')');
+  if (stale) stale = await page.evaluate(function (name) {
+    Nav.focus(document.querySelector('#dc-hero .actions .btn'));   // the cover still shows the title of the first line
+    var cur = Nav.current(), first = document.querySelector('#dc-hero .actions .btn');
+    return { inPage: document.body.contains(cur), id: cur.id, first: first && first.id, hero: document.querySelector('#dc-hero h1').textContent, want: name, ring: cur.classList.contains('focus') };
+  }, stale);
+  check(stale && stale.inPage && stale.ring && stale.id === stale.first && stale.hero === stale.want, 'up onto a button of an out-of-date cover: the focus lands on the new cover\'s button in the same place (' + JSON.stringify(stale) + ')');
   // a trailer on the cover: third, after "Mai multe", only when the title has one (Severance has; the YouTube one is used)
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="soon"]')); });
   await key('Enter', 1, 300);
-  await page.waitForFunction(function () { var r = document.querySelector('.disc .rowname'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
-  await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmt95396"]')); });
+  await page.waitForFunction(function () { var r = document.querySelector('.disc .dtab'); return r && r.textContent === 'În curând'; }, null, { timeout: 15000 });
+  await page.evaluate(function () { Nav.focus(__discShow('tmt95396')); });
   await page.waitForSelector('#dc-trailer', { timeout: 5000 }).catch(function () {});
   var tr = await page.evaluate(function () { var b = document.getElementById('dc-trailer'); return b ? { yt: b.getAttribute('data-yt'), order: Array.prototype.map.call(document.querySelectorAll('#dc-hero .actions .btn'), function (x) { return x.id; }).join(','), text: b.textContent.trim() } : null; });
   check(tr && tr.yt === 'xEQP4VVuyrY' && tr.order === 'dc-add,dc-more,dc-trailer' && tr.text === 'Trailer',
@@ -839,10 +874,41 @@ var META = {
   var toast2 = await page.evaluate(function () { return document.getElementById('toast').textContent; });
   check(launches.length === 5 && /Nu am putut deschide YouTube/.test(toast2), 'neither starts: "' + toast2 + '"');
   // a title without a trailer: no button; "Mai multe": after "Adaugă în listă"
-  var noTr = await page.evaluate(function () { Nav.focus(document.querySelector('.disc .card[data-rec="tmm157336"]')); return true; });
+  var noTr = await page.evaluate(function () { Nav.focus(__discShow('tmm157336')); return true; });
   await sleep(1500);
   noTr = await page.evaluate(function () { return { h: document.querySelector('#dc-hero h1').textContent, btn: !!document.getElementById('dc-trailer') }; });
   check(noTr.h === 'Interstellar' && !noTr.btn, 'a title without a trailer: no button (' + noTr.h + ')');
+  // one list at a time (tabs under the cover), filled downwards; "Încarcă mai multe" asks TMDB's next page (2026-11-29)
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="nf"]')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { var t = document.querySelector('.disc .dtab.sel'); return t && /Netflix/.test(t.textContent); }, null, { timeout: 15000 });
+  await sleep(600);
+  var g1 = await page.evaluate(function () {
+    var lines = document.querySelectorAll('.disc .dgrid');
+    return { tabs: Array.prototype.map.call(document.querySelectorAll('.disc .dtab'), function (t) { return t.textContent; }), sel: document.querySelector('.disc .dtab.sel').textContent,
+      n: document.querySelectorAll('.disc .dgrid .card').length, perLine: lines.length ? lines[0].querySelectorAll('.card').length : 0, btn: !!document.getElementById('dc-loadmore'),
+      first: document.querySelector('.disc .dgrid .card .cap').textContent };
+  });
+  await page.evaluate(function () { Nav.focus(document.querySelectorAll('.disc .dtab')[1]); });
+  await key('Enter', 1, 500);
+  var g2 = await page.evaluate(function () { return { sel: document.querySelector('.disc .dtab.sel').textContent, focus: Nav.current() && Nav.current().getAttribute('data-tab'), first: document.querySelector('.disc .dgrid .card .cap').textContent }; });
+  check(g1.tabs.join('|') === 'Nou pe Netflix (SUA)|Populare acum pe Netflix (SUA)' && g1.sel === g1.tabs[0] && g1.n > 0 && g1.perLine <= 7 && g1.btn && g2.sel === g1.tabs[1] && g2.focus === 'popularOn' && g2.first !== g1.first,
+    'Descoperă: the lists are tabs under the cover, the one chosen fills the page 7 a line; OK on another tab shows it (' + JSON.stringify([g1, g2]) + ')');
+  var u0 = tmdbUrls.length, n0 = await page.evaluate(function () { return document.querySelectorAll('.disc .dgrid .card').length; });
+  await page.evaluate(function () { Nav.focus(document.getElementById('dc-loadmore')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function (n) { return document.querySelectorAll('.disc .dgrid .card').length > n; }, n0, { timeout: 15000 }).catch(function () {});
+  await sleep(500);
+  var m1 = await page.evaluate(function (n) { var c = Nav.current(); return { n: document.querySelectorAll('.disc .dgrid .card').length, focus: c && c.querySelector('.cap') && c.querySelector('.cap').textContent, idx: Array.prototype.indexOf.call(document.querySelectorAll('.disc .dgrid .card'), c), btn: !!document.getElementById('dc-loadmore') }; }, n0);
+  var asked2 = tmdbUrls.slice(u0).filter(function (u) { return /page=2/.test(u); });
+  check(m1.n > n0 && m1.idx === n0 && / II$/.test(m1.focus) && m1.btn && asked2.length === 2 && asked2.every(function (u) { return /with_watch_providers=8\b/.test(u); }),
+    '"Încarcă mai multe": page 2 of this list\'s two calls only, the new titles at the end, the focus on the first new one (' + JSON.stringify(m1) + ', ' + asked2.length + ' requests)');
+  await shot('descopera-grila-mai-multe');
+  await page.evaluate(function () { Nav.focus(document.getElementById('dc-loadmore')); });
+  await key('Enter', 1, 300);
+  await page.waitForFunction(function () { return !document.getElementById('dc-loadmore'); }, null, { timeout: 15000 }).catch(function () {});
+  var m2 = await page.evaluate(function () { return { btn: !!document.getElementById('dc-loadmore'), toast: document.getElementById('toast').textContent, n: document.querySelectorAll('.disc .dgrid .card').length }; });
+  check(!m2.btn && /Nu mai sunt/.test(m2.toast) && m2.n === m1.n, 'nothing more from TMDB: "' + m2.toast + '", the button goes away');
   await page.evaluate(function () { App.go('rec', { id: 'tmt95396', from: 'discover' }); });
   await page.waitForSelector('#rc-trailer', { timeout: 8000 }).catch(function () {});
   var rcOrder = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.rec-detail .actions .btn'), function (x) { return x.id; }).join(','); });

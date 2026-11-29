@@ -466,6 +466,8 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var ws = new core.progress.ProgressSession({ store: tvStore }, A.profileId, half, 1400000); await ws.start(); await ws.save('markWatched', 400000);
     await page.evaluate(function () { document.getElementById('b-prof').click(); }); await page.waitForSelector('#p-new');
     await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
+    // the home first draws from what it already had, then again once the stick's progress is read
+    await page.waitForFunction(function (n) { return !!document.querySelector('[data-id="cw:' + n + '"]'); }, nextId, { timeout: 10000 }).catch(function () {});
     var nextCard = await page.evaluate(function (a) {
       var c = document.querySelector('[data-id="cw:' + a.n + '"]'), o = document.querySelector('[data-id="cw:' + a.o + '"]'), h = document.querySelector('[data-id="cw:' + a.h + '"]');
       return { next: !!c, text: c ? c.querySelector('.cap').textContent : '', older: !!o, finished: !!h };

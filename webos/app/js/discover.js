@@ -8,6 +8,7 @@
   var TTL = 12 * 3600e3, PROVIDERS_TTL = 7 * 864e5, KEEP_MS = 30 * 864e5, LS = 'hh.disc';
   var GENRE_KEEP_MS = 2 * 864e5, GENRE_MAX = 120;   // answers for a genre: only in memory (the genre is not kept either), not too many
   var kept = null, gen = 0, pending = null, genreKey = null;   // the genre chosen: until the app is closed
+  var pages = {};   // "Încarcă mai multe": {chip#genre: {row name: pages}}, until the app is closed (like the genre)
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
   function lang() { return 'en-US'; }   // titles keep their English names; a title's page has the text in the TV's language
   function ui() { return window.LANG === 'en' ? 'en' : 'ro'; }   // the English text of the cards is kept only for an English TV
@@ -24,22 +25,23 @@
    *  storage is small and shared with the library and the progress, and the genre itself is forgotten at closing. */
   function save(prune) {
     var s = store(), now = Date.now(), out = { lang: s.lang, ui: s.ui, prov: s.prov, ans: {} };
-    if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > (id.indexOf('#') > 0 ? GENRE_KEEP_MS : KEEP_MS)) delete s.ans[id]; });
-    Object.keys(s.ans).filter(function (id) { return id.indexOf('#') > 0; }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
+    if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > (id.indexOf('#') > 0 || paged(id) ? GENRE_KEEP_MS : KEEP_MS)) delete s.ans[id]; });
+    Object.keys(s.ans).filter(function (id) { return id.indexOf('#') > 0 || paged(id); }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
       .slice(GENRE_MAX).forEach(function (id) { delete s.ans[id]; });
-    Object.keys(s.ans).forEach(function (id) { if (id.indexOf('#') < 0) out.ans[id] = s.ans[id]; });
+    Object.keys(s.ans).forEach(function (id) { if (id.indexOf('#') < 0 && !paged(id)) out.ans[id] = s.ans[id]; });   // further pages: in memory only too
     Data.lsSet(LS, out);
   }
   function troubled(p) { return !!(p.noKey || p.badKey || p.keyUnread || p.offline); }
   function fresh(a) { return !!a && Date.now() - a.at < TTL; }
   function providerIds() { var s = store(); return D.providerIds(s.prov && s.prov.list); }
-  function ctx() { return { today: today(), lang: lang(), ids: providerIds(), genre: genreKey }; }
+  function ctx(chip) { return { today: today(), lang: lang(), ids: providerIds(), genre: genreKey, more: chip ? pages[chip + '#' + (genreKey || '')] || null : null }; }
+  function paged(id) { return id.indexOf('~p') > 0; }
   function cancelled() { var e = new Error('cancelled'); e.code = 'HH_CANCELLED'; return e; }
 
   /** The page of a category (for the genre chosen) from answers kept before: {rows, items, stale}, or null when an answer
    *  is missing. c: the context the page was asked with (default: now's). */
   function cached(chip, c) {
-    c = c || ctx(); var s = store(), res = {}, stale = false, calls = D.plan(chip, c);
+    c = c || ctx(chip); var s = store(), res = {}, stale = false, calls = D.plan(chip, c);
     for (var i = 0; i < calls.length; i++) { var a = s.ans[calls[i].id]; if (!a) return null; if (!fresh(a)) stale = true; res[calls[i].id] = a.v; }
     D.followUps(chip, res, c).forEach(function (f) { var a = s.ans[f.id]; if (a) { res[f.id] = a.v; if (!fresh(a)) stale = true; } else stale = true; });
     var out = D.rows(chip, res, c); out.stale = stale; return out;
@@ -80,11 +82,11 @@
   /** Asks TMDB what a category is missing (or kept for more than 12 hours) and resolves its page:
    *  {rows, items, problems: {noKey, badKey, keyUnread, offline}}. Rejects HH_CANCELLED when called off. */
   function load(chip) {
-    var c = ctx(), what = chip + '#' + (c.genre || '');
+    var c = ctx(chip), what = chip + '#' + (c.genre || '') + '#' + JSON.stringify(c.more || {});
     if (pending && pending.what === what && pending.g === gen) return pending.p;   // the same category opened again while it loads
     var g = ++gen, problems = {}, s = store();
     var p = providers(g).then(function () {
-      var genreAsked = c.genre; c = ctx(); c.genre = genreAsked;   // the provider list may be new; the genre stays the one asked for
+      var genreAsked = c.genre, moreAsked = c.more; c = ctx(); c.genre = genreAsked; c.more = moreAsked;   // the provider list may be new; the genre and pages stay those asked for
       return ask(D.plan(chip, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems).then(function () {
         var res = {}; D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
         return ask(D.followUps(chip, res, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems);
@@ -116,6 +118,14 @@
     /** The genre the pages keep to (null: all); another one stops what was being asked. */
     genre: function () { return genreKey; },
     setGenre: function (k) { k = D.genre(k) ? k : null; if (k !== genreKey) { genreKey = k; gen++; } },
-    setChip: function (k) { if (D.CHIPS.indexOf(k) >= 0) Data.lsSet('hh.disc.chip', k); }
+    setChip: function (k) { if (D.CHIPS.indexOf(k) >= 0) Data.lsSet('hh.disc.chip', k); },
+    /** How many pages of a row are shown (1 at first). */
+    pagesOf: function (chip, row) { var m = pages[chip + '#' + (genreKey || '')]; return (m && m[row]) || 1; },
+    /** "Încarcă mai multe": one more page of a row's lists; resolves the category's page like load(). false: none left to ask. */
+    more: function (chip, row) {
+      var k = chip + '#' + (genreKey || ''), m = pages[k] = pages[k] || {}, n = (m[row] || 1) + 1;
+      if (!D.ROW_CALLS[row] || n > D.MAX_PAGES) return false;
+      m[row] = n; return load(chip);
+    }
   };
 })();

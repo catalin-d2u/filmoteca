@@ -316,3 +316,21 @@ test('a genre: rows read its answers and keep only titles of the genre; "popular
   s['tvd:8'] = { next: { date: '2026-12-02', s: 2, e: 3 }, prov: 'pv' };
   assert.deepStrictEqual(D.rows('soon', s, c).rows[0].ids, ['tmt8']);
 });
+
+test('"Încarcă mai multe": the next pages of only that row\'s calls, read as one list after the first page', function () {
+  var base = D.plan('top', ctx()), more = D.plan('top', ctx({ more: { topMovies: 3 } }));
+  var extra = more.filter(function (r) { return /~p\d+$/.test(r.id); });
+  assert.deepStrictEqual(extra.map(function (r) { return r.id; }).sort(), base.filter(function (r) { return /^top:movie/.test(r.id); })
+    .reduce(function (a, r) { return a.concat([r.id + '~p2', r.id + '~p3']); }, []).sort());
+  extra.forEach(function (r) { assert.ok(r.query.page === 2 || r.query.page === 3); assert.ok(D.QUERY_FIELDS.test('page')); });
+  assert.strictEqual(D.plan('top', ctx({ more: { topMovies: 99 } })).filter(function (r) { return /~p/.test(r.id); }).length,
+    base.filter(function (r) { return /^top:movie/.test(r.id); }).length * (D.MAX_PAGES - 1), 'never past MAX_PAGES');
+  assert.strictEqual(D.plan('top', ctx({ more: { nope: 3 } })).length, base.length, 'an unknown row asks nothing more');
+  var id = base.filter(function (r) { return /^top:movie/.test(r.id); })[0];
+  var byId = {}; byId[id.id] = [movie(1, 'A', '2020-01-01', 9)]; byId[id.id + '~p2'] = [movie(2, 'B', '2020-01-01', 8)];
+  var res = {}; more.forEach(function (r) { res[r.id] = D.parse(r, { results: byId[r.id] || [] }); });
+  var out = D.rows('top', res, ctx({ more: { topMovies: 3 } })), list = out.rows || out;
+  var row = list.filter(function (r) { return r.name === 'topMovies'; })[0];
+  assert.ok(row, 'topMovies row');
+  assert.strictEqual(row.ids.length, 2, 'page 1 and page 2 in one row: ' + row.ids);
+});

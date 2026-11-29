@@ -414,7 +414,12 @@ body.pointer [data-f] { cursor: pointer; }
 .where .w span:last-child { margin-right: 0; }
 .where .w span i { width: 11px; height: 11px; }
 /* "Descoperă", from the second row down: a thin strip under the menu instead of the big cover (it covers the rows above) */
-.home.disc .dc-end { height: 420px; }   /* the last row can stop under the strip too */
+.home.disc .dc-end { height: 420px; }
+/* the list chosen in the tabs, as a grid: 7 a line, "Încarcă mai multe" under it (2026-11-29, variant B) */
+.home.disc .dtabs .row-track { gap: 12px; padding: 30px 96px 4px; flex-wrap: nowrap; }
+.home.disc .dgrid .row-track { gap: 12px; padding: 14px 96px 8px; }
+.home.disc .dmore { padding: 18px 96px 10px; }
+.home.disc .dmore .btn { font-size: 26px; }   /* the last row can stop under the strip too */
 .dstrip-wrap { position: absolute; left: 0; right: 0; top: 0; height: 248px; z-index: 4; background: linear-gradient(var(--bg) 93%, rgba(11,13,18,0)); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .18s ease, visibility 0s linear .18s; }
 .dstrip-wrap.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .18s ease; }
 .dstrip { position: absolute; top: 112px; left: 96px; right: 96px; height: 118px; border-radius: 18px; overflow: hidden; background: #1a1e28; box-shadow: 0 14px 34px rgba(0,0,0,.45); display: flex; align-items: center; padding: 0 30px 0 14px; }

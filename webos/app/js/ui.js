@@ -567,6 +567,9 @@
   var stripFollow = null;  // "Descoperă": shows the thin strip when the focus is on the second row or lower
   var chipFollow = null;   // "Descoperă": a category in focus is opened after a moment
   var discNow = null;      // "Descoperă" as drawn last: an answer for a page drawn before it is dropped
+  // "Descoperă" as a grid (2026-11-29, variant B): the list chosen in the tabs under the cover, filled downwards 7 a line;
+  // until the app is closed: the tab per category, and per list the order shown and how many (new pages add at the end)
+  var discTab = {}, discShown = {}, GRID_COLS = 7, GRID_STEP = 21;
   var discPanel = null;    // "Descoperă": closes the list of genres when it is open (Back), else null
   Nav.on('focus', function (el) {
     if (stripFollow) stripFollow(el);
@@ -973,13 +976,63 @@
       var g = D.genre(Disc.genre()), empty = !g ? T.dcEmpty : !g.tv && chip === 'series' ? T.genFilmsOnlyHere.replace('{g}', genreName(g)) : T.genEmpty.replace('{g}', genreName(g));
       if (!rowsOf.length) return '<div style="height:40px"></div><div class="rec-msg">' + esc(note || empty) + '</div>';
       var rem = Nav.remembered('discover'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
-      heroId = first && items[first] ? first : rowsOf[0].ids[0];
+      var r = tabRow(), g = gridOf(r);
+      heroId = keepHero && items[keepHero] ? keepHero : first && items[first] ? first : g.list[0] || rowsOf[0].ids[0]; keepHero = null;
       var body = heroHtml(items[heroId]) + (note ? '<div class="rec-msg" id="dc-note">' + esc(note) + '</div>' : '');
-      rowsOf.forEach(function (r, i) {
-        body += '<div class="row-block" ' + (i ? 'data-vis="250" data-snap' : 'data-vis="170"') + '><div class="rowname">' + esc(rowName(r)) + '</div><div class="row"><div class="row-track" data-grow="d' + i + '">' +
-          growList('d' + i, 'discover', r.ids, function (id) { return 'd' + i + ':' + id; }, function (id) { return card(items[id], 'd' + i); }, 12) + '</div></div></div>';
-      });
+      body += '<div class="row dtabs" data-entry data-vis="170"><div class="row-track">' + rowsOf.map(function (x) {
+        var on = x === r; return '<span class="dchip dtab' + (on ? ' sel' : '') + '" data-f' + (on ? ' data-first' : '') + ' data-id="dt-' + esc(x.name) + '" data-tab="' + esc(x.name) + '">' + esc(rowName(x)) + '</span>';
+      }).join('') + '</div></div>';
+      for (var i = 0; i < g.n; i += GRID_COLS) {
+        body += '<div class="row-block dgrid" ' + (i ? 'data-vis="250" data-snap' : 'data-vis="250"') + '><div class="row"><div class="row-track">' +
+          g.list.slice(i, i + GRID_COLS).map(function (id) { return card(items[id], 'g'); }).join('') + '</div></div></div>';
+      }
+      if (g.n < g.list.length || canAsk(r)) body += '<div class="dmore" data-vis="250" data-visb="140"><span class="btn sec" data-f data-act="loadmore" data-id="dc-loadmore" id="dc-loadmore">' + Icon.x('plus') + ' ' + T.loadMore + '</span></div>';
       return body;
+    }
+    /** The list in the tabs: the one chosen before for this category (and genre), else the first. */
+    function tabKey() { return chip + '#' + (Disc.genre() || ''); }
+    function tabRow() { var name = discTab[tabKey()]; return rowsOf.filter(function (x) { return x.name === name; })[0] || rowsOf[0]; }
+    /** What the grid of a list shows: the order seen so far, new titles (a further page) at its end; n: how many. */
+    function gridOf(r) {
+      var k = tabKey() + '#' + r.name, m = discShown[k] || (discShown[k] = { order: [], n: GRID_STEP, done: false });
+      var order = m.order.filter(function (id) { return r.ids.indexOf(id) >= 0; });
+      r.ids.forEach(function (id) { if (order.indexOf(id) < 0) order.push(id); });
+      m.order = order;
+      return { list: order, n: Math.min(order.length, m.n), m: m };
+    }
+    /** More of this list can be asked from TMDB (its next page), unless the last one brought nothing new. */
+    function canAsk(r) { return !!D.ROW_CALLS[r.name] && Disc.pagesOf(chip, r.name) < D.MAX_PAGES && !gridOf(r).m.done; }
+    var keepHero = null;
+    /** "Încarcă mai multe": 3 more lines, from the titles already known or, when they run out, from TMDB's next page. */
+    function loadMore(btn) {
+      var r = tabRow(), g = gridOf(r), was = g.n, name = r.name;
+      function show() {
+        keepHero = heroId; Nav.remember('discover'); drawBody(state);
+        var g2 = gridOf(tabRow()), nextId = g2.list[was];
+        var el = nextId && document.querySelector('#dc-body .dgrid [data-rec="' + nextId + '"]');
+        if (el) Nav.focus(el); else { var b = document.getElementById('dc-loadmore'); Nav.focus(b || document.querySelector('#dc-body .dgrid:last-of-type [data-rec]')); }
+      }
+      if (g.n < g.list.length) { g.m.n = g.n + GRID_STEP; show(); return; }
+      if (!canAsk(r) || btn.busy) return;
+      var k = chip, gk = Disc.genre();
+      var p = Disc.more(k, name); if (!p) { g.m.done = true; show(); return; }
+      btn.busy = true; btn.innerHTML = Icon.x('plus') + ' ' + T.loadingDetails;
+      p.then(function (st) {
+        if (!onScreen() || chip !== k || Disc.genre() !== gk) return;
+        state = st;
+        var row = (st.rows || []).filter(function (x) { return x.name === name; })[0], fresh = row ? row.ids.filter(function (id) { return g.list.indexOf(id) < 0; }).length : 0;
+        if (!fresh) { g.m.done = true; toast(T.noMore); } else g.m.n = was + GRID_STEP;
+        show();
+      }, function (e) {
+        btn.busy = false; btn.innerHTML = Icon.x('plus') + ' ' + T.loadMore;
+        if (e && e.code === 'HH_CANCELLED') return;
+        toast(T.dcOffline);
+      });
+    }
+    function pickTab(name) {
+      if (discTab[tabKey()] === name || !rowsOf.some(function (x) { return x.name === name; })) return;
+      discTab[tabKey()] = name; keepHero = null; Nav.forget('discover'); drawBody(state);
+      var t = document.querySelector('#dc-body [data-tab="' + name.replace(/"/g, '') + '"]'); if (t) Nav.focus(t, { noScroll: true });
     }
     function afterBody() {
       if (rowsOf.length) heroFollow = function (id) { clearTimeout(heroFollow.t); if (id === heroId || !items[id]) return; heroFollow.t = setTimeout(function () { setHero(id); }, 120); };
@@ -999,9 +1052,11 @@
       bindTopbar('discover');
       homeEl.onclick = function (ev) {
         if (ev.target.id === 'dc-gback') { closeGenres(); return; }
-        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-chip], [data-gen]'); if (!el) return;
+        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-chip], [data-gen], [data-tab]'); if (!el) return;
         if (el.hasAttribute('data-gen')) { pickGenre(el.getAttribute('data-gen')); return; }
         if (el.dataset.act === 'genre') { openGenres(); return; }
+        if (el.dataset.act === 'loadmore') { loadMore(el); return; }
+        if (el.hasAttribute('data-tab')) { pickTab(el.getAttribute('data-tab')); return; }
         if (el.hasAttribute('data-chip')) { select(el.dataset.chip); return; }
         if (el.hasAttribute('data-rec')) { Nav.remember('discover'); go('rec', { id: el.dataset.rec, from: 'discover', via: viaOf(el.dataset.rec) }); return; }
         if (el.dataset.act === 'trailer') { openTrailer(el.getAttribute('data-yt')); return; }

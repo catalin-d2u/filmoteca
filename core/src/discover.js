@@ -129,7 +129,36 @@
   }
   /** The calls a category needs: [{id, path, type, query}]. Ids are shared between categories ("Nou pe Netflix" is part
    *  of "Nou pe streaming"), so an answer kept for one serves the other. ctx: {today: 'YYYY-MM-DD', lang, ids}. */
-  function plan(chip, ctx) { return withGenre(plain0(chip, ctx), genre(ctx.genre), ctx); }
+  function plan(chip, ctx) { return withPages(withGenre(plain0(chip, ctx), genre(ctx.genre), ctx), ctx.more); }
+  /** "Încarcă mai multe" (2026-11-29): the next pages of the lists a row is made of. more: {row name: pages shown}. Page n of
+   *  call X is asked as X~pn with TMDB's page=n; rows() reads X and its pages as one list. */
+  var ROW_CALLS = { newShows: /^new:.*:tv/, newMovies: /^new:.*:movie/, newOn: /^new:/, popularOn: /^pop:/, premieresOn: /^prem:[^:]+:tv/,
+    returning: /^new:.*:tv/, premieres: /^prem:tv/, trendMovies: /^trend:movie/, popMovies: /^trend:movie/, trendShows: /^trend:tv/, popShows: /^trend:tv/,
+    inCinema: /^cin:now/, cinemaSoon: /^cin:soon/, soon: /^(cin:soon|soon2:)/, topMovies: /^top:movie/, topShows: /^top:tv/,
+    gemsMovies: /^gems:movie/, gemsShows: /^gems:tv/ };
+  var MAX_PAGES = 10;
+  function withPages(calls, more) {
+    if (!more) return calls;
+    var out = calls.slice();
+    Object.keys(more).forEach(function (row) {
+      var re = ROW_CALLS[row], n = Math.min(MAX_PAGES, more[row] | 0); if (!re || n < 2) return;
+      calls.forEach(function (r) {
+        if (r.details || !re.test(r.id)) return;
+        for (var pg = 2; pg <= n; pg++) {
+          var id = r.id + '~p' + pg; if (out.some(function (x) { return x.id === id; })) continue;
+          var q = {}; for (var k in r.query) q[k] = r.query[k]; q.page = pg;
+          out.push({ id: id, path: r.path, type: r.type, query: q });
+        }
+      });
+    });
+    return out;
+  }
+  /** A call's answer with the further pages asked for it ("Încarcă mai multe"), in page order. */
+  function paged(res, id) {
+    var all = res[id] || [];
+    for (var pg = 2; res[id + '~p' + pg]; pg++) all = all.concat(res[id + '~p' + pg]);
+    return all;
+  }
   /** With a genre every call asks for it, under an id of its own (id#genre). The lists that have no genre of their own
    *  are asked the same from /discover: "Populare" (popular now, not this week's), "Top" (best rated with enough votes),
    *  cinema (films out in Romania's cinemas lately, or coming in the next four months). */
@@ -177,14 +206,14 @@
   function soonSeries(res, g) {
     var seen = {}, all = [];
     [SOON].concat(ABROAD.map(function (r) { return SOON + '@' + r; })).forEach(function (id) {
-      (res[gid(id, g)] || []).forEach(function (e) { if (!seen[e.c.id]) { seen[e.c.id] = 1; all.push(e); } });
+      paged(res, gid(id, g)).forEach(function (e) { if (!seen[e.c.id]) { seen[e.c.id] = 1; all.push(e); } });
     });
     return all.sort(function (a, b) { return b.pop - a.pop; });
   }
   /** Calls that need the first answers: the next episode (and service) of the series in "În curând". */
   function followUps(chip, res, ctx) {
     if (chip !== 'soon') return [];
-    return soonSeries(res, genre(ctx.genre)).slice(0, SOON_DETAILS).map(function (e) {
+    return soonSeries(res, genre(ctx.genre)).slice(0, SOON_DETAILS * Math.max(1, Math.min(MAX_PAGES, (ctx.more && ctx.more.soon) | 0))).map(function (e) {
       return { id: 'tvd:' + e.c.tmdbId, path: '/tv/' + e.c.tmdbId, type: 'tv', details: true, query: { language: ctx.lang || 'ro-RO', append_to_response: 'watch/providers' } };
     });
   }
@@ -227,7 +256,7 @@
    */
   function rows(chip, res, ctx) {
     var items = {}, out = [], G = genre(ctx.genre);
-    function at(id) { return res[gid(id, G)] || []; }   // the answer asked for the genre chosen, if any
+    function at(id) { return paged(res, gid(id, G)); }   // the answer asked for the genre chosen, if any, with its further pages
     function add(name, p, list) {
       var ids = [];
       list.forEach(function (x) {
@@ -339,6 +368,6 @@
   }
 
   var api = { CHIPS: CHIPS, PROVIDERS: PROVIDERS, GENRES: GENRES, genre: genre, QUERY_FIELDS: QUERY_FIELDS, REGION: REGION, provider: provider, providerIds: providerIds, keepProviders: keepProviders,
-    plan: plan, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
+    plan: plan, ROW_CALLS: ROW_CALLS, MAX_PAGES: MAX_PAGES, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.discover = api; }
 })(this);
