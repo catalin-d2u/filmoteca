@@ -1293,4 +1293,10 @@
   setInterval(function () { if (Data.pendingCount()) Data.flushLeftovers().catch(function () {}); }, 20000);
   if (!S.dlna && !S.share) go('setup');
   else { Data.loadCorrections().catch(function () {}); go('profiles'); }
+  // the launch picture stays a moment over the first screen, then fades away (only opacity animates: one layer, no repaint)
+  (function () {
+    var boot = document.getElementById('boot'); if (!boot) return;
+    function gone() { if (boot.parentNode) boot.parentNode.removeChild(boot); }
+    setTimeout(function () { boot.classList.add('out'); boot.addEventListener('transitionend', gone); setTimeout(gone, 900); }, 250);
+  })();
 })();
