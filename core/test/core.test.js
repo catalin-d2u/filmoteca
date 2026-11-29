@@ -138,6 +138,10 @@ test('library groups, keeps unmatched files, applies corrections, finds next epi
   assert.notStrictEqual(lib.byItem.f1_a.titleKey, lib.byItem.f1_c.titleKey);
   assert.strictEqual(core.library.nextEpisode(lib, 'f1_a').itemId, 'f1_b');
   assert.strictEqual(core.library.nextEpisode(lib, 'f1_d').itemId, 'f1_e', 'multi-episode file skips to E03');
+  assert.strictEqual(core.library.previousEpisode(lib, 'f1_b').itemId, 'f1_a');
+  assert.strictEqual(core.library.previousEpisode(lib, 'f1_a'), null, 'nothing before the first episode');
+  assert.strictEqual(core.library.previousEpisode(lib, 'f1_e').itemId, 'f1_d', 'E03 goes back to the E01–E02 file');
+  assert.strictEqual(core.library.previousEpisode(lib, 'f1_f'), null, 'films have no previous episode');
   assert.strictEqual(core.library.episodeLabel(lib.byItem.f1_d), 'S01E01–E02');
   assert.ok(lib.movies.some(function (t) { return t.entries[0].itemId === 'f1_f'; }), 'unmatched file browsable');
   assert.strictEqual(lib.anime[0].title, 'Frieren: Beyond Journey\'s End');

@@ -281,6 +281,8 @@ test('library.nextEpisode: following "next" from any episode ends', function () 
   Object.keys(lib.byItem).forEach(function (id) {
     var seen = {}, cur = id, n = 0;
     while (cur && n < 500) { assert.ok(!seen[cur], 'no loop from ' + id); seen[cur] = 1; var nx = L.nextEpisode(lib, cur); cur = nx && nx.itemId; n++; }
+    seen = {}; cur = id; n = 0;   // and "previous" only ever moves back
+    while (cur && n < 500) { assert.ok(!seen[cur], 'no loop back from ' + id); seen[cur] = 1; var pv = L.previousEpisode(lib, cur); if (pv) assert.ok(pv.sortKey < lib.byItem[cur].sortKey); cur = pv && pv.itemId; n++; }
   });
 });
 

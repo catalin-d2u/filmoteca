@@ -52,6 +52,11 @@ public struct Library: Sendable {
         let last = e.sortKey + max(0, (e.parsed.episodes?.count ?? 1) - 1)
         return list[(idx + 1)...].first { $0.sortKey > last }
     }
+    /// The episode before this one ("Episodul anterior"): the closest earlier file of the same title, nil on the first.
+    public func previousEpisode(before itemId: String) -> Entry? {
+        guard let e = byItem[itemId], e.kind != "movie", let list = titles[e.titleKey]?.entries, let idx = list.firstIndex(where: { $0.id == itemId }) else { return nil }
+        return list[..<idx].last { $0.sortKey < e.sortKey }
+    }
     public static func episodeLabel(_ e: Entry) -> String {
         let p = e.parsed
         if let eps = p.episodes, let first = eps.first, let last = eps.last {   // a correction can leave an empty list

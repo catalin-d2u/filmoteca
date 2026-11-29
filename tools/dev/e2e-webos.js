@@ -287,6 +287,22 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
     var e4 = await focusNow();
     step('next episode: after "Următorul" the new episode opens with the seek bar focused, not "Următorul" again', e4.act === 'seek' && /S01E04/.test(e4.sub), JSON.stringify(e4));
+    // ---- "Episodul anterior": on the bar next to "Episodul următor", goes back one episode; not on the first episode ----
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    var bar4 = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]'), function (b) { return b.dataset.act; }); });
+    var prevBox = await page.evaluate(function () { var b = document.querySelector('#osd-actions [data-act="prev"]'), r = b && b.getBoundingClientRect(); return r && { text: b.textContent.trim(), right: r.right, h: r.height }; });
+    await page.evaluate(function () { Nav.focus(document.querySelector('#osd-actions [data-act="prev"]')); });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { return /S01E03/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 20000 });
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
+    var firstHasPrev = await page.evaluate(function (id) { return !!HH.library.previousEpisode(Data.lib(), id); }, capIds[0]);
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });   // E03 has both: they fit on one line
+    var bar3 = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]'), function (b) { var r = b.getBoundingClientRect(); return { act: b.dataset.act, right: Math.round(r.right), h: Math.round(r.height) }; }); });
+    var fits = bar3.every(function (b) { return b.right <= 1920 && (/^(back10|toggle|fwd10)$/.test(b.act) || b.h < 90); });   // one line: no pill grows to two
+    step('previous episode: "Episodul anterior" before "Episodul următor" on one line, goes from E04 back to E03; none on E01',
+      bar4.join(',') === 'back10,toggle,fwd10,tracks,startover,prev' && prevBox && prevBox.text === 'Episodul anterior' && fits &&
+      bar3.map(function (b) { return b.act; }).join(',') === 'back10,toggle,fwd10,tracks,startover,prev,next' && !firstHasPrev,
+      'E04: ' + bar4.join(',') + '; E03: ' + bar3.map(function (b) { return b.act; }).join(',') + ' ' + JSON.stringify(bar3.slice(-4)) + '; E01 has one: ' + firstHasPrev);
     // ---- the subtitle choice is shared through the stick: "Off" on the TV, then Romanian chosen later on the phone ----
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
     await page.click('[data-act="tracks"]'); await page.click('[data-k="s"][data-i="-1"]');

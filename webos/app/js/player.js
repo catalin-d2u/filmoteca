@@ -391,7 +391,7 @@
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
     var intro = offersSkip(v.currentTime * 1000);
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
-    var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId);
+    var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId), pv = entry && HH.library.previousEpisode(Data.lib(), entry.itemId);
     $('osd-actions').innerHTML = [
       intro ? '<span class="pill skip" data-f data-act="skip">' + Icon.x('skip') + ' ' + T.skipIntro + '</span>' : '',
       '<span class="rbtn" data-f data-act="back10">' + Icon.x('back10') + '</span>',
@@ -400,6 +400,7 @@
       '<span class="gap"></span>',
       '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audioAndSubs + '</span>',
       '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',
+      pv ? '<span class="pill" data-f data-act="prev">' + Icon.x('prev') + ' ' + T.prev + '</span>' : '',
       nx ? '<span class="pill" data-f data-act="next">' + Icon.x('next') + ' ' + T.next + '</span>' : ''
     ].join('');
     Nav.setLayer(osd);
@@ -429,6 +430,7 @@
     else if (a === 'skip') { skipIntro(); hideOsd(); }
     else if (a === 'startover') { state.introSkipped = false; state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
+    else if (a === 'prev') { var pv = HH.library.previousEpisode(Data.lib(), entry.itemId); if (pv) playNext(pv); }   // opens at its saved spot, like "Următorul"
   }
   /** Before resuming from a pause, check whether another device moved on (rule 3). */
   function play() { if (!v || !v.getAttribute('src')) return; var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }

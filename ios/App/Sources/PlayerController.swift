@@ -494,12 +494,16 @@ struct PlayerView: View {
     @State private var upNextDismissed = false
     /// "Redă acum" (or the countdown) was used and this episode is still being saved: the card must not come back meanwhile.
     @State private var startingNext = false
+    /// When the last episode change finished: the new episode shows its controls with "Următorul" in the same place,
+    /// so a quick second tap would skip one more episode (seen on the TV).
+    @State private var switchedAt = Date.distantPast
     @State private var upNextTask: Task<Void, Never>? = nil
     @State private var demoSkip = false
 
     init(entry: Entry, fromStart: Bool) { _entry = State(initialValue: entry); self.fromStart = fromStart }
 
     var next: Entry? { model.library.nextEpisode(after: entry.id) }
+    var previous: Entry? { model.library.previousEpisode(before: entry.id) }
     var titleText: String { meta.meta(key: entry.titleKey)?.name ?? entry.parsed.title }
     var subtitleText: String? {
         guard entry.kind != "movie" else { return nil }
@@ -798,6 +802,7 @@ struct PlayerView: View {
                 }
                 pill("arrow.counterclockwise", L("De la început", "From the beginning")) { pc.startOver(); scheduleHide() }
                 Spacer(minLength: 0)
+                if let pv = previous { pill("backward.end.fill", Theme.isPhone ? L("Anterior", "Previous") : L("Episodul anterior", "Previous episode")) { playNext(pv) } }
                 if let nx = next { pill("forward.end.fill", Theme.isPhone ? L("Următorul", "Next") : L("Episodul următor", "Next episode")) { playNext(nx) } }
             }
         }
@@ -822,13 +827,14 @@ struct PlayerView: View {
     /// The card used to come back a moment after "Redă acum": the credits kept playing while the stick saved this
     /// episode, and the next time update showed it again with a fresh countdown.
     func playNext(_ nx: Entry, markWatched: Bool = false) {
-        guard !startingNext else { return }
+        guard !startingNext, Date().timeIntervalSince(switchedAt) > 1.5 else { return }
         cancelUpNext()
         startingNext = true
         Task {
             let ok = await pc.playNext(nx, meta: meta.meta(key: nx.titleKey), markWatched: markWatched)
             startingNext = false
             guard ok else { return }
+            switchedAt = Date()
             upNextDismissed = false
             withAnimation { showControls = true }
             scheduleHide()
