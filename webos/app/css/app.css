@@ -46,15 +46,20 @@ p, .muted { color: var(--muted); }
 .sync { font-size: 24px; font-weight: 500; padding: 8px 18px; border-radius: 30px; background: rgba(0,0,0,.5); }
 /* Launch: the splash picture, then a zoom through the play sign of the logo into the app (no fade). The hole's place matches
  * tools/make-icons.js (icon 300 px at 810,310; the triangle's centre 964.2,497.5). Only transform (and the play sign's
- * opacity) animate. The animations run by themselves, so even if the app fails to start the picture goes away. */
+ * opacity) animate. The zoom starts when ui.js adds html.intro-go, once the picture is really on screen: on the TV the
+ * page took over a second to show its first frame and a zoom timed from the page's start was nearly over by then (seen on
+ * the TV, 2026-11-30: only its last frames showed). If the app never starts, the picture still goes away after 8 s. */
 #intro, #intro-play { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; z-index: 100; pointer-events: none;
-  transform-origin: 964.2px 497.5px; will-change: transform; animation: hh-intro .95s cubic-bezier(.7,0,.84,0) .5s forwards; }
+  transform-origin: 964.2px 497.5px; will-change: transform; animation: hh-intro-safe 0s linear 8s forwards; }
+@keyframes hh-intro-safe { to { visibility: hidden; } }
+html.intro-go #intro { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .45s forwards; }
 #intro { /* the picture: css/intro.css */
   -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'><defs><mask id='m'><rect width='1920' height='1080' fill='white'/><path d='M999.84 497.5L946.26 466.38L946.26 528.62Z' fill='black' stroke='black' stroke-width='7.6' stroke-linejoin='round'/></mask></defs><rect width='1920' height='1080' mask='url(%23m)'/></svg>") 0 0 / 1920px 1080px no-repeat; mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'><defs><mask id='m'><rect width='1920' height='1080' fill='white'/><path d='M999.84 497.5L946.26 466.38L946.26 528.62Z' fill='black' stroke='black' stroke-width='7.6' stroke-linejoin='round'/></mask></defs><rect width='1920' height='1080' mask='url(%23m)'/></svg>") 0 0 / 1920px 1080px no-repeat; }
 @keyframes hh-intro { to { transform: scale(64); visibility: hidden; } }
 /* the play sign sits over the hole (the mask would cut it too if it were inside #intro), zooms along and clears once the
  * zoom speeds up, so the app shows through */
-#intro-play { z-index: 101; animation: hh-intro .95s cubic-bezier(.7,0,.84,0) .5s forwards, hh-intro-play .15s linear 1.05s forwards; }
+#intro-play { z-index: 101; }
+html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .45s forwards, hh-intro-play .15s linear 1.2s forwards; }
 @keyframes hh-intro-play { to { opacity: 0; } }
 #toast { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); background: rgba(20,24,33,.96); border: 2px solid #333b4f; padding: 18px 34px; border-radius: 16px; z-index: 50; font-size: 28px; }
 .kbd { display: grid; grid-template-columns: repeat(10, 72px); gap: 10px; margin-top: 20px; }

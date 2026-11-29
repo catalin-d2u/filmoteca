@@ -1347,19 +1347,26 @@
     return ka.length === kb.length && ka.every(function (k) { return b[k] && a[k] && b[k].hlc === a[k].hlc; });
   }
   window.App = { go: go, back: back, toast: toast, titleFor: titleFor, refresh: refresh };
-  // the launch: index.html's #intro zooms through the logo's play sign by itself (css); here it goes away when done and the
-  // short sound plays (Setări › Sunet la pornire). A restart after a language change starts quietly, without either.
+  // the launch: index.html's #intro zooms through the logo's play sign (css, html.intro-go) once its first frame is on screen
+  // (two animation frames after the app is drawn), with the short sound (Setări › Sunet la pornire); then it goes away.
+  // A restart after a language change starts quietly, without either.
   (function () {
     var el = document.getElementById('intro'), sign = document.getElementById('intro-play'); if (!el) return;
     function gone() { [el, sign].forEach(function (x) { if (x && x.parentNode) x.parentNode.removeChild(x); }); }
     var quiet = false; try { quiet = sessionStorage.getItem('hh.quietStart') === '1'; sessionStorage.removeItem('hh.quietStart'); } catch (e) {}
     if (quiet) return gone();
-    el.addEventListener('animationend', function (e) { if (e.target === el) gone(); }); setTimeout(gone, 3000);   // not the play sign's own
-    if (S.introSound === false) return;
-    try {
-      var a = new Audio('snd/intro.m4a'); a.volume = 0.25;
-      var p = a.play(); if (p && p.catch) p.catch(function (e) { Diag.log('warn', 'intro sound: ' + e.message); });
-    } catch (e) { Diag.log('warn', 'intro sound: ' + e.message); }
+    var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); }, started = false;
+    function go() {
+      if (started) return; started = true;
+      document.documentElement.className += ' intro-go';
+      el.addEventListener('animationend', function (e) { if (e.target === el && e.animationName === 'hh-intro') gone(); }); setTimeout(gone, 3000);   // not the play sign's own
+      if (S.introSound === false) return;
+      try {
+        var a = new Audio('snd/intro.m4a'); a.volume = 0.25;
+        var p = a.play(); if (p && p.catch) p.catch(function (e) { Diag.log('warn', 'intro sound: ' + e.message); });
+      } catch (e) { Diag.log('warn', 'intro sound: ' + e.message); }
+    }
+    raf(function () { raf(go); }); setTimeout(go, 1500);   // a TV that does not draw frames while hidden still starts
   })();
   // Opened again from the launcher while it was still running behind (Home, then the Filmoteca icon): the TV shows it only
   // after activate(). It never asked for that, so the app stayed hidden and the icon seemed to do nothing.
