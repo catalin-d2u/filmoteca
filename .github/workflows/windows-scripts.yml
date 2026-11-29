@@ -1,0 +1,18 @@
+name: windows-scripts
+# The laptop scripts (tools/windows) run on Windows only; this checks them on a real Windows machine with an SMB share.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tools/windows/**', '.github/workflows/windows-scripts.yml']
+jobs:
+  backup-stick:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1 (the laptop default)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\windows\test\Test-BackupStick.ps1
+      - name: PowerShell 7
+        shell: pwsh
+        run: pwsh -NoProfile -File tools\windows\test\Test-BackupStick.ps1
