@@ -33,6 +33,10 @@ var out = [
       '<div style="position:absolute;left:0;right:0;top:658px;text-align:center;font-size:92px;line-height:111px;font-weight:800;letter-spacing:1px;color:#F5A93A">Filmoteca</div></body></html>');
     await sp.screenshot({ path: path.join(root, 'webos/app/img/splash.png') });
     await sp.close();
+    // the same picture inside a stylesheet that index.html loads before it paints, so the app's first frame already has it
+    // (an image fetched on its own can arrive a frame late, and the screen blinked dark between the TV's picture and ours)
+    fs.writeFileSync(path.join(root, 'webos/app/css/intro.css'), '/* made by tools/make-icons.js: img/splash.png, for #intro (see app.css) */\n#intro { background: url(data:image/png;base64,' +
+      fs.readFileSync(path.join(root, 'webos/app/img/splash.png')).toString('base64') + ') 0 0 / 1920px 1080px no-repeat; }\n');
     console.log('wrote webos/app/img/splash.png (1920 x 1080)');
   } finally { await browser.close(); }
 })().catch(function (e) { console.error(e); process.exit(1); });
