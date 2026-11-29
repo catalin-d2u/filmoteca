@@ -145,6 +145,7 @@ p, .muted { color: var(--muted); }
 .osd-bottom { position: absolute; left: 80px; right: 80px; bottom: 56px; }
 .osd-actions { margin-top: 26px; display: flex; align-items: center; gap: 18px; }
 .osd-actions .gap { flex: 1; }
+.osd-actions > * { flex-shrink: 0; } .osd-actions .pill { white-space: nowrap; }   /* one line always: a squeezed pill used to wrap its text */
 .rbtn { width: 92px; height: 92px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 40px; background: rgba(0,0,0,.45);
   border: 3px solid rgba(255,255,255,.25); color: #fff; }
 .rbtn.big { width: 112px; height: 112px; font-size: 50px; background: rgba(255,255,255,.95); color: #000; }
