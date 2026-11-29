@@ -158,14 +158,16 @@ try {
 
   # Another device may save a newer version and delete the old one while we copy. A file that vanished is replaced
   # by a newer one, so list again and copy what is new, until a whole pass finds every listed file.
-  $hashes = @{}; $total = 0L; $gone = 0; $pass = 0
+  # Windows keeps an SMB folder listing for about 10 s, so after a loss we wait before listing again.
+  $hashes = @{}; $vanished = @{}; $total = 0L; $gone = 0; $pass = 0
   $fsZip = [IO.File]::Open($zipPart, [IO.FileMode]::Create)
   try {
     $zip = New-Object IO.Compression.ZipArchive($fsZip, [IO.Compression.ZipArchiveMode]::Create, $true)
     try {
       do {
+        if ($pass -gt 0) { Say '   Un alt dispozitiv a salvat ceva chiar acum; aștept puțin și iau versiunile noi ...' Gray; Start-Sleep -Seconds 11 }
         $pass++; $lost = 0; $i = 0
-        $files = @(Get-ChildItem -LiteralPath $srcFull -Recurse -File -Force | Where-Object { $r = Rel $_.FullName $srcFull; -not (Skip $r) -and -not $hashes.ContainsKey($r) })
+        $files = @(Get-ChildItem -LiteralPath $srcFull -Recurse -File -Force | Where-Object { $r = Rel $_.FullName $srcFull; -not (Skip $r) -and -not $hashes.ContainsKey($r) -and -not $vanished.ContainsKey($r) })
         foreach ($f in $files) {
           $i++
           if ($i % 50 -eq 0) { Write-Progress -Activity 'Backup Filmoteca' -Status "$i / $($files.Count)" -PercentComplete (100 * $i / $files.Count) }
@@ -177,7 +179,7 @@ try {
             catch [IO.DirectoryNotFoundException] { break }
             catch { if ($try -eq 3) { Fail "Nu am putut citi $rel de pe stick: $($_.Exception.Message). Încearcă din nou peste un minut." }; Start-Sleep -Milliseconds 700 }
           }
-          if ($null -eq $bytes) { $lost++; continue }
+          if ($null -eq $bytes) { $lost++; $vanished[$rel] = $true; continue }
           $entry = $zip.CreateEntry($rel, [IO.Compression.CompressionLevel]::Optimal)
           # zip times exist only for 1980-2107; a router clock that was not set yet gives 1970
           $t = $f.LastWriteTime

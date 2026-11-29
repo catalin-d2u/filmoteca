@@ -95,7 +95,7 @@ try {
   Check (Test-Path "$hp\v1\prefs\p_ana~000001764000009-0000-lgb3.json") 'newer file kept'
 
   Write-Host "== $tag : restore with an account ==" -ForegroundColor Cyan
-  Remove-Item -LiteralPath "$unc\tmdb-key"
+  Remove-Item -LiteralPath "\\127.0.0.1\$shareName\HouseholdPlayer\tmdb-key"   # through the same server name the restore uses
   & $script -Share "\\127.0.0.1\$shareName" -Destinatie $bk -Restaureaza ((Zips)[-1].FullName) -Credential $cred
   Check ($LASTEXITCODE -eq 0 -and (Test-Path "$hp\tmdb-key")) 'file back through the account'
 
