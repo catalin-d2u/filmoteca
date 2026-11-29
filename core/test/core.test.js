@@ -260,24 +260,42 @@ test('continue watching: one card per series, the episode watched last; movies a
   var recs = {
     e1: { itemId: 'e1', positionMs: 600000, durationMs: 1400000, watched: false, hlc: h(1) },
     e2: { itemId: 'e2', positionMs: 300000, durationMs: 1400000, watched: false, hlc: h(3) },
-    e3: { itemId: 'e3', positionMs: 900000, durationMs: 1400000, watched: true, hlc: h(5) },   // finished: not offered
-    e4: { itemId: 'e4', positionMs: 1000, durationMs: 1400000, watched: false, hlc: h(6) },    // barely started: not offered
+    e3: { itemId: 'e3', positionMs: 900000, durationMs: 1400000, watched: true, hlc: h(5) },   // finished
+    e4: { itemId: 'e4', positionMs: 1000, durationMs: 1400000, watched: false, hlc: h(6) },    // barely started: decides nothing
     m1: { itemId: 'm1', positionMs: 500000, durationMs: 7000000, watched: false, hlc: h(2) },
     a1: { itemId: 'a1', positionMs: 200000, durationMs: 1400000, watched: false, hlc: h(4) },
     gone: { itemId: 'gone', positionMs: 200000, durationMs: 1400000, watched: false, hlc: h(7) }
   };
   var title = { e1: 'show:bleach', e2: 'show:bleach', e3: 'show:bleach', e4: 'show:bleach', m1: 'movie:matrix', a1: 'anime:fairy tail' };
   var ids = function (l) { return l.map(function (r) { return r.itemId; }); };
-  assert.deepStrictEqual(ids(P.continueWatching(recs, 20, function (id) { return title[id]; })), ['a1', 'e2', 'm1']);
-  assert.deepStrictEqual(ids(P.continueWatching(recs, 2, function (id) { return title[id]; })), ['a1', 'e2']);
+  var order = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'], next = function (id) { var i = order.indexOf(id); return i >= 0 && i < order.length - 1 ? order[i + 1] : null; };
+  // e3 was finished last (e4 only opened): the series offers e4, not the older unfinished e1/e2 (user, 2026-11-29)
+  var row = P.continueWatching(recs, 20, function (id) { return title[id]; }, next);
+  assert.deepStrictEqual(ids(row), ['e4', 'a1', 'm1']);
+  assert.deepStrictEqual(row[0], { itemId: 'e4', positionMs: 1000, durationMs: 1400000, watched: false, hlc: h(5), upNext: true }, 'the next one keeps its spot and sorts by the finished one');
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 1, function (id) { return title[id]; }, next)), ['e4']);
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 20, function (id) { return title[id]; })), ['a1', 'm1'], 'no nextOf: a finished series has no card');
+  // the last episode on the stick finished: no card; the next one also watched: no card
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 20, function (id) { return title[id]; }, function () { return null; })), ['a1', 'm1']);
+  var w4 = Object.assign({}, recs, { e4: Object.assign({}, recs.e4, { watched: true, hlc: h(4) }) });
+  assert.deepStrictEqual(ids(P.continueWatching(w4, 20, function (id) { return title[id]; }, next)), ['a1', 'm1']);
+  // an older episode watched again partway after a newer one: the series offers the one played last
+  var back = Object.assign({}, recs, { e1: Object.assign({}, recs.e1, { hlc: h(9) }) });
+  assert.deepStrictEqual(ids(P.continueWatching(back, 20, function (id) { return title[id]; }, next)), ['e1', 'a1', 'm1']);
+  // only e4 opened, nothing before it: nothing to offer for the series
+  assert.deepStrictEqual(ids(P.continueWatching({ e4: recs.e4 }, 20, function (id) { return title[id]; }, next)), []);
   assert.deepStrictEqual(ids(P.continueWatching(recs, 20)), ['gone', 'a1', 'e2', 'm1', 'e1'], 'without groupOf: every open item, as before');
   // "Scoate din Continuă vizionarea": the series' newest record is hidden, so its older open episode stays out too
   var hid = Object.assign({}, recs, { e2: Object.assign({}, recs.e2, { hidden: true }) });
-  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; })), ['a1', 'm1']);
+  hid.e3 = Object.assign({}, recs.e3, { hlc: h(1) }); hid.e4 = Object.assign({}, recs.e4, { hlc: h(1) });
+  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; }, next)), ['a1', 'm1']);
   assert.deepStrictEqual(ids(P.continueWatching(hid, 20)), ['gone', 'a1', 'm1', 'e1']);
+  // the next-episode card hidden: the hide record (spot 0) is the newest and keeps the series out
+  var hn = Object.assign({}, recs, { e4: { itemId: 'e4', positionMs: 0, durationMs: 1400000, watched: false, hidden: true, hlc: h(7) } });
+  assert.deepStrictEqual(ids(P.continueWatching(hn, 20, function (id) { return title[id]; }, next)), ['a1', 'm1']);
   // playing another episode afterwards brings the series back with that one
   hid.e5 = { itemId: 'e5', positionMs: 400000, durationMs: 1400000, watched: false, hlc: h(8) }; title.e5 = 'show:bleach';
-  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; })), ['e5', 'a1', 'm1']);
+  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; }, next)), ['e5', 'a1', 'm1']);
 });
 test('progress: "hide" keeps the spot and leaves the row; the next save of any kind shows it again', function () {
   var share = new MemShare(), st = new core.store.Store(share.view('x'), '/HP', new core.store.Hlc('tv'));

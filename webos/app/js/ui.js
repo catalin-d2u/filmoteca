@@ -388,7 +388,7 @@
     function posters(id, list) { return row(id, ({ recent: T.recentlyAdded, shows: T.shows, anime: T.anime, movies: T.movies })[id], list, function (t) { return posterCard(t, id); }, function (t) { return id + ':' + t.key; }); }
     function draw() {
       lib = Data.lib();
-      var cw = HH.progress.continueWatching(progress, 20, function (id) { var e = lib.byItem[id]; return e ? e.titleKey : null; });   // one card per series: the episode watched last
+      var cw = continueRow(lib, progress, 20);   // one card per series: the episode played last, or the next one after a finished one
       var all = Object.keys(lib.titles).map(function (k) { return lib.titles[k]; });
       var shows = titlesOf('show'), anime = titlesOf('anime'), movies = titlesOf('movie');
       var recent = all.slice().sort(function (a, b) { return newest(b) - newest(a); }).slice(0, 20);
@@ -435,7 +435,7 @@
     function hero(t, cw) {
       var m = Meta.get(t.key), r = cw.filter(function (x) { return lib.byItem[x.itemId].titleKey === t.key; })[0];
       var resumeE = r ? lib.byItem[r.itemId] : null, playE = resumeE || t.entries[0];
-      var label = resumeE ? T.resume + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(resumeE) : '') : T.play + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(playE) : '');
+      var label = resumeE ? (r.upNext && r.positionMs < 5000 ? T.next : T.resume) + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(resumeE) : '') : T.play + (t.kind !== 'movie' ? ' · ' + HH.library.episodeLabel(playE) : '');
       var h = hue(t.key), art;
       if (m && m.backdrop) art = '<div class="bd">' + Meta.img(m.backdrop) + '</div><div class="fade"></div>';
       else art = '<div class="bd" style="background:linear-gradient(105deg,hsl(' + h + ',30%,9%) 0%,hsl(' + h + ',34%,17%) 55%,hsl(' + ((h + 30) % 360) + ',40%,26%) 100%)">' +
@@ -450,7 +450,7 @@
       var e = lib.byItem[r.itemId], t = lib.titles[e.titleKey], m = Meta.get(e.titleKey), ep = Meta.episode(e);
       var img = (ep && ep.still) || (m && (m.backdrop || m.poster));
       var pct = r.durationMs ? Math.round(100 * r.positionMs / r.durationMs) : 0;
-      var sub = (e.kind !== 'movie' ? HH.library.episodeLabel(e) + ' · ' : '') + (r.durationMs ? remaining(r) : Player.fmt(r.positionMs / 1000));
+      var sub = (e.kind !== 'movie' ? HH.library.episodeLabel(e) + ' · ' : '') + (r.upNext && r.positionMs < 5000 ? T.next : r.durationMs ? remaining(r) : Player.fmt(r.positionMs / 1000));
       return '<div class="card wide" data-f data-id="cw:' + esc(e.itemId) + '" data-item="' + esc(e.itemId) + '"><div class="art-box">' + ph(t.title, t.key) + (img ? Meta.img(img) : '') +
         '<div class="playmark">' + Icon.x('play') + '</div>' + bar(pct) + '</div><div class="cap"><b>' + esc(t.title) + '</b> · ' + esc(sub) + '</div></div>';
     }
@@ -470,6 +470,11 @@
     });
   };
 
+  /** "Continuă vizionarea": one card per series; after a finished episode, the next one on the stick (r.upNext). */
+  function continueRow(lib, prog, limit) {
+    return HH.progress.continueWatching(prog, limit, function (id) { var e = lib.byItem[id]; return e ? e.titleKey : null; },
+      function (id) { var n = HH.library.nextEpisode(lib, id); return n ? n.itemId : null; });
+  }
   SCREENS.detail = function (params) {
     var lib = Data.lib(), t = lib.titles[params.key]; if (!t) return back();
     var m = Meta.get(t.key), seasons = HH.library.seasons(t), sel = params.season !== undefined ? params.season : null;
@@ -488,7 +493,7 @@
       trailerBtn('d-trailer', trailerOf[t.key]) + '<span class="btn sec" data-f data-top data-id="d-watched" id="d-watched">' + Icon.x('check') + ' ' + (progress[main.itemId] && progress[main.itemId].watched ? T.markUnwatched : T.markWatched) + '</span>';
     if (resumeEntry && !main) html += '<span class="btn sec" data-f data-top data-id="d-restart" id="d-restart">' + Icon.x('restart') + ' ' + T.fromStart + '</span>';
     if (!main) html += trailerBtn('d-trailer', trailerOf[t.key]);   // known from an earlier visit: drawn at once (a film: next to "De la început")
-    var inRow = HH.progress.continueWatching(progress, 50, function (id) { var x = lib.byItem[id]; return x ? x.titleKey : null; }).filter(function (r) { var x = lib.byItem[r.itemId]; return x && x.titleKey === t.key; })[0];
+    var inRow = continueRow(lib, progress, 50).filter(function (r) { var x = lib.byItem[r.itemId]; return x && x.titleKey === t.key; })[0];
     if (inRow) html += '<span class="btn ghost" data-f data-top data-id="d-hide" id="d-hide">' + Icon.x('hide') + ' ' + T.hideFromRow + '</span>';
     html += '<span class="btn ghost" data-f data-top data-id="d-correct" id="d-correct">' + Icon.x('edit') + ' ' + T.correct + '</span></div></div>';
     if (t.kind !== 'movie') {

@@ -459,6 +459,19 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     step('Continue watching: "Scoate din Continuă" takes the series out of the row and keeps its spot',
       inRowBefore === 1 && hid && hid.hidden === true && hid.positionMs === 400000 && inRowAfter === 0 && stillResumes, 'in row ' + inRowBefore + ' → ' + inRowAfter + ', record hidden=' + (hid && hid.hidden) + ' at ' + (hid && hid.positionMs));
     await page.evaluate(function () { App.back(); }); await page.waitForSelector('#b-scan');
+    // that episode finished afterwards: the row offers the next one, not an older unfinished one (user, 2026-11-29)
+    var nextId = await page.evaluate(function (k) { return Data.lib().titles[k].entries[2].itemId; }, series);
+    var older = await page.evaluate(function (k) { return Data.lib().titles[k].entries[0].itemId; }, series);
+    var os0 = new core.progress.ProgressSession({ store: tvStore }, A.profileId, older, 1400000); await os0.start(); await os0.pause(300000);
+    var ws = new core.progress.ProgressSession({ store: tvStore }, A.profileId, half, 1400000); await ws.start(); await ws.save('markWatched', 400000);
+    await page.evaluate(function () { document.getElementById('b-prof').click(); }); await page.waitForSelector('#p-new');
+    await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
+    var nextCard = await page.evaluate(function (a) {
+      var c = document.querySelector('[data-id="cw:' + a.n + '"]'), o = document.querySelector('[data-id="cw:' + a.o + '"]'), h = document.querySelector('[data-id="cw:' + a.h + '"]');
+      return { next: !!c, text: c ? c.querySelector('.cap').textContent : '', older: !!o, finished: !!h };
+    }, { n: nextId, o: older, h: half });
+    step('Continue watching: after an episode is finished the series offers the next one, not an older unfinished one',
+      nextCard.next && /Episodul următor/.test(nextCard.text) && !nextCard.older && !nextCard.finished, JSON.stringify(nextCard));
     // searching by itself when the last scan is older than 6 hours
     var oldAt = new Date(Date.now() - 7 * 3600e3).toISOString();
     await page.evaluate(function () {   // the label can come and go between two looks, so the page notes it as it appears

@@ -178,22 +178,30 @@
     this.lastAckAt = 0; this.startedAt = (this.pending[0] && this.pending[0].createdAt) || 0;   // the leftover is as new as when it was made
   };
 
-  /** Continue Watching: newest-first items with a resumable, unwatched position. */
-  /** The "Continuă vizionarea" row, newest first. With groupOf(itemId) → the title it belongs to, a series shows only
-   * the episode watched last (the others are on its own page, with their spots), like the streaming apps; items
+  /** The "Continuă vizionarea" row, newest first. Without groupOf: every open item (resumable, not watched, not hidden).
+   * With groupOf(itemId) → the title it belongs to, a series has one card, decided by the episode played last (like the
+   * streaming apps): still open → that episode; finished → the next one, from nextOf(itemId) → next item id (from where it
+   * was left if it was started before, else from the start; marked upNext); hidden → nothing (its older episodes stay out
+   * too). An episode only just opened (under MIN_RESUME_MS) decides nothing, so the one before it still counts. Items
    * groupOf knows nothing about (no longer on the stick) are left out. */
-  function continueWatching(recordsByItem, limit, groupOf) {
-    var seen = {};
-    return Object.keys(recordsByItem).map(function (k) { return recordsByItem[k]; })
-      .filter(function (r) { return r && !r.watched && r.positionMs >= MIN_RESUME_MS; })
-      .sort(function (a, b) { return -S.compareHlc(a.hlc, b.hlc); })
-      .filter(function (r) {
-        if (!groupOf) return !r.hidden;
-        var g = groupOf(r.itemId);
-        if (g == null || Object.prototype.hasOwnProperty.call(seen, g)) return false;
-        seen[g] = true; return !r.hidden;   // a hidden series also keeps its older episodes out of the row
-      })
-      .slice(0, limit || 30);
+  function continueWatching(recordsByItem, limit, groupOf, nextOf) {
+    var all = Object.keys(recordsByItem).map(function (k) { return recordsByItem[k]; }).filter(function (r) { return r && r.itemId; })
+      .sort(function (a, b) { return -S.compareHlc(a.hlc, b.hlc); });
+    function open(r) { return !r.watched && r.positionMs >= MIN_RESUME_MS; }
+    if (!groupOf) return all.filter(function (r) { return open(r) && !r.hidden; }).slice(0, limit || 30);
+    var seen = {}, out = [];
+    all.forEach(function (r) {
+      var g = groupOf(r.itemId);
+      if (g == null || Object.prototype.hasOwnProperty.call(seen, g)) return;
+      if (!r.hidden && !r.watched && !open(r)) return;   // only just opened: the episode before it still decides
+      seen[g] = true;
+      if (r.hidden) return;
+      if (!r.watched) { out.push(r); return; }
+      var n = nextOf ? nextOf(r.itemId) : null, nr = n ? recordsByItem[n] : null;
+      if (!n || (nr && (nr.watched || nr.hidden))) return;   // the last episode on the stick, or the next one is done too
+      out.push({ itemId: n, positionMs: nr ? nr.positionMs || 0 : 0, durationMs: nr ? nr.durationMs || 0 : 0, watched: false, hlc: r.hlc, upNext: true });
+    });
+    return out.slice(0, limit || 30);
   }
 
   var api = { ProgressSession: ProgressSession, collectionFor: collectionFor, isWatched: isWatched, resumePointMs: resumePointMs,
