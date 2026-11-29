@@ -53,7 +53,8 @@
       bindVideo();
       v.src = e.dlna.url;
       v.load();
-      showOsd(true); state.osdAuto = true;   // shown by the app at the start: Back leaves at once
+      // a fresh bar: the focus kept from the episode before (often "Următorul") made one more OK skip a second episode
+      osd.classList.add('hidden'); showOsd(true); state.osdAuto = true;   // shown by the app at the start: Back leaves at once
       loadSubtitles();
       return true;
     });
@@ -545,6 +546,7 @@
   function skipIntro() {
     if (!state.skip || !state.skip.intro || state.introSkipped) return;
     state.introSkipped = true;
+    state.skipGraceUntil = Date.now() + 2000;   // the TV takes a moment to jump; a second OK meanwhile used to pause the episode
     hideSkip(); v.currentTime = state.skip.intro.end / 1000;   // 'seeked' saves the new position
   }
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
@@ -552,6 +554,10 @@
     hideSkip();
     var wait = autoChain < 3, card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
     state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null, auto: wait };
+    // the card takes the remote, like on Netflix: with the controls open, OK used to press whatever button of the bar
+    // was focused (often "Următorul", so the card's own OK then skipped one more episode)
+    if (!menu.classList.contains('hidden')) menu.classList.add('hidden');
+    if (!osd.classList.contains('hidden')) hideOsd();   // after state.upnext: hideOsd() checks the card again
     card.innerHTML = (img ? '<div class="still">' + Meta.img(img) + '</div>' : '') + '<div class="body"><div class="k">' + T.next + '</div>' +
       '<div class="t">' + esc(HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div>' +
       '<span class="btn play focus" id="upnext-go"><span class="fill"></span><span class="lbl">' + Icon.x('play') + ' ' + T.playNow + '</span></span>' +
@@ -624,6 +630,7 @@
       if (k === K.UP || k === K.DOWN || k === K.LEFT || k === K.RIGHT) return true;
     }
     if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipIntro(); return true; }
+    if (k === K.OK && !menuOpen && !osdOpen && Date.now() < (state.skipGraceUntil || 0)) return true;
     if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) {
       // Back hides the controls the viewer opened; the ones the app shows at the start do not need a second Back to leave
       if (menuOpen) { menu.classList.add('hidden'); showOsd(true); } else if (osdOpen && !state.osdAuto) hideOsd(); else close();

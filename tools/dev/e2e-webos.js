@@ -25,6 +25,19 @@ if (!fs.existsSync(longMkv)) {
   cp.execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=96x54:r=4:d=900', '-i', srtPath, '-map', '0', '-map', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '40',
     '-c:s', 'srt', '-metadata:s:s:0', 'language=rum', longMkv]);
 }
+// "Capitole": four episodes with an Opening (5–20 s) and an Ending (from 120 s) chapter, for skip intro and the next-episode card
+var capDir = path.join(MEDIA, 'Seriale', 'Capitole', 'Season 1');
+if (!fs.existsSync(path.join(capDir, 'Capitole.S01E04.mkv'))) {
+  fs.mkdirSync(capDir, { recursive: true });
+  var chap = path.join(shots, 'chapters.txt');
+  fs.writeFileSync(chap, ';FFMETADATA1\n' + [[0, 5000, 'Prologue'], [5000, 20000, 'Opening'], [20000, 120000, 'Part A'], [120000, 180000, 'Ending']]
+    .map(function (c) { return '[CHAPTER]\nTIMEBASE=1/1000\nSTART=' + c[0] + '\nEND=' + c[1] + '\ntitle=' + c[2] + '\n'; }).join(''));
+  ['01', '02', '03', '04'].forEach(function (n) {   // a different comment per file: each episode gets its own fingerprint
+    require('child_process').execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', path.join(MEDIA, 'Seriale', 'Proba', 'Season 1', 'Proba.S01E01.mkv'), '-i', chap,
+      '-map_metadata', '1', '-map_chapters', '1', '-map', '0', '-c', 'copy', '-metadata', 'comment=ep' + n, path.join(capDir, 'Capitole.S01E' + n + '.mkv')]);
+  });
+  fs.copyFileSync(path.join(MEDIA, 'Seriale', 'Proba', 'Season 1', 'Proba.S01E01.ro.srt'), path.join(capDir, 'Capitole.S01E01.ro.srt'));
+}
 function hms(t) { return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map(function (x) { return (x < 10 ? '0' : '') + x; }).join(':'); }
 function listen(s) { return new Promise(function (r) { if (s.listening) r(); else s.on('listening', r); }); }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -199,11 +212,14 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var reshown = 0;
     for (var press = 0; press < 12; press++) {
       await sleep(130);
+      if (press === 3) await page.keyboard.press('Enter');   // one more OK while the TV is still jumping: must not pause
       if (await page.evaluate(function () { return !document.getElementById('skip-intro').classList.contains('hidden'); })) { reshown++; await page.keyboard.press('Enter'); }
     }
     var seeks = await page.evaluate(function () { var v = document.getElementById('video'); delete v.currentTime; return window.__seeks; });
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime >= 19.5 && !v.seeking; }, null, { timeout: 10000 });
     var afterSkip = await page.evaluate(function () { return document.getElementById('video').currentTime; });
+    var afterSkipState = await page.evaluate(function () { return { paused: document.getElementById('video').paused, osd: !document.getElementById('osd').classList.contains('hidden') }; });
+    step('skip intro: a second OK right after "Sari peste intro" does not pause the episode', !afterSkipState.paused && !afterSkipState.osd, JSON.stringify(afterSkipState));
     step('skip intro: button shows during the "Opening" chapter and OK jumps to its end (00:00:20)', /Sari peste intro/.test(skipInfo.text) && skipInfo.t >= 5 && skipInfo.t < 20 && afterSkip >= 19.5 && afterSkip < 23,
       'shown at ' + skipInfo.t.toFixed(1) + ' s, after OK ' + afterSkip.toFixed(1) + ' s');
     step('skip intro: the button goes away once pressed, even while the TV still reports the old spot; one jump only',
@@ -245,6 +261,31 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       'card at ' + card.t.toFixed(1) + ' s: "' + card.text.replace(/\s+/g, ' ').trim() + '"; E01 watched=' + (e1 && e1.watched) + ' (' + (e1 && e1.event) + ')');
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 1 && !v.paused; }, null, { timeout: 20000 });
     if (await page.evaluate(function () { var m = document.getElementById('player-menu'); return !!m && !m.classList.contains('hidden'); })) await page.keyboard.press('Escape');
+    // ---- the card takes the remote even with the controls open on "Următorul"; a new episode never keeps that focus ----
+    function focusNow() { return page.evaluate(function () { var c = Nav.current(); return { act: c && c.dataset.act, osd: !document.getElementById('osd').classList.contains('hidden'), sub: document.getElementById('osd-sub').textContent }; }); }
+    async function focusNextPill() {
+      await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });   // up: the controls
+      await page.evaluate(function () { Nav.focus(document.querySelector('#osd-actions [data-act="next"]')); });
+    }
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 1 && !v.paused && document.getElementById('osd').classList.contains('hidden'); }, null, { timeout: 20000 });
+    await page.evaluate(function () { document.getElementById('video').currentTime = 118; });
+    await sleep(800);
+    await focusNextPill();
+    var onPill = await focusNow();
+    await page.waitForSelector('#upnext:not(.hidden)', { timeout: 15000 });
+    var withCard = await focusNow();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { return /S01E03/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 20000 });
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
+    var e3 = await focusNow();
+    step('next episode: the card takes the remote when it shows over the controls, and one OK starts only the next episode',
+      onPill.act === 'next' && onPill.osd && !withCard.osd && /S01E03/.test(e3.sub), 'before ' + JSON.stringify(onPill) + ', card shown ' + JSON.stringify(withCard) + ', then ' + e3.sub);
+    await focusNextPill();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { return /S01E04/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 20000 });
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
+    var e4 = await focusNow();
+    step('next episode: after "Următorul" the new episode opens with the seek bar focused, not "Următorul" again', e4.act === 'seek' && /S01E04/.test(e4.sub), JSON.stringify(e4));
     // ---- the subtitle choice is shared through the stick: "Off" on the TV, then Romanian chosen later on the phone ----
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
     await page.click('[data-act="tracks"]'); await page.click('[data-k="s"][data-i="-1"]');
@@ -365,7 +406,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.click('#b-done'); await page.waitForSelector('#b-manage');
     // marks on an episode (profile Ana)
     await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
-    var series = await page.evaluate(function () { var l = Data.lib(); return Object.keys(l.titles).filter(function (k) { var t = l.titles[k]; return t.kind !== 'movie' && t.entries.length >= 3; })[0]; });
+    var series = await page.evaluate(function () { var l = Data.lib(); return Object.keys(l.titles).filter(function (k) { var t = l.titles[k]; return t.kind !== 'movie' && t.entries.length >= 3 && t.title !== 'Capitole'; })[0]; });   // Capitole was already played above
     await page.evaluate(function (k) { App.go('detail', { key: k }); }, series); await page.waitForSelector('[data-mark]');
     var target = await page.evaluate(function () { var m = Array.prototype.filter.call(document.querySelectorAll('[data-mark]'), function (x) { return !x.classList.contains('on'); })[0]; return m && m.dataset.mark; });
     await page.click('[data-mark="' + target + '"]');
