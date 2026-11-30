@@ -200,29 +200,34 @@ var handlers = {
 
   /** Recap, intro and credits times of TV series episodes from TheIntroDB and IntroDB (both free, no key), by IMDb id.
    *  Like aniskip: asked in the background for every episode in the library, never when one is played.
-   *  p: {imdbId, episodes: [[season, episode], ...]}. Answers {found: {"s2e5": [[type, startMs, endMs | null], ...]}};
-   *  an episode is left out unless both databases answered, so it is asked again on a later start. */
+   *  p: {imdbId, episodes: [[season, episode, ask "ti" | "t" | "i"], ...]}. Answers {found: {"s2e5": {t: list, i: list}}},
+   *  lists [[type, startMs, endMs | null, flag?], ...]; a database that did not answer is left out of that episode, so
+   *  only it is asked again later. A database that fails 3 times is not asked any more in this call, and no new episode
+   *  is started after 40 s (the app waits 60 s). */
   segdb: function (p) {
     var id = String(p.imdbId || '');
     if (!core.skips.imdbOk(id)) throw new Error('imdbId required');
-    var eps = list(p.episodes).map(function (x) { return [num(x && x[0], -1), num(x && x[1], 0)]; })
-      .filter(function (x) { return x[0] >= 0 && x[0] < 200 && x[1] > 0 && x[1] < 5000 && x[0] === Math.floor(x[0]) && x[1] === Math.floor(x[1]); }).slice(0, 30);
-    var found = {}, failures = 0, asked = 0;
+    var eps = list(p.episodes).map(function (x) { return [num(x && x[0], -1), num(x && x[1], 0), /^(ti|t|i)$/.test(x && x[2]) ? x[2] : 'ti']; })
+      .filter(function (x) { return x[0] >= 1 && x[0] < 200 && x[1] > 0 && x[1] < 5000 && x[0] === Math.floor(x[0]) && x[1] === Math.floor(x[1]); }).slice(0, 30);
+    var found = {}, fails = { t: 0, i: 0 }, answered = 0, t0 = Date.now(), deadline = num(process.env.HH_SEGDB_DEADLINE_MS, 40000);
+    var parse = { t: core.skips.parseTheIntroDb, i: core.skips.parseIntroDb };
     function pause() { return new Promise(function (r) { setTimeout(r, 150); }); }
+    function ask(side, url, out) {
+      if (fails[side] >= 3) return Promise.resolve();
+      return segJson(url).then(function (o) { out[side] = parse[side](o); answered++; }, function () { fails[side]++; }).then(pause);
+    }
     return eps.reduce(function (pr, x) {
       return pr.then(function () {
-        if (failures >= 4) return null;
+        if ((fails.t >= 3 && fails.i >= 3) || Date.now() - t0 > deadline) return null;
         var urls = core.skips.segUrls(id, x[0], x[1]).map(function (u) {   // tests point both at a local fake
           return process.env.HH_SEGDB_URL ? u.replace('https://api.theintrodb.org', process.env.HH_SEGDB_URL + '/tidb').replace('https://api.introdb.app', process.env.HH_SEGDB_URL + '/idb') : u;
-        }), got = [], ok = 0;
-        asked++;
-        return segJson(urls[0]).then(function (o) { got = got.concat(core.skips.parseTheIntroDb(o)); ok++; }, function () { failures++; })
-          .then(pause).then(function () { return segJson(urls[1]); })
-          .then(function (o) { got = got.concat(core.skips.parseIntroDb(o)); ok++; }, function () { failures++; })
-          .then(function () { if (ok === 2) found['s' + x[0] + 'e' + x[1]] = got; }).then(pause);
+        }), out = {};
+        return (x[2].indexOf('t') >= 0 ? ask('t', urls[0], out) : Promise.resolve())
+          .then(function () { return x[2].indexOf('i') >= 0 ? ask('i', urls[1], out) : null; })
+          .then(function () { if (out.t || out.i) found['s' + x[0] + 'e' + x[1]] = out; });
       });
     }, Promise.resolve()).then(function () {
-      if (asked && !Object.keys(found).length && failures >= 2) throw new Error('TheIntroDB / IntroDB unreachable');
+      if (eps.length && !answered && fails.t + fails.i >= 2) throw new Error('TheIntroDB / IntroDB unreachable');
       return { found: found };
     });
   },

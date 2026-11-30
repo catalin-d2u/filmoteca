@@ -394,7 +394,7 @@
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
     var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId), pv = entry && HH.library.previousEpisode(Data.lib(), entry.itemId);
     $('osd-actions').innerHTML = [
-      intro ? '<span class="pill skip" data-f data-act="skip">' + Icon.x('skip') + ' ' + skipLabel(intro) + '</span>' : '',
+      intro ? '<span class="pill skip" data-f data-act="skip" data-seg="' + intro + '">' + Icon.x('skip') + ' ' + skipLabel(intro) + '</span>' : '',
       '<span class="rbtn" data-f data-act="back10">' + Icon.x('back10') + '</span>',
       '<span class="rbtn big" data-f data-act="toggle">' + Icon.x(v.paused ? 'play' : 'pause') + '</span>',
       '<span class="rbtn" data-f data-act="fwd10">' + Icon.x('fwd10') + '</span>',
@@ -539,8 +539,9 @@
     if (!entry || state.closing) return;
     if (state.nextPending) { hideSkip(); return; }   // "Redă acum" pressed: no card again while this episode is being saved
     var ms = t * 1000, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
-    var seg = offersSkip(ms);
+    var seg = offersSkip(ms), pill = osdOpen && $('osd-actions').querySelector('[data-act="skip"]');
     if (seg && !v.seeking && !osdOpen && !menuOpen && !state.upnext) showSkip(seg); else hideSkip();
+    if (pill && seg && pill.dataset.seg !== seg) { pill.dataset.seg = seg; pill.innerHTML = Icon.x('skip') + ' ' + skipLabel(seg); }   // the bar stayed open from the recap into the intro
     var at = HH.skips.upNextAt(state.skip, durMs()), nx;
     if (at === null || v.seeking || state.userSeekTarget !== null) return;
     if (ms < at - 2000) { if (state.upnext && !v.ended) hideUpNext(); state.upnextDismissed = false; return; }   // seeked back before the credits

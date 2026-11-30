@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   var HH = window.HH, K = HH.skips;
-  var skips = Data.lsGet('hh.skips', {}), segs = Data.lsGet('hh.segs', {}), loaded = false, busy = false;
+  var skips = Data.lsGet('hh.skips', {}), segs = Data.lsGet('hh.segs', {}), loaded = {}, busy = false;
   try { localStorage.removeItem('hh.marks'); } catch (e) { /* ignore */ }
   var PER_PASS = 120;   // AniSkip questions per app start at most; the rest follow on the next start
   var SEG_PER_PASS = 60;   // series episodes per app start (two questions each: TheIntroDB and IntroDB)
@@ -14,15 +14,19 @@
   function clean(r) { var o = {}; for (var k in r) if (['hlc', 'crc', 'device', 'key', 'schema'].indexOf(k) < 0) o[k] = r[k]; return o; }
   function save() { Data.lsSet('hh.skips', skips); }
   function saveSegs() { Data.lsSet('hh.segs', segs); }
+  /** The stick's records joined with this TV's (every episode from both, the newer answer wins), so a record written
+   *  by the phone or an older TV never throws away what this TV already knows. */
+  function loadOne(col, map, idField, persist) {
+    if (loaded[col]) return Promise.resolve();
+    return Data.store.getAll(col).then(function (r) {
+      loaded[col] = true;
+      Object.keys(r).forEach(function (k) { var x = r[k]; if (x && x.titleKey) map[x.titleKey] = K.joinRecords(map[x.titleKey], clean(x), idField); });
+      persist();
+    }, function (e) { if (window.Diag) Diag.log('warn', col + ' (intro times) not readable from the stick: ' + e.message); });
+  }
   function load() {
-    if (loaded || !shared()) return Promise.resolve();
-    return Promise.all([Data.store.getAll('skips').then(function (r) {
-      Object.keys(r).forEach(function (k) { var x = r[k]; if (x && x.titleKey) skips[x.titleKey] = clean(x); });
-      save();
-    }), Data.store.getAll('segs').then(function (r) {
-      Object.keys(r).forEach(function (k) { var x = r[k]; if (x && x.titleKey) segs[x.titleKey] = clean(x); });
-      saveSegs();
-    })]).then(function () { loaded = true; }, function (e) { if (window.Diag) Diag.log('warn', 'intro times not readable from the stick: ' + e.message); });
+    if (!shared()) return Promise.resolve();
+    return loadOne('skips', skips, 'malId', save).then(function () { return loadOne('segs', segs, 'imdbId', saveSegs); });
   }
 
   /** Background AniSkip lookups for anime that has a MyAnimeList id (after the artwork pass). */
@@ -62,8 +66,8 @@
       var budget = SEG_PER_PASS;
       function nextSeg(i) {
         if (i >= jobs.length || budget <= 0) return Promise.resolve();
-        var j = jobs[i], batch = j.todo.slice(0, Math.min(30, budget)); budget -= batch.length;
-        var eps = batch.map(function (x) { var m = /^s(\d+)e(\d+)$/.exec(x); return [Number(m[1]), Number(m[2])]; });
+        var j = jobs[i], batch = j.todo.slice(0, Math.min(10, budget)); budget -= batch.length;   // 10 episodes ≈ 20 questions, well inside the 60 s wait
+        var eps = batch.map(function (x) { var m = /^s(\d+)e(\d+)$/.exec(x.key); return [Number(m[1]), Number(m[2]), x.ask]; });
         return Luna.svc('segdb', { imdbId: j.imdbId, episodes: eps }, 60000).then(function (r) {
           if (!Object.keys(r.found || {}).length) return;
           segs[j.key] = K.mergeSegs(segs[j.key], j.key, j.imdbId, r.found, Date.now()); saveSegs();
@@ -81,7 +85,7 @@
   }
   function segsFor(entry) {
     var m = Meta.get(entry.titleKey), k = K.segEpisode(entry), rec = segs[entry.titleKey];
-    return k && m && rec && rec.imdbId === m.imdbId && rec.eps && rec.eps[k] ? rec.eps[k].r : null;
+    return k && m && rec && rec.imdbId === m.imdbId && rec.eps && rec.eps[k] ? K.segsList(rec.eps[k]) : null;
   }
   /** {intro, recap, credits} for an entry; chapters come from the file probe when it has them. */
   function forEntry(entry, chapters, durationMs) {

@@ -62,9 +62,18 @@ test('AniSkip: parse, pick the submission made for this cut, episode numbers per
   assert.deepStrictEqual(K.aniskipTodo(rec, 6702, [1, 2, 3, 3], 2000), [3]);
   assert.deepStrictEqual(K.aniskipTodo(rec, 6702, [1, 2, 3], 1000 + 15 * 86400000), [2, 3], 'empty answers are asked again after two weeks');
   assert.deepStrictEqual(K.aniskipTodo(rec, 999, [1], 2000), [1], 'another MAL id starts over');
-  var before = { titleKey: 'anime:fairy tail', malId: 6702, eps: { 1: { r: list.slice(0, 3), at: 1000 } } };   // saved before recaps were asked
-  assert.deepStrictEqual(K.aniskipTodo(before, 6702, [1, 2], 2000), [1, 2], 'answers saved before recaps were asked are asked again once');
-  assert.deepStrictEqual(Object.keys(K.mergeAniskip(before, 'anime:fairy tail', 6702, { 2: [] }, 3000).eps), ['2'], 'and replaced, not mixed');
+  var before = { titleKey: 'anime:fairy tail', malId: 6702, eps: { 1: { r: list.slice(0, 3), at: 1000 }, 3: { r: list.slice(0, 1), at: 1000 } } };   // saved before recaps were asked
+  assert.deepStrictEqual(K.aniskipTodo(before, 6702, [1, 2, 3], 2000), [1, 2, 3], 'episodes saved before recaps were asked are asked again');
+  var after = K.mergeAniskip(before, 'anime:fairy tail', 6702, { 1: list }, 3000);
+  assert.deepStrictEqual(after.eps[3], { r: list.slice(0, 1), at: 1000 }, 'one not asked yet keeps its intro meanwhile');
+  assert.deepStrictEqual(K.aniskipTodo(after, 6702, [1, 3], 4000), [3], 'only the old one is still to ask');
+  // the phone (or an older TV) writes the record without versions: joining keeps what this TV knows
+  var phone = { titleKey: 'anime:fairy tail', malId: 6702, eps: { 1: { r: list.slice(0, 3), at: 3500 }, 4: { r: [], at: 3600 } } };
+  var joined = K.joinRecords(after, phone, 'malId');
+  assert.deepStrictEqual(Object.keys(joined.eps).sort(), ['1', '3', '4']);
+  assert.strictEqual(joined.eps[1].v, 2, 'a newer answer from a version that does not ask for recaps does not undo this one');
+  assert.strictEqual(K.joinRecords(after, { malId: 1, eps: {} }, 'malId').malId, 1, 'another id on the stick wins');
+  assert.strictEqual(K.joinRecords(null, phone, 'malId'), phone); assert.strictEqual(K.joinRecords(after, null, 'malId'), after);
   assert.ok(/^s[0-9a-f]{24}$/.test(K.skipsKey('anime:fairy tail')));
 });
 
@@ -125,10 +134,10 @@ test('mkv: embedded SRT and ASS subtitles are read from any point of the file, s
 test('recap: chapters named Recap / Previously / Rezumat, in the first third, 5 s to 6 min', function () {
   var ch = [{ start: 0, name: 'Previously on' }, { start: 45000, name: 'Opening' }, { start: 135000, name: 'Part A' }, { start: 1300000, name: 'Credits' }];
   assert.deepStrictEqual(K.fromChapters(ch, 1400000), { intro: [45000, 135000], recap: [0, 45000], credits: 1300000 });
-  ['Recap', 'Rezumat', 'Anterior în serial', 'Récapitulatif', 'Résumé', 'Was bisher geschah', 'Story so far'].forEach(function (n) {
+  ['Recap', 'Rezumat', 'Anterior în serial', 'Récapitulatif', "Résumé de l'épisode", 'Was bisher geschah', 'Story so far', 'Recapitulation', 'Last time on Show'].forEach(function (n) {
     assert.deepStrictEqual(K.fromChapters([{ start: 0, name: n }, { start: 30000, name: 'Episode' }], 1400000).recap, [0, 30000], n);
   });
-  ['Prologue', 'Chapter 1', 'Opening', 'Capitolul 1', 'Escape'].forEach(function (n) {
+  ['Prologue', 'Chapter 1', 'Opening', 'Capitolul 1', 'Escape', 'The Last Time', 'Resume', 'Anterior'].forEach(function (n) {
     assert.strictEqual(K.fromChapters([{ start: 0, name: n }, { start: 30000, name: 'Episode' }], 1400000).recap, null, n);
   });
   assert.strictEqual(K.fromChapters([{ start: 0, name: 'Recap' }, { start: 3000, name: 'A' }], 1400000).recap, null, 'too short');
@@ -143,24 +152,39 @@ test('TheIntroDB and IntroDB: parse, check, and the order of sources', function 
   // answers as they come (Game of Thrones S02E01 on both, 2026-11-30), plus a recap
   var a = K.parseTheIntroDb({ tvdb_id: 121361, type: 'tv', season: 2, episode: 1, intro: [{ start_ms: null, end_ms: 114087 }], credits: [{ start_ms: 3081451, end_ms: null }],
     recap: [{ start_ms: 0, end_ms: 62000 }, { start_ms: 5, end_ms: 2 }] });
-  assert.deepStrictEqual(a, [['intro', 0, 114087], ['recap', 0, 62000], ['credits', 3081451, null]]);
+  assert.deepStrictEqual(a, [['intro', 0, 114087, 'from-start'], ['recap', 0, 62000], ['credits', 3081451, null]]);
   var b = K.parseIntroDb({ imdb_id: 'tt0944947', media_type: 'tv', intro: { start_sec: 6, end_sec: 109, start_ms: 6000, end_ms: 109000, confidence: 1 }, recap: null,
     outro: { start_ms: 3080000, end_ms: 3164000 }, post_credits: null, no_recap: false });
   assert.deepStrictEqual(b, [['intro', 6000, 109000], ['credits', 3080000, 3164000]]);
   assert.deepStrictEqual(K.parseIntroDb({ recap: { start_sec: 0, end_sec: 40 } }), [['recap', 0, 40000]], 'seconds when ms are missing');
   [null, 'x', [], { intro: 'x' }, { intro: [null, { start_ms: 'a' }] }].forEach(function (o) { assert.deepStrictEqual(K.parseTheIntroDb(o), []); assert.deepStrictEqual(K.parseIntroDb(o), []); });
-  var dur = 3200000;
-  assert.deepStrictEqual(K.fromSegDb(a.concat(b), dur), { intro: [0, 114087], recap: [0, 62000], credits: 3081451 }, 'TheIntroDB first');
-  assert.strictEqual(K.fromSegDb([['credits', 1500000, null]], dur).credits, null, 'credits not in the last quarter: another cut');
-  assert.strictEqual(K.fromSegDb([['credits', 2500000, null]], dur).credits, null, 'more than 10 minutes of credits: another cut');
-  assert.strictEqual(K.fromSegDb([['credits', 3081451, null]], 0).credits, null, 'no credits without a length');
-  assert.strictEqual(K.fromSegDb([['intro', 3300000, 3390000]], dur).intro, null, 'past the end of this file');
+  var ep = { t: { r: a, at: 1 }, i: { r: b, at: 1 } }, both = K.segsList(ep);
+  assert.deepStrictEqual(both[0], ['intro', 0, 114087, 'from-start', 't']);
+  // IntroDB's intro has a real start: it beats TheIntroDB's "from the beginning"; IntroDB's credits end at this file's end
+  assert.deepStrictEqual(K.fromSegDb(both, 3165000), { intro: [6000, 109000], recap: [0, 62000], credits: 3080000 });
+  // credits start the countdown, so only for the same cut
+  assert.strictEqual(K.fromSegDb(both, 3230000).credits, null, 'IntroDB credits end 66 s before this file ends: another cut');
+  assert.strictEqual(K.fromSegDb([['credits', 3081451, null, null, 't']], 3200000).credits, null, 'no end and nobody to agree');
+  assert.strictEqual(K.fromSegDb([['credits', 3081451, null, null, 't'], ['credits', 3084000, null, null, 'i']], 3200000).credits, 3084000, 'both agree: the later time');
+  assert.strictEqual(K.fromSegDb([['credits', 3081451, null, null, 't'], ['credits', 3070000, null, null, 'i']], 3200000).credits, null, 'they disagree');
+  assert.strictEqual(K.fromSegDb([['credits', 3150000, 3200000, null, 't'], ['credits', 3160000, 3190000, null, 'i']], 3200000).credits, 3160000, 'the latest wins');
+  assert.strictEqual(K.fromSegDb([['credits', 1500000, 3200000, null, 't']], 3200000).credits, null, 'not in the last quarter');
+  assert.strictEqual(K.fromSegDb([['credits', 2500000, 3200000, null, 't']], 3200000).credits, null, 'more than 10 minutes of credits');
+  assert.strictEqual(K.fromSegDb([['credits', 3081451, 3200000]], 0).credits, null, 'no credits without a length');
+  assert.strictEqual(K.fromSegDb([['intro', 3300000, 3390000]], 3200000).intro, null, 'past the end of this file');
   // chapters and AniSkip win over the databases; the databases win over the season mark
-  var e = { itemId: 'f1_a', titleKey: 'show:x', parsed: { season: 2, episodes: [1] } };
-  var r = K.resolve(e, { segs: a, durationMs: dur });
-  assert.deepStrictEqual(r, { intro: { start: 0, end: 114087, source: 'db' }, recap: null, credits: { start: 3081451, source: 'db' } }, 'a recap inside the intro is dropped');
+  var e = { itemId: 'f1_a', titleKey: 'show:x', parsed: { season: 2, episodes: [1] } }, dur = 3165000;
+  var r = K.resolve(e, { segs: K.segsList({ t: { r: a, at: 1 } }), durationMs: dur });
+  assert.deepStrictEqual(r, { intro: { start: 62000, end: 114087, source: 'db' }, recap: { start: 0, end: 62000, source: 'db' }, credits: null },
+    '"Previously on" then the titles timed as one intro from the beginning: recap first, then the intro');
   r = K.resolve(e, { segs: [['recap', 0, 50000], ['intro', 40000, 120000]], durationMs: dur });
   assert.deepStrictEqual(r.recap, { start: 0, end: 40000, source: 'db' }, 'a recap running into the intro ends where the intro starts');
+  r = K.resolve(e, { segs: [['recap', 30000, 50000], ['intro', 20000, 120000]], durationMs: dur });
+  assert.strictEqual(r.recap, null, 'a recap inside the intro is not one');
+  r = K.resolve(e, { segs: K.segsList({ t: { r: [['recap', 0, 62000]], at: 1 }, i: { r: [['intro', 6000, 109000]], at: 1 } }), durationMs: dur });
+  assert.deepStrictEqual([r.recap, r.intro.start], [null, 6000], 'the intro would cut away most of the recap: they disagree, the intro is kept');
+  r = K.resolve(e, { segs: [['recap', 0, 20000], ['intro', 60000, 120000]], durationMs: dur });
+  assert.deepStrictEqual([r.recap.end, r.intro.start], [20000, 60000], 'apart: both as they are');
   r = K.resolve(e, { chapters: [{ start: 0, name: 'Recap' }, { start: 20000, name: 'Opening' }, { start: 100000, name: 'A' }], segs: [['recap', 0, 50000], ['intro', 40000, 120000]], durationMs: dur });
   assert.deepStrictEqual([r.recap, r.intro.source], [{ start: 0, end: 20000, source: 'chapters' }, 'chapters']);
   var marks = K.applyMark(null, { itemId: 'f1_b', titleKey: 'show:x', parsed: { season: 2, episodes: [2] } }, 'intro', [1000, 60000], dur);
@@ -170,13 +194,19 @@ test('TheIntroDB and IntroDB: parse, check, and the order of sources', function 
 test('series lookups: which episodes, what is asked again', function () {
   assert.strictEqual(K.segEpisode({ parsed: { season: 2, episodes: [5, 6] } }), 's2e5');
   assert.strictEqual(K.segEpisode({ parsed: { episodes: [3] } }), 's1e3');
+  assert.strictEqual(K.segEpisode({ parsed: { season: 0, episodes: [1] } }), null, 'specials are numbered differently everywhere');
   assert.strictEqual(K.segEpisode({ parsed: { absolute: 120, episodes: [120] } }), null, 'anime by absolute number');
   assert.strictEqual(K.segEpisode({ parsed: {} }), null); assert.strictEqual(K.segEpisode(null), null);
   assert.ok(K.imdbOk('tt0944947')); assert.ok(!K.imdbOk('0944947')); assert.ok(!K.imdbOk('tt1 OR 1'));
-  var rec = K.mergeSegs(null, 'show:x', 'tt0944947', { s1e1: [['intro', 0, 60000]], s1e2: [] }, 1000);
-  assert.deepStrictEqual(K.segsTodo(rec, 'tt0944947', ['s1e1', 's1e2', 's1e3', 's1e3', null], 2000), ['s1e3']);
-  assert.deepStrictEqual(K.segsTodo(rec, 'tt0944947', ['s1e1', 's1e2'], 1000 + 15 * 86400000), ['s1e2'], 'empty answers asked again after two weeks');
-  assert.deepStrictEqual(K.segsTodo(rec, 'tt0000001', ['s1e1'], 2000), ['s1e1'], 'another IMDb id starts over');
+  var rec = K.mergeSegs(null, 'show:x', 'tt0944947', { s1e1: { t: [['intro', 0, 60000]], i: [] }, s1e2: { t: [] } }, 1000);
+  assert.deepStrictEqual(K.segsTodo(rec, 'tt0944947', ['s1e1', 's1e2', 's1e3', 's1e3', null], 2000), [{ key: 's1e2', ask: 'i' }, { key: 's1e3', ask: 'ti' }],
+    'IntroDB did not answer for s1e2: only it is asked again');
+  assert.deepStrictEqual(K.segsTodo(rec, 'tt0944947', ['s1e1'], 1000 + 15 * 86400000), [{ key: 's1e1', ask: 'i' }], 'an empty answer is asked again after two weeks');
+  assert.deepStrictEqual(K.segsTodo(rec, 'tt0000001', ['s1e1'], 2000), [{ key: 's1e1', ask: 'ti' }], 'another IMDb id starts over');
+  rec = K.mergeSegs(rec, 'show:x', 'tt0944947', { s1e2: { i: [['recap', 0, 30000]] } }, 3000);
+  assert.deepStrictEqual(rec.eps.s1e2.t, { r: [], at: 1000 }, 'the side already known is kept');
+  assert.deepStrictEqual(K.segsList(rec.eps.s1e2), [['recap', 0, 30000, null, 'i']]);
+  assert.strictEqual(rec.eps.s1e2.v, 1);
   assert.ok(/^g[0-9a-f]{24}$/.test(K.segsKey('show:x')));
 });
 
