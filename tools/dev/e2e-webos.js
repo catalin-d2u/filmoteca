@@ -25,13 +25,13 @@ if (!fs.existsSync(longMkv)) {
   cp.execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=96x54:r=4:d=900', '-i', srtPath, '-map', '0', '-map', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '40',
     '-c:s', 'srt', '-metadata:s:s:0', 'language=rum', longMkv]);
 }
-// "Capitole": four episodes with a Recap (0–5 s), an Opening (5–20 s) and an Ending (from 120 s) chapter, for skip recap,
-// skip intro and the next-episode card
+// "Capitole": four episodes with a Recap (1–6 s, like a series where it starts after a second), an Opening (6–20 s)
+// and an Ending (from 120 s) chapter, for skip recap, skip intro and the next-episode card
 var capDir = path.join(MEDIA, 'Seriale', 'Capitole', 'Season 1');
 if (!fs.existsSync(path.join(capDir, 'Capitole.S01E04.mkv'))) {
   fs.mkdirSync(capDir, { recursive: true });
   var chap = path.join(shots, 'chapters.txt');
-  fs.writeFileSync(chap, ';FFMETADATA1\n' + [[0, 5000, 'Recap'], [5000, 20000, 'Opening'], [20000, 120000, 'Part A'], [120000, 180000, 'Ending']]
+  fs.writeFileSync(chap, ';FFMETADATA1\n' + [[0, 1000, 'Logo'], [1000, 6000, 'Recap'], [6000, 20000, 'Opening'], [20000, 120000, 'Part A'], [120000, 180000, 'Ending']]
     .map(function (c) { return '[CHAPTER]\nTIMEBASE=1/1000\nSTART=' + c[0] + '\nEND=' + c[1] + '\ntitle=' + c[2] + '\n'; }).join(''));
   ['01', '02', '03', '04'].forEach(function (n) {   // a different comment per file: each episode gets its own fingerprint
     require('child_process').execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', path.join(MEDIA, 'Seriale', 'Proba', 'Season 1', 'Proba.S01E01.mkv'), '-i', chap,
@@ -197,22 +197,32 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.evaluate(function (k) { App.go('detail', { key: k }); }, capKey);
     await page.waitForSelector('[data-ep]');
     var capIds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-ep]'), function (el) { return el.dataset.ep; }); });
-    await page.click('[data-ep="' + capIds[0] + '"]');
-    // ---- skip recap first: the "Recap" chapter (0–5 s), then the intro button takes over at once ----
-    await page.waitForSelector('#skip-intro:not(.hidden)', { timeout: 30000 });
-    await page.evaluate(function () { var v = document.getElementById('video'); v.pause(); v.currentTime = 1; v.play(); });   // the start may have resumed later
-    await page.waitForFunction(function () { var b = document.getElementById('skip-intro'), v = document.getElementById('video'); return !b.classList.contains('hidden') && b.dataset.seg === 'recap' && v.currentTime < 4; }, null, { timeout: 15000 });
+    // opened with the remote (not the pointer: with the pointer in use, the focus follows whatever is under it)
+    await page.evaluate(function (id) { Nav.focus(document.querySelector('[data-ep="' + id + '"]')); }, capIds[0]);
+    await page.keyboard.press('Enter');
+    // ---- skip recap first: the "Recap" chapter starts at 1 s, while the bar the app shows at the start is still open.
+    // The "Sari peste rezumat" pill must come onto that bar at once, focused, so one OK skips (Netflix-like) ----
+    await page.waitForFunction(function () {
+      var osd = document.getElementById('osd'), p = document.querySelector('#osd-actions [data-act="skip"]');
+      return !osd.classList.contains('hidden') && p && p.dataset.seg === 'recap';
+    }, null, { timeout: 15000 });
     await page.screenshot({ path: path.join(shots, '08a-skip-recap.png') });
-    var recapInfo = await page.evaluate(function () { return { t: document.getElementById('video').currentTime, text: document.getElementById('skip-intro').textContent }; });
+    var recapInfo = await page.evaluate(function () {
+      var p = document.querySelector('#osd-actions [data-act="skip"]');
+      return { t: document.getElementById('video').currentTime, text: p.textContent, focused: Nav.current() === p, floating: !document.getElementById('skip-intro').classList.contains('hidden'),
+        acts: Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]'), function (b) { return b.dataset.act; }) };
+    });
+    step('skip recap: the pill comes onto the open start bar as soon as the recap starts, focused, alone (no second button, no "De la început")',
+      /Sari peste rezumat/.test(recapInfo.text) && recapInfo.focused && !recapInfo.floating && recapInfo.acts[0] === 'skip' && recapInfo.acts.indexOf('startover') < 0 && recapInfo.t >= 1 && recapInfo.t < 6,
+      JSON.stringify(recapInfo));
     await page.keyboard.press('Enter');
     await sleep(250);
-    await page.keyboard.press('Enter');   // a second OK while the TV jumps must not also skip the intro that follows
-    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime >= 4.9 && !v.seeking; }, null, { timeout: 10000 });
+    await page.keyboard.press('Enter');   // a second OK while the TV jumps must not also skip the intro that follows, nor pause
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime >= 5.9 && !v.seeking; }, null, { timeout: 10000 });
     await page.waitForFunction(function () { var b = document.getElementById('skip-intro'); return !b.classList.contains('hidden') && b.dataset.seg === 'intro'; }, null, { timeout: 10000 });
-    var afterRecap = await page.evaluate(function () { var v = document.getElementById('video'); return { t: v.currentTime, paused: v.paused, text: document.getElementById('skip-intro').textContent }; });
-    step('skip recap: "Sari peste rezumat" during the "Recap" chapter, OK jumps to its end (00:00:05), a quick second OK does nothing',
-      /Sari peste rezumat/.test(recapInfo.text) && recapInfo.t < 5 && afterRecap.t >= 4.9 && afterRecap.t < 12 && !afterRecap.paused,
-      'shown at ' + recapInfo.t.toFixed(1) + ' s, after OK ' + afterRecap.t.toFixed(1) + ' s, paused ' + afterRecap.paused);
+    var afterRecap = await page.evaluate(function () { var v = document.getElementById('video'); return { t: v.currentTime, paused: v.paused, osd: !document.getElementById('osd').classList.contains('hidden'), text: document.getElementById('skip-intro').textContent }; });
+    step('skip recap: OK jumps to its end (00:00:06) and closes the bar; a quick second OK does nothing',
+      afterRecap.t >= 5.9 && afterRecap.t < 12 && !afterRecap.paused && !afterRecap.osd, JSON.stringify(afterRecap));
     step('skip recap: right after it, the button becomes "Sari peste intro"', /Sari peste intro/.test(afterRecap.text), afterRecap.text);
     await sleep(2100);   // past the 2 s in which OK is ignored after a jump
     await page.screenshot({ path: path.join(shots, '08-skip-intro.png') });
@@ -242,6 +252,12 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       'shown at ' + skipInfo.t.toFixed(1) + ' s, after OK ' + afterSkip.toFixed(1) + ' s');
     step('skip intro: the button goes away once pressed, even while the TV still reports the old spot; one jump only',
       reshown === 0 && seeks.length === 1, 'button back ' + reshown + ' times in 1.5 s, jumps: ' + JSON.stringify(seeks));
+    // back to the start with the remote (the viewer moves around, the bar is theirs): the pill comes onto the bar when
+    // the recap starts, but the focus stays where the viewer had it
+    await page.evaluate(function () { Player.onKey({ keyCode: Nav.KEY.REW }); });
+    await page.waitForFunction(function () { var p = document.querySelector('#osd-actions [data-act="skip"]'); return p && p.dataset.seg === 'recap'; }, null, { timeout: 10000 });
+    var own = await page.evaluate(function () { var c = Nav.current(); return { focus: c && (c.id || c.dataset.act), t: document.getElementById('video').currentTime, osd: !document.getElementById('osd').classList.contains('hidden'), floating: !document.getElementById('skip-intro').classList.contains('hidden') }; });
+    step('skip recap: on a bar the viewer opened, the pill appears without taking the focus', own.focus === 'osd-seek' && own.osd && !own.floating && own.t < 6, JSON.stringify(own));
     await page.waitForFunction(function () { var t = document.querySelector('#video track'); return t && t.track.cues && t.track.cues.length > 30; }, null, { timeout: 15000 });
     var cue0 = await page.evaluate(function () { return document.querySelector('#video track').track.cues[0].startTime; });
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
@@ -323,10 +339,11 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var firstHasPrev = await page.evaluate(function (id) { return !!HH.library.previousEpisode(Data.lib(), id); }, capIds[0]);
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });   // E03 has both: they fit on one line
     var bar3 = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]:not([data-act="skip"])'), function (b) { var r = b.getBoundingClientRect(); return { act: b.dataset.act, right: Math.round(r.right), h: Math.round(r.height) }; }); });
+    var skip3 = await page.evaluate(function () { return !!document.querySelector('#osd-actions [data-act="skip"]'); });   // E03 opens in its recap: "Sari peste rezumat" stands in for "De la început"
     var fits = bar3.every(function (b) { return b.right <= 1920 && (/^(back10|toggle|fwd10)$/.test(b.act) || b.h < 90); });   // one line: no pill grows to two
     step('previous episode: "Anterior" before "Următorul" on one line, goes from E04 back to E03 only, even with 6 OKs while a slow stick answers; none on E01',
       /S01E03/.test(afterPrev.sub) && bar4.join(',') === 'back10,toggle,fwd10,tracks,startover,prev' && prevBox && prevBox.text === 'Anterior' && fits &&
-      bar3.map(function (b) { return b.act; }).join(',') === 'back10,toggle,fwd10,tracks,startover,prev,next' && !firstHasPrev,
+      bar3.map(function (b) { return b.act; }).join(',') === (skip3 ? 'back10,toggle,fwd10,tracks,prev,next' : 'back10,toggle,fwd10,tracks,startover,prev,next') && !firstHasPrev,
       'after OKs: ' + afterPrev.sub + '; E04: ' + bar4.join(',') + '; E03: ' + bar3.map(function (b) { return b.act; }).join(',') + ' ' + JSON.stringify(bar3.slice(-4)) + '; E01 has one: ' + firstHasPrev);
     // ---- the subtitle choice is shared through the stick: "Off" on the TV, then Romanian chosen later on the phone ----
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });

@@ -392,6 +392,20 @@
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
     var intro = offersSkip(v.currentTime * 1000);   // "recap", "intro" or null
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
+    drawActions(intro);
+    Nav.setLayer(osd);
+    Nav.focus(osd.querySelector('[data-act="' + (keep || (intro ? 'skip' : 'seek')) + '"]') || $('osd-seek'));
+    $('osd-seek').onclick = function (ev) {   // Magic Remote pointer: jump to the clicked spot
+      if (!ev.detail || !v.duration) return;
+      var r = this.querySelector('.bar').getBoundingClientRect(), x = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      userSeek(x * v.duration - (state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime));
+    };
+    paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime);
+    clearTimeout(osdTimer);
+    if (autohide) osdTimer = setTimeout(hideOsd, 5000);
+  }
+  /** The bar's buttons; intro: the "Sari peste …" pill to show first ("recap", "intro" or null). */
+  function drawActions(intro) {
     var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId), pv = entry && HH.library.previousEpisode(Data.lib(), entry.itemId);
     $('osd-actions').innerHTML = [
       intro ? '<span class="pill skip" data-f data-act="skip" data-seg="' + intro + '">' + Icon.x('skip') + ' ' + skipLabel(intro) + '</span>' : '',
@@ -404,17 +418,21 @@
       pv ? '<span class="pill" data-f data-act="prev">' + Icon.x('prev') + ' ' + T.prevShort + '</span>' : '',
       nx ? '<span class="pill" data-f data-act="next">' + Icon.x('next') + ' ' + T.nextShort + '</span>' : ''
     ].join('');
-    Nav.setLayer(osd);
-    Nav.focus(osd.querySelector('[data-act="' + (keep || (intro ? 'skip' : 'seek')) + '"]') || $('osd-seek'));
     Array.prototype.forEach.call($('osd-actions').querySelectorAll('[data-act]'), function (b) { b.onclick = function () { act(b.dataset.act); }; });
-    $('osd-seek').onclick = function (ev) {   // Magic Remote pointer: jump to the clicked spot
-      if (!ev.detail || !v.duration) return;
-      var r = this.querySelector('.bar').getBoundingClientRect(), x = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
-      userSeek(x * v.duration - (state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime));
-    };
-    paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime);
-    clearTimeout(osdTimer);
-    if (autohide) osdTimer = setTimeout(hideOsd, 5000);
+  }
+  /** The recap or intro starts (or ends) while the bar is open, e.g. the bar the app shows when an episode opens and a
+   * recap from second 1: the "Sari peste …" pill comes (or goes) at once, like on Netflix, instead of only after the bar
+   * hides. On the bar the app opened by itself it also takes the focus, so OK skips; a viewer moving around keeps theirs. */
+  function syncSkipPill(seg) {
+    var pill = $('osd-actions').querySelector('[data-act="skip"]');
+    if (pill && seg && pill.dataset.seg !== seg) { pill.dataset.seg = seg; pill.innerHTML = Icon.x('skip') + ' ' + skipLabel(seg); return; }   // from the recap into the intro
+    if (!!pill === !!seg) return;
+    var cur = Nav.current(), inBar = cur && $('osd-actions').contains(cur), keep = inBar ? cur.dataset.act : null;
+    // the recap ended under a focused "Sari peste rezumat": an OK meant for it must not pause on the button that gets the focus
+    if (keep === 'skip') state.pillGoneUntil = Date.now() + 1500;
+    drawActions(seg);
+    if (seg && state.osdAuto) Nav.focus($('osd-actions').querySelector('[data-act="skip"]'));
+    else if (inBar) Nav.focus($('osd-actions').querySelector('[data-act="' + keep + '"]') || (state.osdAuto ? $('osd-seek') : $('osd-actions').querySelector('[data-act="toggle"]')));
   }
   /** Hides the controls and gives the remote back to the player, without looking at the intro/credits again. */
   function quietOsd() {
@@ -539,9 +557,9 @@
     if (!entry || state.closing) return;
     if (state.nextPending) { hideSkip(); return; }   // "Redă acum" pressed: no card again while this episode is being saved
     var ms = t * 1000, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
-    var seg = offersSkip(ms), pill = osdOpen && $('osd-actions').querySelector('[data-act="skip"]');
+    var seg = offersSkip(ms);
     if (seg && !v.seeking && !osdOpen && !menuOpen && !state.upnext) showSkip(seg); else hideSkip();
-    if (pill && seg && pill.dataset.seg !== seg) { pill.dataset.seg = seg; pill.innerHTML = Icon.x('skip') + ' ' + skipLabel(seg); }   // the bar stayed open from the recap into the intro
+    if (osdOpen && !menuOpen && !v.seeking && state.userSeekTarget === null && !state.upnext) syncSkipPill(seg);
     var at = HH.skips.upNextAt(state.skip, durMs()), nx;
     if (at === null || v.seeking || state.userSeekTarget !== null) return;
     if (ms < at - 2000) { if (state.upnext && !v.ended) hideUpNext(); state.upnextDismissed = false; return; }   // seeked back before the credits
@@ -655,6 +673,7 @@
     }
     if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipSegment(); return true; }
     if (k === K.OK && !menuOpen && !osdOpen && Date.now() < (state.skipGraceUntil || 0)) return true;
+    if (k === K.OK && osdOpen && !menuOpen && Date.now() < (state.pillGoneUntil || 0)) return true;
     if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) {
       // Back hides the controls the viewer opened; the ones the app shows at the start do not need a second Back to leave
       if (menuOpen) { menu.classList.add('hidden'); showOsd(true); } else if (osdOpen && !state.osdAuto) hideOsd(); else close();
