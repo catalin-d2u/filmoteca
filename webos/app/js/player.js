@@ -23,7 +23,7 @@
     entry = e; profile = p; opts = o || {};
     state = { userSeekTarget: null, seekTimer: null, programmaticSeek: false, firstFrame: false, retryTimer: null, startWall: Date.now(), subs: [], subIndex: -1, overlayCues: null,
       subToken: 0, userPickedSub: false, subPrefKey: 'hh.subPref.' + p.profileId + '.' + (e.titleKey || ''),
-      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, introSkipped: false, upnext: null, upnextDismissed: false, completed: false, loading: true };
+      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, skipped: {}, upnext: null, upnextDismissed: false, completed: false, loading: true };
     state.subDelayMs = Data.lsGet(state.delayKey, 0) || 0;
     state.subPref = HH.subtitles.newerPref(Data.lsGet(state.subPrefKey, null), null);
     loadSharedSubPref();
@@ -390,17 +390,17 @@
   function showOsd(autohide) {
     state.osdAuto = false;
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
-    var intro = offersSkip(v.currentTime * 1000);
+    var intro = offersSkip(v.currentTime * 1000);   // "recap", "intro" or null
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
     var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId), pv = entry && HH.library.previousEpisode(Data.lib(), entry.itemId);
     $('osd-actions').innerHTML = [
-      intro ? '<span class="pill skip" data-f data-act="skip">' + Icon.x('skip') + ' ' + T.skipIntro + '</span>' : '',
+      intro ? '<span class="pill skip" data-f data-act="skip">' + Icon.x('skip') + ' ' + skipLabel(intro) + '</span>' : '',
       '<span class="rbtn" data-f data-act="back10">' + Icon.x('back10') + '</span>',
       '<span class="rbtn big" data-f data-act="toggle">' + Icon.x(v.paused ? 'play' : 'pause') + '</span>',
       '<span class="rbtn" data-f data-act="fwd10">' + Icon.x('fwd10') + '</span>',
       '<span class="gap"></span>',
       '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audioAndSubs + '</span>',
-      intro ? '' : '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',   // during the intro "Sari peste intro" takes its place
+      intro ? '' : '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',   // during the recap/intro "Sari peste …" takes its place
       pv ? '<span class="pill" data-f data-act="prev">' + Icon.x('prev') + ' ' + T.prevShort + '</span>' : '',
       nx ? '<span class="pill" data-f data-act="next">' + Icon.x('next') + ' ' + T.nextShort + '</span>' : ''
     ].join('');
@@ -434,8 +434,8 @@
     if (a === 'toggle') { if (v.paused) { refreshThenPlay(); } else v.pause(); showOsd(true); }
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
     else if (a === 'tracks') { listAudio(); showMenu('tracks'); }
-    else if (a === 'skip') { skipIntro(); hideOsd(); }
-    else if (a === 'startover') { state.introSkipped = false; state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
+    else if (a === 'skip') { skipSegment(); hideOsd(); }
+    else if (a === 'startover') { state.skipped = {}; state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
     else if (a === 'prev') { var pv = HH.library.previousEpisode(Data.lib(), entry.itemId); if (pv) playNext(pv); }   // opens at its saved spot, like "Următorul"
   }
@@ -462,7 +462,7 @@
   function commitSeek() {
     clearTimeout(state.seekTimer);
     if (state.userSeekTarget === null) return;
-    var t = state.userSeekTarget; state.userSeekTarget = null; state.introSkipped = false; v.currentTime = t; paintSeek(t);   // went back into the intro: offer it again
+    var t = state.userSeekTarget; state.userSeekTarget = null; state.skipped = {}; v.currentTime = t; paintSeek(t);   // went back into the recap/intro: offer it again
   }
   /** Netflix-style scrubbing on the focused bar: 10 s per press, faster while the key is held (up to 1/40 of the file). */
   var scrub = { n: 0, last: 0, dir: 0 };
@@ -539,25 +539,39 @@
     if (!entry || state.closing) return;
     if (state.nextPending) { hideSkip(); return; }   // "Redă acum" pressed: no card again while this episode is being saved
     var ms = t * 1000, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
-    if (offersSkip(ms) && !v.seeking && !osdOpen && !menuOpen && !state.upnext) showSkip(); else hideSkip();
+    var seg = offersSkip(ms);
+    if (seg && !v.seeking && !osdOpen && !menuOpen && !state.upnext) showSkip(seg); else hideSkip();
     var at = HH.skips.upNextAt(state.skip, durMs()), nx;
     if (at === null || v.seeking || state.userSeekTarget !== null) return;
     if (ms < at - 2000) { if (state.upnext && !v.ended) hideUpNext(); state.upnextDismissed = false; return; }   // seeked back before the credits
     if (ms >= at && !state.upnext && !state.upnextDismissed && (nx = HH.library.nextEpisode(Data.lib(), entry.itemId))) showUpNext(nx);
   }
-  function showSkip() {
-    var b = $('skip-intro'); if (!b.classList.contains('hidden')) return;
-    b.innerHTML = Icon.x('skip') + ' ' + T.skipIntro; b.onclick = skipIntro; b.classList.remove('hidden');
+  function skipLabel(seg) { return seg === 'recap' ? T.skipRecap : T.skipIntro; }
+  /** seg: "recap" or "intro". A recap that ends where the intro starts hands the button over without hiding it. */
+  function showSkip(seg) {
+    seg = seg === 'recap' ? 'recap' : 'intro';
+    var b = $('skip-intro'); if (!b.classList.contains('hidden') && b.dataset.seg === seg) return;
+    b.dataset.seg = seg; b.innerHTML = Icon.x('skip') + ' ' + skipLabel(seg); b.onclick = skipSegment; b.classList.remove('hidden');
   }
   function hideSkip() { var b = $('skip-intro'); if (b) b.classList.add('hidden'); }
-  /** Once pressed, "Sari peste intro" stays away until the viewer seeks back themselves. The TV keeps reporting the old
-   * spot for a moment while it seeks, so the button used to come back, and each new OK jumped to the intro's end again. */
-  function offersSkip(ms) { return !state.introSkipped && HH.skips.inIntro(state.skip, ms); }
-  function skipIntro() {
-    if (!state.skip || !state.skip.intro || state.introSkipped) return;
-    state.introSkipped = true;
+  /** Once pressed, "Sari peste rezumat" / "Sari peste intro" stays away until the viewer seeks back themselves. The TV
+   * keeps reporting the old spot for a moment while it seeks, so the button used to come back, and each new OK jumped to
+   * the intro's end again. Returns "recap", "intro" or null. */
+  function offersSkip(ms) {
+    var sk = state.skipped || {};
+    if (!sk.recap && HH.skips.inRecap(state.skip, ms)) return 'recap';
+    if (!sk.intro && HH.skips.inIntro(state.skip, ms)) return 'intro';
+    return null;
+  }
+  function skipSegment() {
+    // a second OK while the TV is still jumping must not skip the intro that comes right after the recap
+    if (!state.skip || Date.now() < (state.skipGraceUntil || 0)) return;
+    var b = $('skip-intro'), seg = b && !b.classList.contains('hidden') ? b.dataset.seg : offersSkip(v.currentTime * 1000);
+    var part = seg === 'recap' ? state.skip.recap : seg === 'intro' ? state.skip.intro : null;
+    if (!part || state.skipped[seg]) return;
+    state.skipped[seg] = true;
     state.skipGraceUntil = Date.now() + 2000;   // the TV takes a moment to jump; a second OK meanwhile used to pause the episode
-    hideSkip(); v.currentTime = state.skip.intro.end / 1000;   // 'seeked' saves the new position
+    hideSkip(); v.currentTime = part.end / 1000;   // 'seeked' saves the new position
   }
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
   function showUpNext(nx) {
@@ -638,7 +652,7 @@
       if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) { hideUpNext(); state.upnextDismissed = true; if (v.ended) close(); return true; }
       if (k === K.UP || k === K.DOWN || k === K.LEFT || k === K.RIGHT) return true;
     }
-    if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipIntro(); return true; }
+    if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipSegment(); return true; }
     if (k === K.OK && !menuOpen && !osdOpen && Date.now() < (state.skipGraceUntil || 0)) return true;
     if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) {
       // Back hides the controls the viewer opened; the ones the app shows at the start do not need a second Back to leave

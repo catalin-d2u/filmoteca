@@ -112,7 +112,7 @@
     function li(label, text) { return '<li><b>' + esc(label) + ':</b> ' + esc(text) + '</li>'; }
     return '<h2>' + T.about + '</h2><div class="about" data-f data-id="about" id="about"><div class="ver"><b>' + T.appName + '</b> <span id="about-ver"></span></div>' +
       '<h3>' + T.aboutSources + '</h3><ul>' + li(T.aboutTmdbL, T.aboutTmdb) + li(T.aboutWhereL, T.aboutWhere) + li(T.aboutAnimeL, T.aboutAnime) +
-      li(T.aboutStickL, T.aboutStick) + li(T.aboutImdbL, HH.meta.IMDB_NOTICE) + li(T.aboutTrailerL, T.aboutTrailer) + '</ul>' +
+      li(T.aboutStickL, T.aboutStick) + li(T.aboutImdbL, HH.meta.IMDB_NOTICE) + li(T.aboutTrailerL, T.aboutTrailer) + li(T.aboutSkipsL, T.aboutSkips) + '</ul>' +
       '<h3>' + T.aboutNetTitle + '</h3><ul><li>' + esc(T.aboutNet) + '</li></ul></div>';
   }
   /** The app's version, from its appinfo.json (read once). */

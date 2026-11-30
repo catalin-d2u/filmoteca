@@ -59,7 +59,7 @@ var RO = {
   plainFallback: 'text simplu (stil ASS pierdut)', embeddedNotExposed: 'încorporată – televizorul nu o expune aplicațiilor', embedded: 'încorporată', embeddedFailed: 'Subtitrarea din fișier nu a putut fi citită',
   bitmapSub: 'imagine (PGS/VobSub) – nu poate fi convertită', notOnDlna: 'Fișierul nu apare pe serverul media',
   restart: 'Repornește', startOver: 'De la început', resumeAt: 'Continuă de la', playError: 'Redarea a eșuat',
-  skipIntro: 'Sari peste intro', playNow: 'Redă acum', startsIn: 'Începe în', subSize: 'Mărime', subDelay: 'Decalaj',
+  skipIntro: 'Sari peste intro', skipRecap: 'Sari peste rezumat', playNow: 'Redă acum', startsIn: 'Începe în', subSize: 'Mărime', subDelay: 'Decalaj',
   subDelayHint: '+ înseamnă că subtitrarea apare mai târziu, − mai devreme', introMarks: 'Intro',
   details: 'Detalii', episodeN: 'Episodul ', oneAudio: 'O singură pistă audio', audioLocked: 'Televizorul nu permite aplicațiilor să schimbe pista audio pentru acest fișier.',
   track: 'Pista', imdbNote: 'Nota IMDb: ', shareNotSet: 'Folderul partajat nu este configurat', dlnaDown: 'Serverul media nu răspunde', identifying: 'Identificare fișiere', folders: 'foldere',
@@ -78,7 +78,8 @@ var RO = {
   aboutWhereL: 'Unde îl vezi', aboutWhere: 'date de la JustWatch, prin TMDB.', aboutAnimeL: 'Anime', aboutAnime: 'recomandări, imagini și descrieri de la AniList.',
   aboutStickL: 'Ce aveți pe stick', aboutStick: 'postere și descrieri de la TVmaze, AniList, Apple iTunes, Wikipedia și Wikidata.', aboutImdbL: 'Note IMDb',
   aboutTrailerL: 'Trailere', aboutTrailer: 'de pe YouTube, așa cum le arată TMDB și AniList; se deschid în aplicația YouTube a televizorului.',
-  aboutNet: 'Doar numele titlurilor și categoria aleasă în Descoperă. Când deschizi pagina unui titlu de pe stick, numele lui pleacă o dată, ca să-i găsesc trailerul. Fișierele, progresul și ce vă uitați rămân acasă. Un trailer se vede în aplicația YouTube, ca orice alt video de acolo.'
+  aboutSkipsL: 'Rezumat, intro și generic', aboutSkips: 'din capitolele fișierului, apoi de la AniSkip (anime), TheIntroDB și IntroDB (seriale), baze de date făcute de comunitate.',
+  aboutNet: 'Doar numele titlurilor și categoria aleasă în Descoperă. Când deschizi pagina unui titlu de pe stick, numele lui pleacă o dată, ca să-i găsesc trailerul. Pentru rezumat, intro și generic pleacă, pentru toate episoadele de pe stick deodată, numărul titlului (IMDb sau MyAnimeList) și numerele episoadelor, nu doar ce vă uitați. Fișierele, progresul și ce vă uitați rămân acasă. Un trailer se vede în aplicația YouTube, ca orice alt video de acolo.'
 };
 
 var EN = {
@@ -140,7 +141,7 @@ var EN = {
   plainFallback: 'plain text (ASS styling lost)', embeddedNotExposed: 'embedded – the TV does not expose it to apps', embedded: 'embedded', embeddedFailed: 'The subtitles in the file could not be read',
   bitmapSub: 'picture (PGS/VobSub) – cannot be converted', notOnDlna: 'The file is not on the media server',
   restart: 'Restart', startOver: 'From the beginning', resumeAt: 'Resume from', playError: 'Playback failed',
-  skipIntro: 'Skip intro', playNow: 'Play now', startsIn: 'Starts in', subSize: 'Size', subDelay: 'Delay',
+  skipIntro: 'Skip intro', skipRecap: 'Skip recap', playNow: 'Play now', startsIn: 'Starts in', subSize: 'Size', subDelay: 'Delay',
   subDelayHint: '+ means the subtitles appear later, − earlier', introMarks: 'Intro',
   details: 'Details', episodeN: 'Episode ', oneAudio: 'Only one audio track', audioLocked: 'The TV does not let apps change the audio track for this file.',
   track: 'Track', imdbNote: 'IMDb rating: ', shareNotSet: 'The shared folder is not set up', dlnaDown: 'The media server is not answering', identifying: 'Identifying files', folders: 'folders',
@@ -159,7 +160,8 @@ var EN = {
   aboutWhereL: 'Where to watch', aboutWhere: 'data from JustWatch, via TMDB.', aboutAnimeL: 'Anime', aboutAnime: 'recommendations, pictures and descriptions from AniList.',
   aboutStickL: 'What is on the stick', aboutStick: 'posters and descriptions from TVmaze, AniList, Apple iTunes, Wikipedia and Wikidata.', aboutImdbL: 'IMDb ratings',
   aboutTrailerL: 'Trailers', aboutTrailer: 'from YouTube, as TMDB and AniList list them; they open in the TV\'s YouTube app.',
-  aboutNet: 'Only the names of titles and the category chosen in Discover. When you open the page of a title on the stick, its name is sent once, to find its trailer. The files, the progress and what you watch stay at home. A trailer plays in the YouTube app, like any other video there.'
+  aboutSkipsL: 'Recap, intro and credits', aboutSkips: 'from the file\'s chapters, then from AniSkip (anime), TheIntroDB and IntroDB (series), community-made databases.',
+  aboutNet: 'Only the names of titles and the category chosen in Discover. When you open the page of a title on the stick, its name is sent once, to find its trailer. For the recap, intro and credits, the title\'s number (IMDb or MyAnimeList) and the episode numbers are sent for every episode on the stick at once, not only what you watch. The files, the progress and what you watch stay at home. A trailer plays in the YouTube app, like any other video there.'
 };
 window.LANG = (function () { try { return (JSON.parse(localStorage.getItem('hh.settings') || '{}').lang) === 'en' ? 'en' : 'ro'; } catch (e) { return 'ro'; } })();
 window.T = window.LANG === 'en' ? EN : RO;

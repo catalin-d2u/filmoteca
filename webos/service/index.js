@@ -8,7 +8,7 @@ var httpx = require('./lib/http');
 var zlib = require('zlib');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.23';
+var VERSION = '0.3.24';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -198,6 +198,35 @@ var handlers = {
     });
   },
 
+  /** Recap, intro and credits times of TV series episodes from TheIntroDB and IntroDB (both free, no key), by IMDb id.
+   *  Like aniskip: asked in the background for every episode in the library, never when one is played.
+   *  p: {imdbId, episodes: [[season, episode], ...]}. Answers {found: {"s2e5": [[type, startMs, endMs | null], ...]}};
+   *  an episode is left out unless both databases answered, so it is asked again on a later start. */
+  segdb: function (p) {
+    var id = String(p.imdbId || '');
+    if (!core.skips.imdbOk(id)) throw new Error('imdbId required');
+    var eps = list(p.episodes).map(function (x) { return [num(x && x[0], -1), num(x && x[1], 0)]; })
+      .filter(function (x) { return x[0] >= 0 && x[0] < 200 && x[1] > 0 && x[1] < 5000 && x[0] === Math.floor(x[0]) && x[1] === Math.floor(x[1]); }).slice(0, 30);
+    var found = {}, failures = 0, asked = 0;
+    function pause() { return new Promise(function (r) { setTimeout(r, 150); }); }
+    return eps.reduce(function (pr, x) {
+      return pr.then(function () {
+        if (failures >= 4) return null;
+        var urls = core.skips.segUrls(id, x[0], x[1]).map(function (u) {   // tests point both at a local fake
+          return process.env.HH_SEGDB_URL ? u.replace('https://api.theintrodb.org', process.env.HH_SEGDB_URL + '/tidb').replace('https://api.introdb.app', process.env.HH_SEGDB_URL + '/idb') : u;
+        }), got = [], ok = 0;
+        asked++;
+        return segJson(urls[0]).then(function (o) { got = got.concat(core.skips.parseTheIntroDb(o)); ok++; }, function () { failures++; })
+          .then(pause).then(function () { return segJson(urls[1]); })
+          .then(function (o) { got = got.concat(core.skips.parseIntroDb(o)); ok++; }, function () { failures++; })
+          .then(function () { if (ok === 2) found['s' + x[0] + 'e' + x[1]] = got; }).then(pause);
+      });
+    }, Promise.resolve()).then(function () {
+      if (asked && !Object.keys(found).length && failures >= 2) throw new Error('TheIntroDB / IntroDB unreachable');
+      return { found: found };
+    });
+  },
+
   // ---------- share (SMB2 / FTP) ----------
   shareTest: function (p) {
     var o = share.ops(p.cfg), t0 = Date.now();
@@ -236,6 +265,18 @@ var handlers = {
       .then(function (id) { return { itemId: id }; });
   }
 };
+/** Like getJson, but only a real answer (200, or 404 = nothing known) counts: a proxy page, a refusal or a broken
+ *  body is a failure, so the episode is asked again later instead of being saved as "nothing known". */
+function segJson(url) {
+  var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' };
+  return httpx.request('GET', url, headers, null, { maxBytes: 256 * 1024, timeout: 15000 }).then(function (r) {
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from ' + url.split('/')[2]);
+    var o; try { o = JSON.parse(r.body.toString('utf8')); } catch (e) { throw new Error('not JSON from ' + url.split('/')[2]); }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('unexpected answer from ' + url.split('/')[2]);
+    return o;
+  });
+}
 function getJson(url, body) {
   var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' };
   if (body) headers['Content-Type'] = 'application/json';
