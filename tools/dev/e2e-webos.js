@@ -212,8 +212,9 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       return { t: document.getElementById('video').currentTime, text: p.textContent, focused: Nav.current() === p, floating: !document.getElementById('skip-intro').classList.contains('hidden'),
         acts: Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]'), function (b) { return b.dataset.act; }) };
     });
-    step('skip recap: the pill comes onto the open start bar as soon as the recap starts, focused, alone (no second button, no "De la început")',
-      /Sari peste rezumat/.test(recapInfo.text) && recapInfo.focused && !recapInfo.floating && recapInfo.acts[0] === 'skip' && recapInfo.acts.indexOf('startover') < 0 && recapInfo.t >= 1 && recapInfo.t < 6,
+    step('skip recap: the pill comes onto the open start bar as soon as the recap starts, focused, alone, in the place of "De la început" (the play buttons do not move)',
+      /Sari peste rezumat/.test(recapInfo.text) && recapInfo.focused && !recapInfo.floating && recapInfo.acts.slice(0, 5).join(',') === 'back10,toggle,fwd10,tracks,skip' &&
+      recapInfo.acts.indexOf('startover') < 0 && recapInfo.t >= 1 && recapInfo.t < 6,
       JSON.stringify(recapInfo));
     await page.keyboard.press('Enter');
     await sleep(250);
@@ -258,6 +259,17 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.waitForFunction(function () { var p = document.querySelector('#osd-actions [data-act="skip"]'); return p && p.dataset.seg === 'recap'; }, null, { timeout: 10000 });
     var own = await page.evaluate(function () { var c = Nav.current(); return { focus: c && (c.id || c.dataset.act), t: document.getElementById('video').currentTime, osd: !document.getElementById('osd').classList.contains('hidden'), floating: !document.getElementById('skip-intro').classList.contains('hidden') }; });
     step('skip recap: on a bar the viewer opened, the pill appears without taking the focus', own.focus === 'osd-seek' && own.osd && !own.floating && own.t < 6, JSON.stringify(own));
+    // "De la început" pressed after the intro: it goes away when the recap starts under the focus; the focus moves to the
+    // pill in its place and an OK pressed again at once does nothing (it used to land on play/pause and pause)
+    await page.evaluate(function () { document.getElementById('video').currentTime = 30; });
+    await page.waitForFunction(function () { return !!document.querySelector('#osd-actions [data-act="startover"]'); }, null, { timeout: 10000 });
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); Nav.focus(document.querySelector('#osd-actions [data-act="startover"]')); });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { var p = document.querySelector('#osd-actions [data-act="skip"]'); return p && Nav.current() === p; }, null, { timeout: 10000 });
+    await page.keyboard.press('Enter');   // meant for "De la început"
+    await sleep(600);
+    var so = await page.evaluate(function () { var v = document.getElementById('video'), p = document.querySelector('#osd-actions [data-act="skip"]'); return { t: v.currentTime, paused: v.paused, pillFocused: !!p && Nav.current() === p, osd: !document.getElementById('osd').classList.contains('hidden') }; });
+    step('skip recap: "De la început" → the focus goes to "Sari peste rezumat" in its place; a repeated OK neither pauses nor skips', !so.paused && so.t < 6 && so.pillFocused && so.osd, JSON.stringify(so));
     await page.waitForFunction(function () { var t = document.querySelector('#video track'); return t && t.track.cues && t.track.cues.length > 30; }, null, { timeout: 15000 });
     var cue0 = await page.evaluate(function () { return document.querySelector('#video track').track.cues[0].startTime; });
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
