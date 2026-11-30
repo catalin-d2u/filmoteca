@@ -52,9 +52,16 @@ $ConfigPath = Join-Path $StateDir 'config.json'
 $LogPath = Join-Path $StateDir 'reinnoire.log'
 $ScriptCopy = Join-Path $StateDir 'Reinnoire-iOS.ps1'
 $LauncherPath = Join-Path $StateDir 'ruleaza-ascuns.vbs'
+$NotifyPath = Join-Path $StateDir 'ultima-notificare.json'
 
 function Say($msg, $color = 'Gray') { Write-Host $msg -ForegroundColor $color }
-function Fail($msg) { Say ''; Say "EROARE: $msg" Red; exit 1 }
+function Pause-IfWindow {
+  # dacă scriptul a fost pornit cu „Run with PowerShell”, fereastra s-ar închide înainte să citești
+  if (-not $Verifica -and [Environment]::UserInteractive -and $Host.Name -eq 'ConsoleHost') {
+    try { [void](Read-Host 'Apasă Enter pentru a închide') } catch { }
+  }
+}
+function Fail($msg) { Say ''; Say "EROARE: $msg" Red; Pause-IfWindow; exit 1 }
 function Log($msg) {
   try {
     if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
@@ -89,7 +96,10 @@ function Get-SideloadlyFolders {
         if ($v.StartsWith('"')) { $v = $v.Substring(1); $q = $v.IndexOf('"'); if ($q -ge 0) { $v = $v.Substring(0, $q) } }
         $v = ($v -replace ',\s*-?\d+$', '')
         if ($v -match '\.exe\b') { $v = Split-Path -Parent ($v -replace '(?i)(\.exe)\b.*$', '$1') }
-        if ($v -and (Test-Path -LiteralPath $v -PathType Container)) { $dirs.Add($v) }
+        # doar foldere ale Sideloadly, niciodată Windows\ sau Program Files întreg
+        if (-not $v -or $v -notmatch '(?i)sideloadly') { continue }
+        if ($env:SystemRoot -and $v.StartsWith($env:SystemRoot, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if (Test-Path -LiteralPath $v -PathType Container) { $dirs.Add($v) }
       }
     }
   }
@@ -110,21 +120,21 @@ function Find-Daemon {
     Where-Object { $_.ProcessName -like '*sideloadly*daemon*' -or $_.ProcessName -like '*daemon*sideloadly*' }
   foreach ($p in $running) { try { if ($p.Path) { return $p.Path } } catch { } }
   # 2) căutăm în folderele Sideloadly un .exe care are „daemon” în nume
-  foreach ($d in Get-SideloadlyFolders) {
-    $exe = Get-ChildItem -LiteralPath $d -Filter '*.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue |
-      Where-Object { $_.Name -like '*daemon*' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+  $all = @(foreach ($d in @(Get-SideloadlyFolders)) {
+      Get-ChildItem -LiteralPath $d -Filter '*.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue
+    })
+  foreach ($pattern in '*sideloadly*daemon*', '*daemon*') {
+    $exe = $all | Where-Object { $_.Name -like $pattern } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
     if ($exe) { return $exe.FullName }
   }
   return $null
 }
 
 function Get-DaemonProcess([string]$path) {
+  # orice proces cu același nume contează (și o copie veche din alt folder): mai bine nu pornim
+  # nimic decât să pornim un al doilea daemon
   $name = [IO.Path]::GetFileNameWithoutExtension($path)
-  return @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object {
-      $pp = $null; try { $pp = $_.Path } catch { }
-      # dacă Windows nu ne dă calea, numele e suficient
-      (-not $pp) -or ($pp -ieq $path)
-    })
+  return @(Get-Process -Name $name -ErrorAction SilentlyContinue)
 }
 
 function Read-Config {
@@ -141,7 +151,14 @@ function Test-AppleService {
   return [string]$svc.Status
 }
 
-function Show-Notification([string]$title, [string]$text) {
+function Show-Notification([string]$reason, [string]$title, [string]$text) {
+  # aceeași problemă se anunță cel mult o dată la 24 de ore; în jurnal se scrie de fiecare dată
+  try {
+    $last = $null
+    if (Test-Path $NotifyPath) { $last = Get-Content $NotifyPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+    if ($last -and $last.reason -eq $reason -and ((Get-Date) - [datetime]$last.at).TotalHours -lt 24) { return }
+  } catch { }
+  try { @{ reason = $reason; at = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content -Path $NotifyPath -Encoding UTF8 } catch { }
   try {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -160,13 +177,36 @@ function Show-Notification([string]$title, [string]$text) {
 function Start-DaemonIfNeeded([string]$path) {
   if (@(Get-DaemonProcess $path).Count -gt 0) { return 'rula deja' }
   if (-not (Test-Path -LiteralPath $path)) { return 'lipsă' }
-  Start-Process -FilePath $path -WorkingDirectory (Split-Path -Parent $path) -WindowStyle Hidden | Out-Null
-  Start-Sleep -Seconds 5
-  if (@(Get-DaemonProcess $path).Count -gt 0) { return 'pornit acum' }
-  return 'nu pornește'
+  # două verificări în același timp (de ex. la pornirea Windows) nu pornesc doi daemoni
+  $mutex = New-Object System.Threading.Mutex($false, 'Local\FilmotecaReinnoireIOS')
+  $owned = $false
+  try {
+    try { $owned = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+    if (-not $owned) { return 'rula deja' }
+    if (@(Get-DaemonProcess $path).Count -gt 0) { return 'rula deja' }
+    try {
+      Start-Process -FilePath $path -WorkingDirectory (Split-Path -Parent $path) | Out-Null
+    } catch {
+      Log "Start-Process a eșuat: $($_.Exception.Message)"
+      return 'nu pornește'
+    }
+    Start-Sleep -Seconds 5
+    if (@(Get-DaemonProcess $path).Count -gt 0) { return 'pornit acum' }
+    return 'nu pornește'
+  } finally {
+    if ($owned) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+  }
 }
 
 function Invoke-Check {
+  try { Invoke-CheckCore } catch {
+    Log "EROARE neașteptată: $($_.Exception.Message)"
+    Show-Notification 'neasteptat' 'Filmoteca: reînnoirea iOS nu merge' 'Verificarea a dat o eroare. Rulează Reinnoire-iOS.ps1 -Stare pe laptop.'
+  }
+}
+
+function Invoke-CheckCore {
   $cfg = Read-Config
   $path = $null
   if ($cfg -and $cfg.daemon -and (Test-Path -LiteralPath $cfg.daemon)) { $path = [string]$cfg.daemon }
@@ -180,7 +220,7 @@ function Invoke-Check {
   }
   if (-not $path) {
     Log 'EROARE: Sideloadly Daemon nu a fost găsit'
-    Show-Notification 'Filmoteca: reînnoirea iOS nu merge' 'Nu găsesc Sideloadly Daemon. Reinstalează Sideloadly sau rulează din nou Reinnoire-iOS.ps1.'
+    Show-Notification 'negasit' 'Filmoteca: reînnoirea iOS nu merge' 'Nu găsesc Sideloadly Daemon. Reinstalează Sideloadly sau rulează din nou Reinnoire-iOS.ps1.'
     return
   }
   $r = Start-DaemonIfNeeded $path
@@ -188,27 +228,45 @@ function Invoke-Check {
   if ($r -eq 'pornit acum') { Log "daemonul nu rula; l-am pornit ($path)" }
   if ($r -eq 'nu pornește' -or $r -eq 'lipsă') {
     Log "EROARE: daemonul $r ($path)"
-    Show-Notification 'Filmoteca: reînnoirea iOS nu merge' 'Sideloadly Daemon nu pornește. Deschide Sideloadly o dată, apoi verifică iar.'
+    Show-Notification 'nu-porneste' 'Filmoteca: reînnoirea iOS nu merge' 'Sideloadly Daemon nu pornește. Deschide Sideloadly o dată, apoi verifică iar.'
+  }
+  if ($r -eq 'rula deja' -or $r -eq 'pornit acum') {
+    if (Test-Path $NotifyPath) { Remove-Item -LiteralPath $NotifyPath -Force -ErrorAction SilentlyContinue }
   }
   if ($apple -ne 'Running') { Log "atenție: Apple Mobile Device Service: $apple" }
+  # un rând pe zi în jurnal, ca să se vadă că verificările chiar rulează
+  $today = (Get-Date).ToString('yyyy-MM-dd')
+  $seen = $false
+  try { $seen = [bool](Select-String -LiteralPath $LogPath -SimpleMatch "$today" -List -ErrorAction Stop) } catch { }
+  if (-not $seen) { Log "verificare OK (daemon: $r)" }
 }
 
 # --- sarcina programată ---------------------------------------------------------------------------
 
 function Install-Task([int]$minutes) {
-  # VBScript-ul pornește PowerShell fără fereastră; altfel ar clipi o consolă la fiecare verificare
   $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $cmd = '"' + $ps + '" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ScriptCopy + '" -Verifica'
-  $vbs = 'CreateObject("WScript.Shell").Run "' + $cmd.Replace('"', '""') + '", 0, False'
-  Set-Content -Path $LauncherPath -Value $vbs -Encoding ASCII
-
+  $psArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ScriptCopy + '" -Verifica'
   $wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
-  $action = New-ScheduledTaskAction -Execute $wscript -Argument ('//B //Nologo "' + $LauncherPath + '"')
+  if (Test-Path -LiteralPath $wscript) {
+    # VBScript-ul pornește PowerShell fără fereastră; altfel ar clipi o consolă la fiecare verificare.
+    # UTF-16 (Unicode), ca să meargă și cu diacritice în numele utilizatorului Windows.
+    $cmd = '"' + $ps + '" ' + $psArgs
+    $vbs = 'CreateObject("WScript.Shell").Run "' + $cmd.Replace('"', '""') + '", 0, False'
+    Set-Content -Path $LauncherPath -Value $vbs -Encoding Unicode
+    $action = New-ScheduledTaskAction -Execute $wscript -Argument ('//B //Nologo "' + $LauncherPath + '"')
+    $script:Launcher = 'ascuns (wscript)'
+  } else {
+    # VBScript a fost scos din Windows: rulăm PowerShell direct (o fereastră poate clipi o clipă)
+    $action = New-ScheduledTaskAction -Execute $ps -Argument $psArgs
+    $script:Launcher = 'PowerShell direct (VBScript lipsește din Windows)'
+  }
   $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
   $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $minutes)
   $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
+  # 2 minute după conectare, ca Sideloadly să apuce să-și pornească singur daemonul
+  $logon.Delay = 'PT2M'
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-    -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -Priority 5
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
   $desc = 'Porneste Sideloadly Daemon daca nu ruleaza, ca Filmoteca sa se reinnoiasca singura pe iPhone/iPad. Creat de Reinnoire-iOS.ps1.'
   try {
@@ -216,9 +274,16 @@ function Install-Task([int]$minutes) {
       -Principal $principal -Description $desc -Force | Out-Null
     return 'la pornirea sesiunii și la fiecare ' + $minutes + ' minute'
   } catch {
+    $first = $_.Exception.Message
     # pe unele Windows, declanșatorul „la conectare” cere administrator; repetarea ajunge și singură
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($repeat) -Settings $settings `
-      -Principal $principal -Description $desc -Force | Out-Null
+    try {
+      Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($repeat) -Settings $settings `
+        -Principal $principal -Description $desc -Force | Out-Null
+    } catch {
+      Log "Register-ScheduledTask a eșuat: $first | $($_.Exception.Message)"
+      Fail ("Nu pot crea sarcina programată. Windows a spus: " + $_.Exception.Message)
+    }
+    Log "fără declanșator la conectare: $first"
     return 'la fiecare ' + $minutes + ' minute (și imediat după pornire, prin „rulează când e posibil”)'
   }
 }
@@ -237,6 +302,7 @@ if ($Stare) {
     Say ("  Sarcina programată:   instalată ({0})" -f $t.State) Green
     if ($i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { Say ("  Ultima verificare:    {0:dd.MM.yyyy HH:mm}" -f $i.LastRunTime) }
     if ($i.NextRunTime) { Say ("  Următoarea:           {0:dd.MM.yyyy HH:mm}" -f $i.NextRunTime) }
+    if ($i.LastTaskResult -notin @(0, 267009, 267011)) { Say ("  Ultimul rezultat:     0x{0:X} (pornirea verificării a dat eroare)" -f $i.LastTaskResult) Yellow }
   } else { Say '  Sarcina programată:   NU e instalată (rulează scriptul fără parametri)' Yellow }
   $path = if ($cfg -and $cfg.daemon) { [string]$cfg.daemon } else { Find-Daemon }
   if ($path) {
@@ -269,11 +335,12 @@ Say 'Pregătesc reînnoirea automată a Filmoteca pe iPhone și iPad' Cyan
 if ($Daemon) {
   if (-not (Test-Path -LiteralPath $Daemon -PathType Leaf)) { Fail "Nu există fișierul $Daemon" }
   $path = (Resolve-Path -LiteralPath $Daemon).Path
+  if ([IO.Path]::GetFileName($path) -notlike '*daemon*') { Fail "$path nu pare a fi daemonul (numele nu conține „daemon”). Fereastra Sideloadly s-ar deschide la fiecare verificare." }
 } else {
   $path = Find-Daemon
 }
 if (-not $path) {
-  $dirs = Get-SideloadlyFolders
+  $dirs = @(Get-SideloadlyFolders)
   if ($dirs.Count -eq 0) { Fail 'Nu găsesc Sideloadly pe acest laptop. Instalează-l de pe sideloadly.io și rulează din nou scriptul.' }
   Say 'Am găsit Sideloadly aici, dar nu și programul lui de fundal:' Yellow
   foreach ($d in $dirs) {
@@ -283,6 +350,10 @@ if (-not $path) {
   Fail 'Deschide Sideloadly o dată (pornește și daemonul), apoi rulează din nou scriptul. Sau dă calea cu -Daemon.'
 }
 Say "  Sideloadly Daemon:  $path" Green
+$me = [System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()
+if ($me.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  Say '  Atenție: rulezi „ca administrator”. Merge, dar e mai sigur fără; sarcina se face pentru contul cu care ești conectat acum.' Yellow
+}
 
 New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
 $self = $PSCommandPath
@@ -291,7 +362,7 @@ if ($self -ine $ScriptCopy) { Copy-Item -LiteralPath $self -Destination $ScriptC
 @{ daemon = $path } | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding UTF8
 
 $when = Install-Task $Minute
-Say "  Sarcina programată: „$TaskName”, $when" Green
+Say "  Sarcina programată: „$TaskName”, $when, $($script:Launcher)" Green
 
 $r = Start-DaemonIfNeeded $path
 Say "  Daemonul acum:      $r" $(if ($r -eq 'nu pornește') { 'Red' } else { 'Green' })
@@ -307,4 +378,5 @@ Say '  2. În setările Sideloadly, lasă pornit „daemon la pornirea calculato
 Say '  3. În iTunes, cu telefonul pe cablu: Summary → Options → „Sync with this iPhone over Wi-Fi”.'
 Say '  4. Ține laptopul pornit și telefonul pe același Wi-Fi măcar o dată la câteva zile.'
 Say ''
-Say 'Starea o vezi oricând cu:  powershell -ExecutionPolicy Bypass -File .\Reinnoire-iOS.ps1 -Stare'
+Say "Starea o vezi oricând cu:  powershell -ExecutionPolicy Bypass -File `"$ScriptCopy`" -Stare"
+Pause-IfWindow
