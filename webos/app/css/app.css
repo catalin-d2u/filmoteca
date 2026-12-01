@@ -206,7 +206,11 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
   background: var(--accent); color: #1a1200; font-size: 32px; font-weight: 800; box-shadow: 0 0 0 6px #fff, 0 0 46px 10px rgba(245,181,68,.7), 0 14px 40px rgba(0,0,0,.65); }
 .skipbtn .ico { font-size: 30px; }
 .pill.skip { background: var(--accent); color: #1a1200; border-color: var(--accent); font-size: 30px; font-weight: 800; }
-.pill.skip.focus { border-color: #fff !important; box-shadow: 0 0 0 6px #fff, 0 0 46px 10px rgba(245,181,68,.75), 0 12px 32px rgba(0,0,0,.6); }
+/* the other pills of the bar get the round buttons' white focus, so an amber skip pill next to a focused one is not
+ * mistaken for the selected button */
+.osd-actions .pill.focus { background: #fff; color: #000; border-color: #fff !important; }
+.osd-actions .pill.skip { margin: 0 6px; }   /* its ring and glow do not touch the neighbours when focused */
+.pill.skip.focus { background: var(--accent); color: #1a1200; border-color: #fff !important; box-shadow: 0 0 0 6px #fff, 0 0 46px 10px rgba(245,181,68,.75), 0 12px 32px rgba(0,0,0,.6); }
 .upnext .btn.play { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 12px; margin: 0; border: 3px solid var(--accent); }
 .upnext .btn .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(245,181,68,.55); }
 .upnext .btn .lbl { position: relative; display: inline-flex; align-items: center; gap: 12px; }
