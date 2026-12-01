@@ -74,9 +74,12 @@ struct ArtImage<Placeholder: View>: View {
         Color.clear
             .overlay { placeholder() }
             .overlay {
-                if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity) }
+                // a picture wider or taller than its frame is clipped when drawn, but would still take touches outside
+                // the frame (the Descoperă cover took the swipes meant for the row of services above it)
+                if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity).allowsHitTesting(false) }
             }
             .clipped()
+            .contentShape(Rectangle())
         .task(id: url) {
             guard let url else { image = nil; return }
             if image != nil, ArtCache.shared.cached(url) === image { return }

@@ -233,6 +233,8 @@ struct RecCover: View {
             }
             .padding(.horizontal, 18).padding(.bottom, 14)
         }
+        .clipped()
+        .contentShape(Rectangle())   // touches only inside the cover, never on the rows around it
         .contextMenu { RecMenu(c: c, via: via) }
     }
     func trailer() {
