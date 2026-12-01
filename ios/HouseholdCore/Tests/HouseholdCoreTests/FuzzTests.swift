@@ -300,16 +300,25 @@ final class FuzzTests: XCTestCase {
         for _ in 0..<Fz.rounds {
             var results = [[String: Any]]()
             for _ in 0..<r.int(4) {
-                results.append(["skipType": r.pick(["op", "ed", "mixed-op", "x"]), "interval": ["startTime": r.pick(nums), "endTime": r.pick(nums)] as [String: Any], "episodeLength": r.pick(nums)])
+                results.append(["skipType": r.pick(["op", "ed", "mixed-op", "recap", "mixed-recap", "x"]), "interval": ["startTime": r.pick(nums), "endTime": r.pick(nums)] as [String: Any], "episodeLength": r.pick(nums)])
             }
             let items = Skips.parseAniskip(["results": results])
             let dur = Int64(r.pick([0, 1_440_000, 120_000, Int(Int32.max)]))
             let marks: [String: Any] = ["intro": [r.pick(nums), r.pick(nums)] as [Any], "creditsLeft": r.pick(nums),
                                         "items": ["f1_x": ["intro": [r.pick(nums), r.pick(nums)] as [Any], "credits": r.pick(nums)] as [String: Any]] as [String: Any]]
             var chapters = [Skips.Chapter]()
-            for _ in 0..<r.int(4) { chapters.append(Skips.Chapter(start: Int64(r.int(3_000_000)) - 1000, end: r.chance(0.5) ? Int64(r.int(3_000_000)) : nil, name: r.pick(["Opening", "Ending", "Preview", "", "OP"]))) }
-            let t = Skips.resolve(itemId: "f1_x", marks: marks, chapters: chapters, aniskip: items, durationMs: dur)
-            _ = Skips.inIntro(t, Int64(r.int(3_000_000)))
+            for _ in 0..<r.int(4) { chapters.append(Skips.Chapter(start: Int64(r.int(3_000_000)) - 1000, end: r.chance(0.5) ? Int64(r.int(3_000_000)) : nil, name: r.pick(["Opening", "Ending", "Preview", "", "OP", "Recap", "Previously on"]))) }
+            var db: [String: Any] = [:]
+            for k in ["intro", "recap", "credits", "outro"] where r.chance(0.6) {
+                let one: [String: Any] = ["start_ms": r.pick(nums), "end_ms": r.pick(nums), "start_sec": r.pick(nums)]
+                db[k] = r.chance(0.5) ? one : [one, one] as [Any]
+            }
+            let segs = Skips.parseTheIntroDb(db) + Skips.parseIntroDb(db)
+            let t = Skips.resolve(itemId: "f1_x", marks: marks, chapters: chapters, aniskip: items, segs: segs, durationMs: dur)
+            if let rc = t.recap { XCTAssertLessThan(rc.start, rc.end) }
+            _ = Skips.inIntro(t, Int64(r.int(3_000_000))); _ = Skips.inRecap(t, Int64(r.int(3_000_000)))
+            let srec = Skips.mergeSegs(nil, titleKey: "show:x", imdbId: "tt0944947", found: ["s1e1": (t: segs, i: nil)], now: 1)
+            _ = Skips.segsList(srec, imdbId: "tt0944947", key: "s1e1")
             if let at = Skips.upNextAt(t, durationMs: dur) { XCTAssertLessThanOrEqual(at, dur) }
             let rec = Skips.mergeAniskip(nil, titleKey: "anime:x", malId: 1, found: [1: items], now: 1)
             _ = Skips.aniskipList(rec, malId: 1, episode: 1)
