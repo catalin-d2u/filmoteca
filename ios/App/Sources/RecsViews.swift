@@ -7,7 +7,7 @@ enum MainTab: String, CaseIterable, Identifiable {
     case home, forYou, discover, myList
     var id: String { rawValue }
     var icon: String { ["home": "house.fill", "forYou": "sparkles", "discover": "safari", "myList": "text.badge.plus"][rawValue]! }
-    func name(_ r: RecsModel) -> String {
+    @MainActor func name(_ r: RecsModel) -> String {
         switch self { case .home: return r.t("home"); case .forYou: return r.t("forYou"); case .discover: return r.t("discoverTab"); case .myList: return r.t("myList") }
     }
 }
@@ -137,7 +137,7 @@ struct TabHeader: View {
 }
 
 /// Opens a YouTube trailer: the YouTube app when it is installed, else the browser.
-func openTrailer(_ key: String) {
+@MainActor func openTrailer(_ key: String) {
     guard let u = URL(string: "https://www.youtube.com/watch?v=\(key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key)") else { return }
     UIApplication.shared.open(u)
 }
