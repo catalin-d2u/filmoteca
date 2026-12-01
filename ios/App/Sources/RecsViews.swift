@@ -24,15 +24,11 @@ struct MainTabs: View {
 
     var body: some View {
         Group {
-            if hsc == .regular {
-                HStack(spacing: 0) {
-                    sidebar
-                    page(tab).frame(maxWidth: .infinity)
-                }
-            } else {
+            // the same bar at the bottom on iPhone and iPad, upright and sideways (the user's wish, 2026-12-01)
                 TabView(selection: $tab) {
                     ForEach(MainTab.allCases) { t in
                         page(t)
+                            .environment(\.horizontalSizeClass, hsc)   // the pages keep the real width class
                             .tabItem { Label(t.name(recs), systemImage: t.icon) }
                             .badge(t == .myList && recs.listCount > 0 ? recs.listCount : 0)
                             .tag(t)
@@ -40,7 +36,8 @@ struct MainTabs: View {
                 }
                 .toolbarBackground(.visible, for: .tabBar)
                 .toolbarBackground(Theme.bg.opacity(0.92), for: .tabBar)
-            }
+                // iPadOS 18 puts a TabView's tabs at the top on iPad; as compact it keeps the bar at the bottom
+                .environment(\.horizontalSizeClass, .compact)
         }
         .toolbar(.hidden, for: .navigationBar)
         .environmentObject(recs)
@@ -65,30 +62,6 @@ struct MainTabs: View {
         case .discover: DiscoverView()
         case .myList: MyListView()
         }
-    }
-
-    var sidebar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            BrandPill().padding(.bottom, 22).padding(.top, 8)
-            ForEach(MainTab.allCases) { t in
-                Button { tab = t } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: t.icon).font(.title3).frame(width: 28)
-                        Text(t.name(recs)).font(.title3.weight(.semibold))
-                        if t == .myList && recs.listCount > 0 { Text("\(recs.listCount)").font(.subheadline.weight(.bold)).foregroundStyle(.secondary) }
-                        Spacer()
-                    }
-                    .foregroundStyle(tab == t ? Theme.accent : .white.opacity(0.75))
-                    .padding(.horizontal, 16).frame(height: 52)
-                    .background(tab == t ? Theme.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 16).padding(.top, 20)
-        .frame(width: 250)
-        .background(Color.white.opacity(0.035).ignoresSafeArea())
     }
 
     static var demoTab: MainTab {
@@ -120,7 +93,7 @@ struct TabHeader: View {
         VStack(alignment: .leading, spacing: 10) {
             if true {
                 HStack {
-                    if hsc != .regular { BrandPill() }   // on iPad the name is in the side bar
+                    BrandPill()
                     Spacer()
                     Menu {
                         Button { model.profile = nil } label: { Label(L("Schimbă profilul", "Switch profile"), systemImage: "person.2") }
