@@ -184,7 +184,7 @@ final class SelfTest: ObservableObject {
         _ = try? await sess.start(); _ = try? await sess.pause(400_000)
         await m.refreshProgress()
         let lib = m.library
-        func row() -> [String] { ProgressSession.continueWatching(m.progress, groupOf: { lib.byItem[$0]?.titleKey }).compactMap { $0["itemId"] as? String } }
+        func row() -> [String] { AppModel.continueRow(m.progress, lib).compactMap { $0["itemId"] as? String } }
         guard row() == [e2.id] else { return "row before: \(row())" }
         do { try await m.mark(e2, "hide") } catch { return "hide: \(error)" }
         guard row().isEmpty else { return "still in the row: \(row())" }

@@ -290,3 +290,11 @@ final class AppModel: ObservableObject {
 enum JSON {
     static func data(_ o: Any) -> Data? { JSONSerialization.isValidJSONObject(o) ? try? JSONSerialization.data(withJSONObject: o) : nil }
 }
+
+extension AppModel {
+    /// "Continuă vizionarea": one card per series, the episode played last, or after a finished one the next one not
+    /// watched yet (core/src/progress.js continueWatching with groupOf + nextOf, as on the TV).
+    nonisolated static func continueRow(_ progress: [String: Record], _ lib: Library, limit: Int = 30) -> [Record] {
+        ProgressSession.continueWatching(progress, limit: limit, groupOf: { lib.byItem[$0]?.titleKey }, nextOf: { lib.nextEpisode(after: $0)?.id })
+    }
+}

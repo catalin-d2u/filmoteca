@@ -161,17 +161,34 @@ public final class ProgressSession: @unchecked Sendable {
     private func persist() { let (p, o) = with { ($0.pending, $0.observed) }; persistQueue?(p, o) }
     private func emit(_ err: String? = nil) { var s = state; s.error = err; onState?(s) }
 
-    /// The "Continuă vizionarea" row, newest first (core/src/progress.js continueWatching). With `groupOf` (item id → the
-    /// title it belongs to) a series shows only the episode watched last; items it knows nothing about are left out.
-    public static func continueWatching(_ byItem: [String: Record], limit: Int = 30, groupOf: ((String) -> String?)? = nil) -> [Record] {
-        let open = byItem.values.filter { ($0["watched"] as? Bool) != true && ProgressRules.int64($0["positionMs"]) >= ProgressRules.minResumeMs }
+    /// The "Continuă vizionarea" row, newest first (core/src/progress.js continueWatching). Without `groupOf`: every open
+    /// item (resumable, not watched, not hidden). With `groupOf` (item id → the title it belongs to) a series has one card,
+    /// decided by the episode played last: still open → that episode; finished → the next one not watched yet, from
+    /// `nextOf` (item id → next item id; marked "upNext", from its own spot if started before); hidden → nothing (its older
+    /// episodes stay out too). An episode only just opened decides nothing. Items `groupOf` knows nothing about are left out.
+    public static func continueWatching(_ byItem: [String: Record], limit: Int = 30, groupOf: ((String) -> String?)? = nil,
+                                        nextOf: ((String) -> String?)? = nil) -> [Record] {
+        let all = byItem.values.filter { !($0["itemId"] as? String ?? "").isEmpty }
             .sorted { HLC.compare($0["hlc"] as? String, $1["hlc"] as? String) > 0 }
         func hidden(_ r: Record) -> Bool { (r["hidden"] as? Bool) == true }
-        guard let groupOf else { return Array(open.filter { !hidden($0) }.prefix(max(0, limit))) }
+        func watched(_ r: Record) -> Bool { (r["watched"] as? Bool) == true }
+        func open(_ r: Record) -> Bool { !watched(r) && ProgressRules.int64(r["positionMs"]) >= ProgressRules.minResumeMs }
+        let cap = max(0, limit)
+        guard let groupOf else { return Array(all.filter { open($0) && !hidden($0) }.prefix(cap)) }
         var seen = Set<String>(), out: [Record] = []
-        for r in open where out.count < limit {
-            guard let g = groupOf(r["itemId"] as? String ?? ""), seen.insert(g).inserted else { continue }
-            if !hidden(r) { out.append(r) }   // a hidden series also keeps its older episodes out of the row
+        for r in all where out.count < cap {
+            let id = r["itemId"] as? String ?? ""
+            guard let g = groupOf(id), !seen.contains(g) else { continue }
+            if !hidden(r) && !watched(r) && !open(r) { continue }   // only just opened: the episode before it still decides
+            seen.insert(g)
+            if hidden(r) { continue }
+            if !watched(r) { out.append(r); continue }
+            var n = nextOf?(id), nr = n.flatMap { byItem[$0] }, steps = 0
+            while let cur = n, let x = nr, watched(x), !hidden(x), steps < 1000 { steps += 1; n = nextOf?(cur); nr = n.flatMap { byItem[$0] } }   // watched again: past the ones seen already
+            guard let next = n else { continue }   // the last episode on the stick
+            if let x = nr, watched(x) || hidden(x) { continue }   // the next one taken out
+            out.append(["itemId": next, "positionMs": ProgressRules.int64(nr?["positionMs"]), "durationMs": ProgressRules.int64(nr?["durationMs"]),
+                        "watched": false, "hlc": r["hlc"] as? String ?? "", "upNext": true])
         }
         return out
     }

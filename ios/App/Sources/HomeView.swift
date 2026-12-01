@@ -1,7 +1,11 @@
 import SwiftUI
 import HouseholdCore
 
-struct ContinueItem: Identifiable { let record: Record; let entry: Entry; var id: String { entry.id } }
+struct ContinueItem: Identifiable {
+    let record: Record; let entry: Entry; var id: String { entry.id }
+    /// The next episode after a finished one, not started yet (shown as "Episodul următor", not as a spot to resume).
+    var isUpNext: Bool { (record["upNext"] as? Bool) == true && ProgressRules.int64(record["positionMs"]) < 5000 }
+}
 
 // MARK: - Home
 
@@ -250,13 +254,13 @@ struct HeroView: View {
                 if let info { info.font(.subheadline).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center) }
                 HStack(spacing: 12) {
                     NavigationLink { PlayerView(entry: playEntry, fromStart: false) } label: {
-                        Label(resume != nil ? L("Continuă", "Resume") : L("Redă", "Play"), systemImage: "play.fill")
+                        Label(resume.map { $0.isUpNext ? L("Episodul următor", "Next episode") : L("Continuă", "Resume") } ?? L("Redă", "Play"), systemImage: "play.fill")
                     }.buttonStyle(PrimaryButtonStyle())
                     NavigationLink { TitleDetailView(title: title) } label: {
                         Label(L("Detalii", "Details"), systemImage: "info.circle")
                     }.buttonStyle(SecondaryButtonStyle())
                 }
-                if let r = resume {
+                if let r = resume, !r.isUpNext {
                     ProgressBar(fraction: fraction(r.record)).frame(width: 180)
                 }
             }
@@ -338,7 +342,7 @@ struct ContinueCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.stroke))
             Text(m?.name ?? e.parsed.title).font(.subheadline.bold()).lineLimit(1)
-            Text((e.kind == "movie" ? "" : Library.episodeLabel(e) + " · ") + (dur > 0 ? formatRemaining(dur - pos) : formatClock(pos)))
+            Text((e.kind == "movie" ? "" : Library.episodeLabel(e) + " · ") + (item.isUpNext ? L("Episodul următor", "Next episode") : dur > 0 ? formatRemaining(dur - pos) : formatClock(pos)))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(width: width, alignment: .leading)
@@ -367,8 +371,7 @@ struct TitleDetailView: View {
     var inRow: Entry? {
         var mine = [String: Record]()
         for e in title.entries { if let r = model.progress[e.id] { mine[e.id] = r } }
-        let key = title.key
-        return ProgressSession.continueWatching(mine, limit: 1, groupOf: { _ in key }).first.flatMap { model.library.byItem[$0["itemId"] as? String ?? ""] }
+        return AppModel.continueRow(mine, model.library, limit: 1).first.flatMap { model.library.byItem[$0["itemId"] as? String ?? ""] }
     }
     func isWatched(_ e: Entry) -> Bool { (model.progress[e.id]?["watched"] as? Bool) == true }
     func mark(_ e: Entry, _ event: String) {
@@ -387,7 +390,10 @@ struct TitleDetailView: View {
             let lbl = title.kind == "movie" ? L("Continuă", "Resume") : L("Continuă \(Library.episodeLabel(l.0))", "Resume \(Library.episodeLabel(l.0))")
             return (l.0, lbl, "play.fill")
         }
-        if let l = last, title.kind != "movie", let nx = model.library.nextEpisode(after: l.0.id) {
+        if title.kind != "movie", let nx = inRow {   // after a finished episode: the next one not watched yet (as in the row)
+            return (nx, L("Redă \(Library.episodeLabel(nx))", "Play \(Library.episodeLabel(nx))"), "play.fill")
+        }
+        if let l = last, title.kind != "movie", (l.1["watched"] as? Bool) != true, let nx = model.library.nextEpisode(after: l.0.id) {
             return (nx, L("Redă \(Library.episodeLabel(nx))", "Play \(Library.episodeLabel(nx))"), "play.fill")
         }
         let first = title.entries.first!
@@ -630,7 +636,7 @@ final class HomeRows {
         if ck != continueKey {
             continueKey = ck
             let lib = model.library
-            continueItems = ProgressSession.continueWatching(model.progress, groupOf: { lib.byItem[$0]?.titleKey }).compactMap { r -> ContinueItem? in   // one card per series
+            continueItems = AppModel.continueRow(model.progress, lib).compactMap { r -> ContinueItem? in   // one card per series
                 guard let e = model.library.byItem[r["itemId"] as? String ?? ""] else { return nil }
                 return ContinueItem(record: r, entry: e)
             }
