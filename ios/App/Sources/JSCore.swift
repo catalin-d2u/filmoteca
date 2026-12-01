@@ -41,6 +41,8 @@ final class JSCore: @unchecked Sendable {
     }
 
     private init() {}
+    /// The Keychain entry holding a copy of HouseholdPlayer/tmdb-key.txt (this device only, never in backups or logs).
+    static let keyAccount = "tmdb-key"
     private static func diag(_ s: String) { Task { @MainActor in Diagnostics.shared.log(s) } }
 
     /// Loads the bundle the first time it is needed.
@@ -83,8 +85,13 @@ final class JSCore: @unchecked Sendable {
         let readKeyFile: @convention(block) (Int) -> Void = { [unowned self] id in
             self.answer(id) {
                 guard let s = self.store else { throw Failure(message: "file does not exist", code: "NOT_FOUND") }
-                do { return String(decoding: try await s.adapter.read(s.root + "/tmdb-key.txt").prefix(4096), as: UTF8.self) } catch {
-                    if RecordStore.isGone(error) { throw Failure(message: "file does not exist", code: "NOT_FOUND") }
+                do {
+                    let text = String(decoding: try await s.adapter.read(s.root + "/tmdb-key.txt").prefix(4096), as: UTF8.self)
+                    let key = text.replacingOccurrences(of: "\u{FEFF}", with: "").components(separatedBy: .whitespacesAndNewlines).joined()
+                    if Keychain.get(Self.keyAccount) != key { Keychain.set(Self.keyAccount, key) }   // for when the stick can't be reached
+                    return text
+                } catch {
+                    if RecordStore.isGone(error) { Keychain.set(Self.keyAccount, ""); throw Failure(message: "file does not exist", code: "NOT_FOUND") }
                     throw error
                 }
             }
@@ -94,7 +101,12 @@ final class JSCore: @unchecked Sendable {
                 self?.ctx?.objectForKeyedSubscript("__fire")?.call(withArguments: [id])
             }
         }
-        let lsGet: @convention(block) (String) -> String? = { [unowned self] k in self.ls[k] }
+        let lsGet: @convention(block) (String) -> String? = { [unowned self] k in
+            // away from home (no stick): the TMDB key kept from the last read at home, so Descoperă and Pentru tine still work
+            if k == "hh.tmdbKey", self.store == nil, let key = Keychain.get(Self.keyAccount), !key.isEmpty,
+               let d = try? JSONSerialization.data(withJSONObject: [key]) { return String(String(decoding: d, as: UTF8.self).dropFirst().dropLast()) }
+            return self.ls[k]
+        }
         let lsSet: @convention(block) (String, JSValue) -> Void = { [unowned self] k, v in
             self.ls[k] = v.isNull || v.isUndefined ? nil : v.toString()
             if !self.lsDirty { self.lsDirty = true; self.queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.writeLS() } }
