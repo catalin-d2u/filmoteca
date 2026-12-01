@@ -509,7 +509,7 @@ struct DiscoverView: View {
                                 .buttonStyle(SecondaryButtonStyle(fullWidth: true)).padding(.horizontal, 18).disabled(recs.moreBusy != nil)
                             }
                         }
-                        if let e = p.empty {
+                        if let e = p.empty, e != p.note {   // the note already says it
                             Text(e).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 30).padding(.top, 40)
                         }
                     }

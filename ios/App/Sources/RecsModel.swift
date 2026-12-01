@@ -184,7 +184,11 @@ final class RecsModel: ObservableObject {
         if let names = try? await js.call("arrived", [pid]) as? [String], !names.isEmpty {
             toast = t("arrivedOnStick").replacingOccurrences(of: "{name}", with: names.joined(separator: ", "))
         }
-        if let l = try? await js.call("myList", [pid]) as? [[String: Any]], Self.pid(model) == pid { list = l.map { Sugg(raw: $0) }; listLoaded = true }
+        do {
+            let l = try await js.call("myList", [pid]) as? [[String: Any]] ?? []
+            if Self.pid(model) == pid { list = l.map { Sugg(raw: $0) } }
+        } catch { Diagnostics.shared.log("Lista mea: \(error.localizedDescription)") }
+        listLoaded = true
         await refreshCount(model)
         guard refresh else { return }
         _ = try? await js.call("myListRefresh", [pid])   // the stick's list (the TV's adds) and English names

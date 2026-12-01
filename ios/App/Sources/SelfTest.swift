@@ -85,6 +85,8 @@ final class SelfTest: ObservableObject {
             guard let s = try await js.call("discSetup") as? [String: Any], let chips = s["chips"] as? [[String: Any]], chips.count >= 5,
                   chips.contains(where: { $0["label"] as? String == "Netflix" }), (s["genres"] as? [Any])?.count ?? 0 >= 10 else { return "categories" }
             guard (try await js.call("listCount", ["selftest1"]) as? NSNumber)?.intValue == 0 else { return "list count" }
+            guard (try await js.call("arrived", ["selftest1"]) as? [Any])?.isEmpty == true else { return "arrived" }
+            guard (try await js.call("myList", ["selftest1"]) as? [Any])?.isEmpty == true else { return "my list" }
             // nothing watched and no tmdb-key.txt: the page says so, without asking the internet
             guard let p = try await js.call("forYouCompute", ["selftest1", [String: Any]()]) as? [String: Any], (p["empty"] as? String)?.isEmpty == false else { return "empty page" }
             do { _ = try await js.call("noSuchCall"); return "a missing call answered" } catch {}
