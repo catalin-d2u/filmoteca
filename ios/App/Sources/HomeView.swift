@@ -493,6 +493,21 @@ struct TitleDetailView: View {
         return rest
     }
 
+    /// Split out of episodeRow: as one expression it was too much for the Swift type checker.
+    func episodeTitle(_ e: Entry) -> String {
+        if let name = meta.episode(e)?.name { return name }
+        if let t = e.parsed.episodeTitle { return t }
+        if let n = e.parsed.episodes?.first ?? e.parsed.absolute { return L("Episodul \(n)", "Episode \(n)") }
+        return e.fileName
+    }
+    func stoppedAt(_ r: [String: Any]?) -> String? {
+        guard let r else { return nil }
+        let pos = ProgressRules.int64(r["positionMs"])
+        guard pos > 5000 else { return nil }
+        let clock = formatClock(pos)
+        return L("· oprit la \(clock)", "· stopped at \(clock)")
+    }
+
     @ViewBuilder func episodeRow(_ e: Entry) -> some View {
         let ep = meta.episode(e)
         let m = meta.meta(title)
@@ -513,11 +528,11 @@ struct TitleDetailView: View {
                         .frame(width: 150, height: 84)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes?.first.map { L("Episodul \($0)", "Episode \($0)") } ?? e.parsed.absolute.map { L("Episodul \($0)", "Episode \($0)") } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(episodeTitle(e)).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
                             HStack(spacing: 6) {
                                 Text(Library.episodeLabel(e))
                                 if let rt = ep?.runtime { Text("· \(rt) min") }
-                                if let r, !watched, ProgressRules.int64(r["positionMs"]) > 5000 { Text(L("· oprit la \(formatClock(ProgressRules.int64(r["positionMs"])))", "· stopped at \(formatClock(ProgressRules.int64(r["positionMs"])))")) }
+                                if !watched, let stopped = stoppedAt(r) { Text(stopped) }
                             }.font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
