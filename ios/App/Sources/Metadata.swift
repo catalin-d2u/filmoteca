@@ -98,7 +98,7 @@ final class MetaService: ObservableObject {
     func rating(_ t: Title) -> String { let r = TitleInfo.ratingText(ratings?.rating(meta(t)?.imdbId)?.rating); return AppLanguage.isEnglish ? r.replacingOccurrences(of: ",", with: ".") : r }
     func attribution(_ t: Title) -> String {
         let a = meta(t)?.attribution ?? ""
-        return rating(t).isEmpty ? a : a + (a.isEmpty ? "" : " · ") + "Nota IMDb: " + ImdbRatings.notice
+        return rating(t).isEmpty ? a : a + (a.isEmpty ? "" : " · ") + L("Nota IMDb: ", "IMDb rating: ") + ImdbRatings.notice
     }
     #if DEBUG
     /// Demo screens and self-test only.
