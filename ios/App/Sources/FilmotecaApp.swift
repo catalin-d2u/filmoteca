@@ -18,11 +18,11 @@ struct FilmotecaApp: App {
             ZStack {
             #if DEBUG
             if SelfTestFlag.on { SelfTestView().preferredColorScheme(.dark) } else {
-                RootView().environmentObject(model).environmentObject(meta)
+                RootView().environmentObject(model).environmentObject(meta).environmentObject(RecsModel.shared)
                     .preferredColorScheme(.dark).tint(Theme.accent)
             }
             #else
-            RootView().environmentObject(model).environmentObject(meta)
+            RootView().environmentObject(model).environmentObject(meta).environmentObject(RecsModel.shared)
                 .preferredColorScheme(.dark).tint(Theme.accent)
             #endif
                 if intro && !Self.noIntro { LaunchIntro { intro = false }.zIndex(10) }

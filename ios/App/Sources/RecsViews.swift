@@ -21,6 +21,7 @@ struct MainTabs: View {
     @StateObject var recs = RecsModel.shared
     @Environment(\.horizontalSizeClass) var hsc
     @State var tab: MainTab = MainTabs.demoTab
+    @State private var demoDetail = false
 
     var body: some View {
         Group {
@@ -41,6 +42,13 @@ struct MainTabs: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .environmentObject(recs)
+        // demo screen "recdetail": a suggestion's page pushed on the app's stack, as a tap on a card does (it needs
+        // RecsModel from the app's root: the pushed page does not see what the tabs were given)
+        .navigationDestination(isPresented: $demoDetail) {
+            RecDetailView(c: Sugg(raw: ["id": "tm603", "src": "tmdb", "type": "movie", "tmdbId": 603, "name": "The Matrix", "year": 1999, "kind": "movie",
+                                        "ui": ["sub": "SF", "meta": ["years": "1999", "rest": ["SF"]] as [String: Any]] as [String: Any]]))
+        }
+        .task { if AppModel.demoScreen == "recdetail" { try? await Task.sleep(for: .seconds(4)); demoDetail = true } }
         .overlay(alignment: .bottom) {
             if let t = recs.toast {
                 Text(t).font(.footnote.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
