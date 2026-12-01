@@ -63,6 +63,7 @@ final class SelfTest: ObservableObject {
         await check("stick gone while watching: the spot is saved when it returns") { await self.stickGoneAndBack() }
         await check("play after pause does not wait for a slow stick") { await self.playDoesNotWait() }
         await check("skip intro tapped: the button goes away, more taps do nothing, going back brings it again") { await self.skipIntroOnce() }
+        await check("recap from the first second, then the intro: one tap each, a quick second tap does not skip the intro") { await self.skipRecapThenIntro() }
         await check("IMDb: ratings file unpacked on the phone, shared record read from the stick, 0.3.6 lookups still read") { await self.ratingsAndOldLookups() }
         await check("profile faces: every face is in the app, old animal ids draw their face, a new profile gets an unused one") { self.avatarFaces() }
         await check("edit a profile over what the stick has; a deleted one leaves the list and its record stays") { await self.editAndDeleteProfile() }
@@ -433,6 +434,25 @@ final class SelfTest: ObservableObject {
         guard await waitFor(6, { p.timeMs >= 15_500 }) else { return "did not play on after the intro (time \(p.timeMs) ms)" }
         p.seek(by: -10_000)
         guard await waitFor(6, { p.offersSkipIntro }) else { return "going back into the intro did not bring the button back (time \(p.timeMs) ms)" }
+        p.leave()
+        return nil
+    }
+    func skipRecapThenIntro() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }
+        let p = await newPlayer()
+        await p.open(e, model: f.m, meta: nil, fromStart: true)
+        p.useChaptersForTest([Skips.Chapter(start: 0, end: 6000, name: "Previously on"), Skips.Chapter(start: 6000, end: 15000, name: "Opening"),
+                              Skips.Chapter(start: 15000, end: nil, name: "Episode")])
+        guard p.skipTimes?.recap?.end == 6000, p.skipTimes?.intro?.start == 6000 else { return "times: \(String(describing: p.skipTimes))" }
+        guard await waitFor(10, { p.offeredSkip == "recap" }) else { return "no recap button at the start (time \(p.timeMs) ms, offered \(String(describing: p.offeredSkip)))" }
+        let before = p.seeksForTest.count
+        p.skipIntro(); await sleep(150); p.skipIntro()   // a double tap
+        guard Array(p.seeksForTest.dropFirst(before)) == [6000] else { return "jumps after a double tap: \(Array(p.seeksForTest.dropFirst(before)))" }
+        guard await waitFor(6, { p.offeredSkip == "intro" }) else { return "the intro button did not follow (time \(p.timeMs) ms)" }
+        await sleep(1100)
+        p.skipIntro()
+        guard Array(p.seeksForTest.dropFirst(before)) == [6000, 15000] else { return "jumps: \(Array(p.seeksForTest.dropFirst(before)))" }
         p.leave()
         return nil
     }

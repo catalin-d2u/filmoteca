@@ -19,12 +19,20 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var currentAudio: Int32 = -1
     @Published var currentSub: Int32 = -1
     @Published var ended = false
-    /// Intro and end credits of this episode, found by the app itself (chapters in the file, AniSkip).
+    /// Recap, intro and end credits of this episode, found by the app itself (chapters, AniSkip, TheIntroDB/IntroDB).
     @Published private(set) var skipTimes: Skips.Times? = nil
-    /// "Sari peste intro" was tapped: the button stays away until the viewer seeks back themselves. VLC keeps reporting
-    /// the old spot for a moment while it seeks, so the button used to come back, and each tap jumped to the intro's end again.
-    @Published private(set) var introSkipped = false
-    var offersSkipIntro: Bool { !introSkipped && Skips.inIntro(skipTimes, timeMs) }
+    /// "Sari peste rezumat" / "Sari peste intro" tapped ("recap", "intro"): that button stays away until the viewer seeks
+    /// back themselves. VLC keeps reporting the old spot for a moment while it seeks, so a button used to come back, and
+    /// each tap jumped to its end again.
+    @Published private(set) var skipped = Set<String>()
+    private var lastSkipAt = Date.distantPast
+    /// The part a "Sari peste …" button is offered for now: "recap", "intro" or nil.
+    var offeredSkip: String? {
+        if !skipped.contains("recap"), Skips.inRecap(skipTimes, timeMs) { return "recap" }
+        if !skipped.contains("intro"), Skips.inIntro(skipTimes, timeMs) { return "intro" }
+        return nil
+    }
+    var offersSkipIntro: Bool { offeredSkip != nil }
     #if DEBUG
     private(set) var seeksForTest: [Int64] = []
     #endif
@@ -118,7 +126,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         opens += 1
         model = m; entry = e; current = e; closing = false; sampled = false; ended = false; startWall = Date()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
-        titleMeta = meta; chapters = []; chapterTries = 0; completed = false; introSkipped = false
+        titleMeta = meta; chapters = []; chapterTries = 0; completed = false; skipped = []
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
@@ -283,7 +291,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     /// The viewer's own seeks (±10 s, the seek bar, from the start): going back into the intro offers the button again.
     func seek(by deltaMs: Int64) { scrub(to: max(0, timeMs + deltaMs)) }
-    func scrub(to ms: Int64) { introSkipped = false; seek(to: ms, save: true) }
+    func scrub(to ms: Int64) { skipped = []; seek(to: ms, save: true) }
     func seek(to ms: Int64, save: Bool) {
         #if DEBUG
         seeksForTest.append(ms)
@@ -292,7 +300,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         timeMs = ms
         if save { Task { try? await session?.seeked(ms) } }
     }
-    func startOver() { introSkipped = false; seek(to: 0, save: false); Task { try? await session?.startOver() } }
+    func startOver() { skipped = []; seek(to: 0, save: false); Task { try? await session?.startOver() } }
     func setAudio(_ i: Int32) { player.currentAudioTrackIndex = i; currentAudio = i }
     func setSubtitle(_ i: Int32) {
         player.currentVideoSubTitleIndex = i; currentSub = i; userPickedSub = true
@@ -392,10 +400,16 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         Diagnostics.shared.log("Capitole: " + list.map { "\($0.name) \(formatClock($0.start))" }.joined(separator: ", "))
         updateSkips()
     }
+    /// Skips the recap or the intro playing now. A recap that ends where the intro starts hands the button over to
+    /// "Sari peste intro"; a second tap within a second (still the same press, or VLC still jumping) does nothing,
+    /// so it never skips the intro too.
     func skipIntro() {
-        guard !introSkipped, let i = skipTimes?.intro else { return }
-        introSkipped = true
-        seek(to: i.end, save: true)
+        guard let seg = offeredSkip, Date().timeIntervalSince(lastSkipAt) > 1.0 else { return }
+        let part = seg == "recap" ? skipTimes?.recap : skipTimes?.intro
+        guard let p = part else { return }
+        skipped.insert(seg); lastSkipAt = Date()
+        if seg == "intro" { skipped.insert("recap") }   // past the intro: a recap before it is behind us too
+        seek(to: p.end, save: true)
     }
     #if DEBUG
     func useChaptersForTest(_ c: [Skips.Chapter]) { chapters = c; updateSkips() }
@@ -628,11 +642,16 @@ struct PlayerView: View {
                     demoSkip = false
                     pc.skipIntro()
                 } label: {
-                    Label(L("Sari peste intro", "Skip intro"), systemImage: "forward.fill")
+                    // amber with a thick white ring, as on the TV (0.3.26, variant A): stands out from the other buttons
+                    Label(pc.offeredSkip == "recap" ? L("Sari peste rezumat", "Skip recap") : L("Sari peste intro", "Skip intro"), systemImage: "forward.fill")
                         .font(.headline).foregroundStyle(.black)
                         .padding(.horizontal, 20).padding(.vertical, 13)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white, lineWidth: 3))
+                        .shadow(color: Theme.accent.opacity(0.55), radius: 14)
                         .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
+                        .contentTransition(.opacity)
+                        .animation(.easeInOut(duration: 0.2), value: pc.offeredSkip)
                 }
                 .buttonStyle(CardButtonStyle())
             }
