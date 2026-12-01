@@ -35,7 +35,7 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Filmoteca
-        UILaunchScreen: { UIColorName: "" }
+        UILaunchScreen: { UIColorName: LaunchBg, UIImageName: LaunchLogo, UIImageRespectsSafeAreaInsets: false }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIRequiresFullScreen: false

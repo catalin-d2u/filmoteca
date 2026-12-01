@@ -6,6 +6,8 @@ struct FilmotecaApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject var model = AppModel()
     @StateObject var meta = MetaService()
+    /// The launch picture zooming into the app (cold start only; not in the self-test).
+    @State var intro = true
     init() {
         // A write to an SMB socket the router already closed (e.g. after the app was in the background)
         // must surface as an error that triggers a reconnect, not as SIGPIPE killing the app.
@@ -13,6 +15,7 @@ struct FilmotecaApp: App {
     }
     var body: some Scene {
         WindowGroup {
+            ZStack {
             #if DEBUG
             if SelfTestFlag.on { SelfTestView().preferredColorScheme(.dark) } else {
                 RootView().environmentObject(model).environmentObject(meta)
@@ -22,7 +25,16 @@ struct FilmotecaApp: App {
             RootView().environmentObject(model).environmentObject(meta)
                 .preferredColorScheme(.dark).tint(Theme.accent)
             #endif
+                if intro && !Self.noIntro { LaunchIntro { intro = false }.zIndex(10) }
+            }
+            .background(Color("LaunchBg").ignoresSafeArea())
         }
+    }
+    static var noIntro: Bool {
+        #if DEBUG
+        if SelfTestFlag.on { return true }
+        #endif
+        return false
     }
 }
 
