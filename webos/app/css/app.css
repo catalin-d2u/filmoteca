@@ -200,10 +200,13 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
 .ep.focus { transform: scale(1.02); }
 .panel .list { padding: 4px 8px; margin: 0 -8px; }
 /* skip intro, next-episode countdown, subtitle size/delay, intro marks */
-.skipbtn { position: absolute; right: 96px; bottom: 140px; z-index: 15; display: inline-flex; align-items: center; gap: 14px; padding: 22px 40px; border-radius: 10px;
-  background: #fff; color: #000; font-size: 32px; font-weight: 800; box-shadow: 0 0 0 5px rgba(245,181,68,.6), 0 14px 40px rgba(0,0,0,.65); }
+/* "Sari peste rezumat / intro" (variant A, 2026-12-01): the app's amber, a thick white ring and a glow, so it stands out
+ * from every other button. Static shadows only (nothing animates them: they would repaint every frame on the TV). */
+.skipbtn { position: absolute; right: 96px; bottom: 140px; z-index: 15; display: inline-flex; align-items: center; gap: 14px; padding: 22px 40px; border-radius: 40px;
+  background: var(--accent); color: #1a1200; font-size: 32px; font-weight: 800; box-shadow: 0 0 0 6px #fff, 0 0 46px 10px rgba(245,181,68,.7), 0 14px 40px rgba(0,0,0,.65); }
 .skipbtn .ico { font-size: 30px; }
-.pill.skip { background: #fff; color: #000; }
+.pill.skip { background: var(--accent); color: #1a1200; border-color: var(--accent); font-size: 30px; font-weight: 800; }
+.pill.skip.focus { border-color: #fff !important; box-shadow: 0 0 0 6px #fff, 0 0 46px 10px rgba(245,181,68,.75), 0 12px 32px rgba(0,0,0,.6); }
 .upnext .btn.play { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 12px; margin: 0; border: 3px solid var(--accent); }
 .upnext .btn .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(245,181,68,.55); }
 .upnext .btn .lbl { position: relative; display: inline-flex; align-items: center; gap: 12px; }
