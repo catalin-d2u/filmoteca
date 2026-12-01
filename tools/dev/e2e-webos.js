@@ -25,6 +25,20 @@ if (!fs.existsSync(longMkv)) {
   cp.execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=96x54:r=4:d=900', '-i', srtPath, '-map', '0', '-map', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '40',
     '-c:s', 'srt', '-metadata:s:s:0', 'language=rum', longMkv]);
 }
+// "Capitole": four episodes with a Recap (1–6 s, like a series where it starts after a second), an Opening (6–20 s)
+// and an Ending (from 120 s) chapter, for skip recap, skip intro and the next-episode card
+var capDir = path.join(MEDIA, 'Seriale', 'Capitole', 'Season 1');
+if (!fs.existsSync(path.join(capDir, 'Capitole.S01E04.mkv'))) {
+  fs.mkdirSync(capDir, { recursive: true });
+  var chap = path.join(shots, 'chapters.txt');
+  fs.writeFileSync(chap, ';FFMETADATA1\n' + [[0, 1000, 'Logo'], [1000, 6000, 'Recap'], [6000, 20000, 'Opening'], [20000, 120000, 'Part A'], [120000, 180000, 'Ending']]
+    .map(function (c) { return '[CHAPTER]\nTIMEBASE=1/1000\nSTART=' + c[0] + '\nEND=' + c[1] + '\ntitle=' + c[2] + '\n'; }).join(''));
+  ['01', '02', '03', '04'].forEach(function (n) {   // a different comment per file: each episode gets its own fingerprint
+    require('child_process').execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', path.join(MEDIA, 'Seriale', 'Proba', 'Season 1', 'Proba.S01E01.mkv'), '-i', chap,
+      '-map_metadata', '1', '-map_chapters', '1', '-map', '0', '-c', 'copy', '-metadata', 'comment=ep' + n, path.join(capDir, 'Capitole.S01E' + n + '.mkv')]);
+  });
+  fs.copyFileSync(path.join(MEDIA, 'Seriale', 'Proba', 'Season 1', 'Proba.S01E01.ro.srt'), path.join(capDir, 'Capitole.S01E01.ro.srt'));
+}
 function hms(t) { return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map(function (x) { return (x < 10 ? '0' : '') + x; }).join(':'); }
 function listen(s) { return new Promise(function (r) { if (s.listening) r(); else s.on('listening', r); }); }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -110,7 +124,8 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       return { menu: c && c.dataset.menu || null, id: c && c.dataset.id, row: g ? g.dataset.grow : null, on: on && on.dataset.menu, top: sc ? Nav.offset(sc, 'y') : null, home: !!sc }; }); };
     await page.evaluate(function () { Nav.focus(document.getElementById('h-play')); });
     await page.keyboard.press('ArrowUp'); var mUp = await cur();
-    var kinds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-menu]'), function (e) { return e.dataset.menu; }); });
+    var kinds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-menu]'), function (e) { return e.dataset.menu; }); })
+      .then(function (k) { return k.filter(function (m) { return m !== 'foryou' && m !== 'discover' && m !== 'mylist'; }); });   // pages of their own, not rows of the home (see e2e-recs.js)
     var last = kinds[kinds.length - 1];
     for (var mi = 0; mi < 6 && (await cur()).menu !== last; mi++) await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Enter'); await sleep(500); var mRow = await cur();
@@ -182,8 +197,35 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.evaluate(function (k) { App.go('detail', { key: k }); }, capKey);
     await page.waitForSelector('[data-ep]');
     var capIds = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('[data-ep]'), function (el) { return el.dataset.ep; }); });
-    await page.click('[data-ep="' + capIds[0] + '"]');
-    await page.waitForSelector('#skip-intro:not(.hidden)', { timeout: 30000 });
+    // opened with the remote (not the pointer: with the pointer in use, the focus follows whatever is under it)
+    await page.evaluate(function (id) { Nav.focus(document.querySelector('[data-ep="' + id + '"]')); }, capIds[0]);
+    await page.keyboard.press('Enter');
+    // ---- skip recap first: the "Recap" chapter starts at 1 s, while the bar the app shows at the start is still open.
+    // The "Sari peste rezumat" pill must come onto that bar at once, focused, so one OK skips (Netflix-like) ----
+    await page.waitForFunction(function () {
+      var osd = document.getElementById('osd'), p = document.querySelector('#osd-actions [data-act="skip"]');
+      return !osd.classList.contains('hidden') && p && p.dataset.seg === 'recap';
+    }, null, { timeout: 15000 });
+    await page.screenshot({ path: path.join(shots, '08a-skip-recap.png') });
+    var recapInfo = await page.evaluate(function () {
+      var p = document.querySelector('#osd-actions [data-act="skip"]');
+      return { t: document.getElementById('video').currentTime, text: p.textContent, focused: Nav.current() === p, floating: !document.getElementById('skip-intro').classList.contains('hidden'),
+        acts: Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]'), function (b) { return b.dataset.act; }) };
+    });
+    step('skip recap: the pill comes onto the open start bar as soon as the recap starts, focused, alone, in the place of "De la început" (the play buttons do not move)',
+      /Sari peste rezumat/.test(recapInfo.text) && recapInfo.focused && !recapInfo.floating && recapInfo.acts.slice(0, 5).join(',') === 'back10,toggle,fwd10,tracks,skip' &&
+      recapInfo.acts.indexOf('startover') < 0 && recapInfo.t >= 1 && recapInfo.t < 6,
+      JSON.stringify(recapInfo));
+    await page.keyboard.press('Enter');
+    await sleep(250);
+    await page.keyboard.press('Enter');   // a second OK while the TV jumps must not also skip the intro that follows, nor pause
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime >= 5.9 && !v.seeking; }, null, { timeout: 10000 });
+    await page.waitForFunction(function () { var b = document.getElementById('skip-intro'); return !b.classList.contains('hidden') && b.dataset.seg === 'intro'; }, null, { timeout: 10000 });
+    var afterRecap = await page.evaluate(function () { var v = document.getElementById('video'); return { t: v.currentTime, paused: v.paused, osd: !document.getElementById('osd').classList.contains('hidden'), text: document.getElementById('skip-intro').textContent }; });
+    step('skip recap: OK jumps to its end (00:00:06) and closes the bar; a quick second OK does nothing',
+      afterRecap.t >= 5.9 && afterRecap.t < 12 && !afterRecap.paused && !afterRecap.osd, JSON.stringify(afterRecap));
+    step('skip recap: right after it, the button becomes "Sari peste intro"', /Sari peste intro/.test(afterRecap.text), afterRecap.text);
+    await sleep(2100);   // past the 2 s in which OK is ignored after a jump
     await page.screenshot({ path: path.join(shots, '08-skip-intro.png') });
     var skipInfo = await page.evaluate(function () { return { t: document.getElementById('video').currentTime, text: document.getElementById('skip-intro').textContent }; });
     // Like the TV: while it seeks, the video keeps reporting the old spot for a while (1.5 s here), and the viewer
@@ -199,15 +241,35 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var reshown = 0;
     for (var press = 0; press < 12; press++) {
       await sleep(130);
+      if (press === 3) await page.keyboard.press('Enter');   // one more OK while the TV is still jumping: must not pause
       if (await page.evaluate(function () { return !document.getElementById('skip-intro').classList.contains('hidden'); })) { reshown++; await page.keyboard.press('Enter'); }
     }
     var seeks = await page.evaluate(function () { var v = document.getElementById('video'); delete v.currentTime; return window.__seeks; });
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime >= 19.5 && !v.seeking; }, null, { timeout: 10000 });
     var afterSkip = await page.evaluate(function () { return document.getElementById('video').currentTime; });
+    var afterSkipState = await page.evaluate(function () { return { paused: document.getElementById('video').paused, osd: !document.getElementById('osd').classList.contains('hidden') }; });
+    step('skip intro: a second OK right after "Sari peste intro" does not pause the episode', !afterSkipState.paused && !afterSkipState.osd, JSON.stringify(afterSkipState));
     step('skip intro: button shows during the "Opening" chapter and OK jumps to its end (00:00:20)', /Sari peste intro/.test(skipInfo.text) && skipInfo.t >= 5 && skipInfo.t < 20 && afterSkip >= 19.5 && afterSkip < 23,
       'shown at ' + skipInfo.t.toFixed(1) + ' s, after OK ' + afterSkip.toFixed(1) + ' s');
     step('skip intro: the button goes away once pressed, even while the TV still reports the old spot; one jump only',
       reshown === 0 && seeks.length === 1, 'button back ' + reshown + ' times in 1.5 s, jumps: ' + JSON.stringify(seeks));
+    // back to the start with the remote (the viewer moves around, the bar is theirs): the pill comes onto the bar when
+    // the recap starts, but the focus stays where the viewer had it
+    await page.evaluate(function () { Player.onKey({ keyCode: Nav.KEY.REW }); });
+    await page.waitForFunction(function () { var p = document.querySelector('#osd-actions [data-act="skip"]'); return p && p.dataset.seg === 'recap'; }, null, { timeout: 10000 });
+    var own = await page.evaluate(function () { var c = Nav.current(); return { focus: c && (c.id || c.dataset.act), t: document.getElementById('video').currentTime, osd: !document.getElementById('osd').classList.contains('hidden'), floating: !document.getElementById('skip-intro').classList.contains('hidden') }; });
+    step('skip recap: on a bar the viewer opened, the pill appears without taking the focus', own.focus === 'osd-seek' && own.osd && !own.floating && own.t < 6, JSON.stringify(own));
+    // "De la început" pressed after the intro: it goes away when the recap starts under the focus; the focus moves to the
+    // pill in its place and an OK pressed again at once does nothing (it used to land on play/pause and pause)
+    await page.evaluate(function () { document.getElementById('video').currentTime = 30; });
+    await page.waitForFunction(function () { return !!document.querySelector('#osd-actions [data-act="startover"]'); }, null, { timeout: 10000 });
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); Nav.focus(document.querySelector('#osd-actions [data-act="startover"]')); });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { var p = document.querySelector('#osd-actions [data-act="skip"]'); return p && Nav.current() === p; }, null, { timeout: 10000 });
+    await page.keyboard.press('Enter');   // meant for "De la început"
+    await sleep(600);
+    var so = await page.evaluate(function () { var v = document.getElementById('video'), p = document.querySelector('#osd-actions [data-act="skip"]'); return { t: v.currentTime, paused: v.paused, pillFocused: !!p && Nav.current() === p, osd: !document.getElementById('osd').classList.contains('hidden') }; });
+    step('skip recap: "De la început" → the focus goes to "Sari peste rezumat" in its place; a repeated OK neither pauses nor skips', !so.paused && so.t < 6 && so.pillFocused && so.osd, JSON.stringify(so));
     await page.waitForFunction(function () { var t = document.querySelector('#video track'); return t && t.track.cues && t.track.cues.length > 30; }, null, { timeout: 15000 });
     var cue0 = await page.evaluate(function () { return document.querySelector('#video track').track.cues[0].startTime; });
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
@@ -225,13 +287,76 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await sleep(2200);
     await page.screenshot({ path: path.join(shots, '10-up-next.png') });
     var card = await page.evaluate(function () { return { t: document.getElementById('video').currentTime, text: document.getElementById('upnext').textContent, buttons: document.querySelectorAll('#upnext .btn').length }; });
+    // a slow stick: saving E01 as watched takes 3 s once the countdown ends; the card must not come back meanwhile
+    await page.evaluate(function () {
+      var s = Player.session(), real = s.complete.bind(s);
+      s.complete = function () { return new Promise(function (r) { setTimeout(r, 3000); }).then(real); };
+    });
+    var upGone = false, upBack = 0;
+    for (var w = 0; w < 140; w++) {
+      var st = await page.evaluate(function () { return { hidden: document.getElementById('upnext').classList.contains('hidden'), e2: /S01E02/.test(document.getElementById('osd-sub').textContent) }; });
+      if (st.e2) break;
+      if (st.hidden) upGone = true; else if (upGone) { upBack++; upGone = false; }
+      await sleep(150);
+    }
     await page.waitForFunction(function (id) { return document.getElementById('upnext').classList.contains('hidden') && /S01E02/.test(document.getElementById('osd-sub').textContent); }, capIds[1], { timeout: 20000 });
+    step('next episode: once the countdown ends the card stays away while E01 is saved, even on a slow stick', upBack === 0, 'card came back ' + upBack + ' times');
     var e1 = await core.store.Store.prototype.get.call(new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('checker')), core.progress.collectionFor(A.profileId), capIds[0]);
     step('next episode: card at the "Ending" chapter with only "Redă acum", then E02 starts by itself and E01 counts as watched',
       card.t >= 119.5 && card.t < 124 && card.buttons === 1 && /Redă acum/.test(card.text) && /Începe în/.test(card.text) && e1 && e1.watched === true,
       'card at ' + card.t.toFixed(1) + ' s: "' + card.text.replace(/\s+/g, ' ').trim() + '"; E01 watched=' + (e1 && e1.watched) + ' (' + (e1 && e1.event) + ')');
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 1 && !v.paused; }, null, { timeout: 20000 });
     if (await page.evaluate(function () { var m = document.getElementById('player-menu'); return !!m && !m.classList.contains('hidden'); })) await page.keyboard.press('Escape');
+    // ---- the card takes the remote even with the controls open on "Următorul"; a new episode never keeps that focus ----
+    function focusNow() { return page.evaluate(function () { var c = Nav.current(); return { act: c && c.dataset.act, osd: !document.getElementById('osd').classList.contains('hidden'), sub: document.getElementById('osd-sub').textContent }; }); }
+    async function focusNextPill() {
+      await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });   // up: the controls
+      await page.evaluate(function () { Nav.focus(document.querySelector('#osd-actions [data-act="next"]')); });
+    }
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 1 && !v.paused && document.getElementById('osd').classList.contains('hidden'); }, null, { timeout: 20000 });
+    await page.evaluate(function () { document.getElementById('video').currentTime = 118; });
+    await sleep(800);
+    await focusNextPill();
+    var onPill = await focusNow();
+    await page.waitForSelector('#upnext:not(.hidden)', { timeout: 15000 });
+    var withCard = await focusNow();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { return /S01E03/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 20000 });
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
+    var e3 = await focusNow();
+    step('next episode: the card takes the remote when it shows over the controls, and one OK starts only the next episode',
+      onPill.act === 'next' && onPill.osd && !withCard.osd && /S01E03/.test(e3.sub), 'before ' + JSON.stringify(onPill) + ', card shown ' + JSON.stringify(withCard) + ', then ' + e3.sub);
+    await focusNextPill();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { return /S01E04/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 20000 });
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
+    var e4 = await focusNow();
+    step('next episode: after "Următorul" the new episode opens with the seek bar focused, not "Următorul" again', e4.act === 'seek' && /S01E04/.test(e4.sub), JSON.stringify(e4));
+    // ---- "Episodul anterior": on the bar next to "Episodul următor", goes back one episode; not on the first episode ----
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    var bar4 = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]:not([data-act="skip"])'), function (b) { return b.dataset.act; }); });
+    var prevBox = await page.evaluate(function () { var b = document.querySelector('#osd-actions [data-act="prev"]'), r = b && b.getBoundingClientRect(); return r && { text: b.textContent.trim(), right: r.right, h: r.height }; });
+    await page.evaluate(function () { Nav.focus(document.querySelector('#osd-actions [data-act="prev"]')); });
+    // a slow stick: the episode's spot takes 2.5 s to come; a second OK meanwhile must not go back one more episode
+    await page.evaluate(function () {
+      var P = HH.store.Store.prototype, real = P.get; window.__slowGet = true;
+      P.get = function () { var self = this, args = arguments; return window.__slowGet ? new Promise(function (r) { setTimeout(r, 2500); }).then(function () { return real.apply(self, args); }) : real.apply(self, args); };
+    });
+    // (saving E04's spot also waits on the stick, so the presses go on while the stick answers twice)
+    for (var ok = 0; ok < 6; ok++) { await page.keyboard.press('Enter'); await sleep(900); }
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return !/S01E04/.test(document.getElementById('osd-sub').textContent) && !!v.getAttribute('src') && v.currentTime > 0.5 && !v.paused; }, null, { timeout: 30000 });
+    await page.evaluate(function () { window.__slowGet = false; });
+    await sleep(1500);
+    var afterPrev = await focusNow();
+    var firstHasPrev = await page.evaluate(function (id) { return !!HH.library.previousEpisode(Data.lib(), id); }, capIds[0]);
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });   // E03 has both: they fit on one line
+    var bar3 = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]:not([data-act="skip"])'), function (b) { var r = b.getBoundingClientRect(); return { act: b.dataset.act, right: Math.round(r.right), h: Math.round(r.height) }; }); });
+    var skip3 = await page.evaluate(function () { return !!document.querySelector('#osd-actions [data-act="skip"]'); });   // E03 opens in its recap: "Sari peste rezumat" stands in for "De la început"
+    var fits = bar3.every(function (b) { return b.right <= 1920 && (/^(back10|toggle|fwd10)$/.test(b.act) || b.h < 90); });   // one line: no pill grows to two
+    step('previous episode: "Anterior" before "Următorul" on one line, goes from E04 back to E03 only, even with 6 OKs while a slow stick answers; none on E01',
+      /S01E03/.test(afterPrev.sub) && bar4.join(',') === 'back10,toggle,fwd10,tracks,startover,prev' && prevBox && prevBox.text === 'Anterior' && fits &&
+      bar3.map(function (b) { return b.act; }).join(',') === (skip3 ? 'back10,toggle,fwd10,tracks,prev,next' : 'back10,toggle,fwd10,tracks,startover,prev,next') && !firstHasPrev,
+      'after OKs: ' + afterPrev.sub + '; E04: ' + bar4.join(',') + '; E03: ' + bar3.map(function (b) { return b.act; }).join(',') + ' ' + JSON.stringify(bar3.slice(-4)) + '; E01 has one: ' + firstHasPrev);
     // ---- the subtitle choice is shared through the stick: "Off" on the TV, then Romanian chosen later on the phone ----
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
     await page.click('[data-act="tracks"]'); await page.click('[data-k="s"][data-i="-1"]');
@@ -352,7 +477,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.click('#b-done'); await page.waitForSelector('#b-manage');
     // marks on an episode (profile Ana)
     await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
-    var series = await page.evaluate(function () { var l = Data.lib(); return Object.keys(l.titles).filter(function (k) { var t = l.titles[k]; return t.kind !== 'movie' && t.entries.length >= 3; })[0]; });
+    var series = await page.evaluate(function () { var l = Data.lib(); return Object.keys(l.titles).filter(function (k) { var t = l.titles[k]; return t.kind !== 'movie' && t.entries.length >= 3 && t.title !== 'Capitole'; })[0]; });   // Capitole was already played above
     await page.evaluate(function (k) { App.go('detail', { key: k }); }, series); await page.waitForSelector('[data-mark]');
     var target = await page.evaluate(function () { var m = Array.prototype.filter.call(document.querySelectorAll('[data-mark]'), function (x) { return !x.classList.contains('on'); })[0]; return m && m.dataset.mark; });
     await page.click('[data-mark="' + target + '"]');
@@ -380,6 +505,21 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     step('Continue watching: "Scoate din Continuă" takes the series out of the row and keeps its spot',
       inRowBefore === 1 && hid && hid.hidden === true && hid.positionMs === 400000 && inRowAfter === 0 && stillResumes, 'in row ' + inRowBefore + ' → ' + inRowAfter + ', record hidden=' + (hid && hid.hidden) + ' at ' + (hid && hid.positionMs));
     await page.evaluate(function () { App.back(); }); await page.waitForSelector('#b-scan');
+    // that episode finished afterwards: the row offers the next one, not an older unfinished one (user, 2026-11-29)
+    var nextId = await page.evaluate(function (k) { return Data.lib().titles[k].entries[2].itemId; }, series);
+    var older = await page.evaluate(function (k) { return Data.lib().titles[k].entries[0].itemId; }, series);
+    var os0 = new core.progress.ProgressSession({ store: tvStore }, A.profileId, older, 1400000); await os0.start(); await os0.pause(300000);
+    var ws = new core.progress.ProgressSession({ store: tvStore }, A.profileId, half, 1400000); await ws.start(); await ws.save('markWatched', 400000);
+    await page.evaluate(function () { document.getElementById('b-prof').click(); }); await page.waitForSelector('#p-new');
+    await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
+    // the home first draws from what it already had, then again once the stick's progress is read
+    await page.waitForFunction(function (n) { return !!document.querySelector('[data-id="cw:' + n + '"]'); }, nextId, { timeout: 10000 }).catch(function () {});
+    var nextCard = await page.evaluate(function (a) {
+      var c = document.querySelector('[data-id="cw:' + a.n + '"]'), o = document.querySelector('[data-id="cw:' + a.o + '"]'), h = document.querySelector('[data-id="cw:' + a.h + '"]');
+      return { next: !!c, text: c ? c.querySelector('.cap').textContent : '', older: !!o, finished: !!h };
+    }, { n: nextId, o: older, h: half });
+    step('Continue watching: after an episode is finished the series offers the next one, not an older unfinished one',
+      nextCard.next && /Episodul următor/.test(nextCard.text) && !nextCard.older && !nextCard.finished, JSON.stringify(nextCard));
     // searching by itself when the last scan is older than 6 hours
     var oldAt = new Date(Date.now() - 7 * 3600e3).toISOString();
     await page.evaluate(function () {   // the label can come and go between two looks, so the page notes it as it appears
@@ -427,6 +567,16 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var rep = fs.readFileSync(path.join(MEDIA, 'HouseholdPlayer/diagnostics', reps[reps.length - 1]), 'utf8');
     step('diagnostic report saved on the share without the password', rep.indexOf(cfg.password) < 0 && /resume samples/.test(rep), reps[reps.length - 1]);
     await page.screenshot({ path: path.join(shots, '07-diagnostics.png') });
+    // ---- app language: English from Settings, only on this device, back to Romanian ----
+    await page.evaluate(function () { App.go('setup'); });
+    await page.click('#l-en'); await page.waitForSelector('.who-title');
+    var en = await page.evaluate(function () { return { lang: document.documentElement.lang, title: document.querySelector('.who-title').textContent, btns: document.querySelector('.who-actions').textContent, stick: Data.settings.lang }; });
+    await page.evaluate(function () { App.go('setup'); });
+    var enSetup = await page.textContent('h1');
+    await page.click('#l-ro'); await page.waitForSelector('.who-title');
+    var ro = await page.evaluate(function () { return { lang: document.documentElement.lang, title: document.querySelector('.who-title').textContent }; });
+    step('language: English picked in Settings restarts the app in English ("Who\'s watching?", Settings), Romanian again after picking Română',
+      en.lang === 'en' && en.title === "Who's watching?" && /Settings/.test(en.btns) && enSetup === 'Settings' && ro.lang === 'ro' && ro.title === 'Cine se uită?', JSON.stringify([en, enSetup, ro]));
   } catch (e) { step('unexpected error', false, e.stack); try { console.log('video state:', JSON.stringify(await page.evaluate(function () { var v = document.getElementById('video'); return { src: v.currentSrc, rs: v.readyState, ns: v.networkState, err: v.error && v.error.code, t: v.currentTime, paused: v.paused, playerHidden: document.getElementById('player').className, log: Data.lsGet('hh.diag.log', []).slice(-5) }; }))); await page.screenshot({ path: path.join(shots, 'zz-failure.png') }); } catch (e2) {} }
   finally {
     await browser.close(); dlna.close(); dev.close();

@@ -215,7 +215,11 @@
   }
   /** Series that the metadata calls anime are listed under Anime. */
   function displayKind(t, m) { return t.kind === 'show' && m && m.isAnime ? 'anime' : t.kind; }
-  function attribution(m) {
+  var ATTRIB_EN = { tvmaze: 'Pictures and descriptions: TVmaze (CC BY-SA 4.0)', anilist: 'Pictures and descriptions: AniList', itunes: 'Picture and description: Apple iTunes',
+    wikipedia: 'Picture and description: Wikipedia (CC BY-SA 4.0)' };
+  /** Where the pictures and texts come from; Romanian unless lang is 'en'. */
+  function attribution(m, lang) {
+    if (lang === 'en') return ATTRIB_EN[m && m.source] || '';
     return ({ tvmaze: 'Imagini și descrieri: TVmaze (CC BY-SA 4.0)', anilist: 'Imagini și descrieri: AniList', itunes: 'Imagine și descriere: Apple iTunes',
       wikipedia: 'Imagine și descriere: Wikipedia (CC BY-SA 4.0)' })[m && m.source] || '';
   }

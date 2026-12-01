@@ -8,7 +8,7 @@ var httpx = require('./lib/http');
 var zlib = require('zlib');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.10';
+var VERSION = '0.3.26';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -119,6 +119,43 @@ var handlers = {
     return core.meta.fetchTitle(t, getJson).then(function (m) { if (!m) throw new Error('metadata services unreachable'); return { meta: m }; });
   },
 
+  /** TMDB, for "Pentru tine" (what is like a title the profile watched, the page of a suggestion) and "Descoperă" (the
+   *  lists of what is new on the services in Romania, in cinemas…). The household's own key
+   *  (HouseholdPlayer/tmdb-key.txt on the stick) comes from the app. Only title names and ids go out (those of watched
+   *  titles too) and the category asked for, never media, progress or times. Paths and fields outside a short list are
+   *  refused; adult titles are never asked for. Answers {data} (null when TMDB does not know it). */
+  tmdb: function (p) {
+    var path = String(p.path || ''), key = String(p.key || '').replace(/\s+/g, '');
+    if (!core.recs.tmdbPathOk(path)) throw new Error('TMDB path not allowed');
+    if (!/^[A-Za-z0-9._-]{20,600}$/.test(key)) { var bad = new Error('no usable TMDB key'); bad.code = 'HH_TMDB_KEY'; throw bad; }
+    var q = p.query || {}, parts = [], APPEND = '(credits|aggregate_credits|recommendations|watch/providers|translations|videos)';
+    Object.keys(q).forEach(function (k) {
+      if (!core.discover.QUERY_FIELDS.test(k) || k === 'include_adult' || q[k] === null || q[k] === undefined || q[k] === '') return;
+      if (k === 'append_to_response' && !new RegExp('^' + APPEND + '(,' + APPEND + ')*$').test(String(q[k]))) return;
+      parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(q[k])));
+    });
+    if (/^\/(discover|search)\//.test(path)) parts.push('include_adult=false');
+    var bearer = key.length > 40;   // the long "API Read Access Token" works as well as the short "API Key"
+    if (!bearer) parts.push('api_key=' + encodeURIComponent(key));
+    var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' };
+    if (bearer) headers.Authorization = 'Bearer ' + key;
+    var url = (process.env.HH_TMDB_URL || 'https://api.themoviedb.org/3') + path + (parts.length ? '?' + parts.join('&') : '');
+    return httpx.request('GET', url, headers, null, { maxBytes: 4 * 1024 * 1024, timeout: 15000 }).then(function (r) {
+      if (r.status === 401) { var e = new Error('TMDB did not accept the key'); e.code = 'HH_TMDB_KEY'; throw e; }
+      if (r.status === 404) return { data: null };
+      if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from TMDB');
+      try { return { data: JSON.parse(r.body.toString('utf8')) }; } catch (e2) { throw new Error('TMDB answered something that is not JSON'); }
+    });
+  },
+  /** AniList (no key): the fans' suggestions for one anime (query "recs"), one anime's page (query "details") or only
+   *  its trailer (query "trailer", for the page of an anime on the stick). */
+  anilist: function (p) {
+    var id = num(p.id, 0); if (!(id > 0) || id % 1 !== 0) throw new Error('id required');
+    var query = p.query === 'details' ? core.recs.ANILIST_DETAILS : p.query === 'trailer' ? core.recs.ANILIST_TRAILER : core.recs.ANILIST_RECS;
+    return getJson(process.env.HH_ANILIST_URL || 'https://graphql.anilist.co', JSON.stringify({ query: query, variables: { id: id } }))
+      .then(function (o) { return { media: (o && o.data && o.data.Media) || null }; });
+  },
+
   /** IMDb ratings of the household's titles: IMDb's whole ratings file (about 8 MB, free for personal use) is read as it
    *  downloads and only the ids asked for are kept, so IMDb never learns which titles are on the stick.
    *  Answers {values: {tt…: [rating, votes] | null}}. */
@@ -161,6 +198,40 @@ var handlers = {
     });
   },
 
+  /** Recap, intro and credits times of TV series episodes from TheIntroDB and IntroDB (both free, no key), by IMDb id.
+   *  Like aniskip: asked in the background for every episode in the library, never when one is played.
+   *  p: {imdbId, episodes: [[season, episode, ask "ti" | "t" | "i"], ...]}. Answers {found: {"s2e5": {t: list, i: list}}},
+   *  lists [[type, startMs, endMs | null, flag?], ...]; a database that did not answer is left out of that episode, so
+   *  only it is asked again later. A database that fails 3 times is not asked any more in this call, and no new episode
+   *  is started after 40 s (the app waits 60 s). */
+  segdb: function (p) {
+    var id = String(p.imdbId || '');
+    if (!core.skips.imdbOk(id)) throw new Error('imdbId required');
+    var eps = list(p.episodes).map(function (x) { return [num(x && x[0], -1), num(x && x[1], 0), /^(ti|t|i)$/.test(x && x[2]) ? x[2] : 'ti']; })
+      .filter(function (x) { return x[0] >= 1 && x[0] < 200 && x[1] > 0 && x[1] < 5000 && x[0] === Math.floor(x[0]) && x[1] === Math.floor(x[1]); }).slice(0, 30);
+    var found = {}, fails = { t: 0, i: 0 }, answered = 0, t0 = Date.now(), deadline = num(process.env.HH_SEGDB_DEADLINE_MS, 40000);
+    var parse = { t: core.skips.parseTheIntroDb, i: core.skips.parseIntroDb };
+    function pause() { return new Promise(function (r) { setTimeout(r, 150); }); }
+    function ask(side, url, out) {
+      if (fails[side] >= 3) return Promise.resolve();
+      return segJson(url).then(function (o) { out[side] = parse[side](o); answered++; }, function () { fails[side]++; }).then(pause);
+    }
+    return eps.reduce(function (pr, x) {
+      return pr.then(function () {
+        if ((fails.t >= 3 && fails.i >= 3) || Date.now() - t0 > deadline) return null;
+        var urls = core.skips.segUrls(id, x[0], x[1]).map(function (u) {   // tests point both at a local fake
+          return process.env.HH_SEGDB_URL ? u.replace('https://api.theintrodb.org', process.env.HH_SEGDB_URL + '/tidb').replace('https://api.introdb.app', process.env.HH_SEGDB_URL + '/idb') : u;
+        }), out = {};
+        return (x[2].indexOf('t') >= 0 ? ask('t', urls[0], out) : Promise.resolve())
+          .then(function () { return x[2].indexOf('i') >= 0 ? ask('i', urls[1], out) : null; })
+          .then(function () { if (out.t || out.i) found['s' + x[0] + 'e' + x[1]] = out; });
+      });
+    }, Promise.resolve()).then(function () {
+      if (eps.length && !answered && fails.t + fails.i >= 2) throw new Error('TheIntroDB / IntroDB unreachable');
+      return { found: found };
+    });
+  },
+
   // ---------- share (SMB2 / FTP) ----------
   shareTest: function (p) {
     var o = share.ops(p.cfg), t0 = Date.now();
@@ -199,6 +270,18 @@ var handlers = {
       .then(function (id) { return { itemId: id }; });
   }
 };
+/** Like getJson, but only a real answer (200, or 404 = nothing known) counts: a proxy page, a refusal or a broken
+ *  body is a failure, so the episode is asked again later instead of being saved as "nothing known". */
+function segJson(url) {
+  var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' };
+  return httpx.request('GET', url, headers, null, { maxBytes: 256 * 1024, timeout: 15000 }).then(function (r) {
+    if (r.status === 404) return null;
+    if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from ' + url.split('/')[2]);
+    var o; try { o = JSON.parse(r.body.toString('utf8')); } catch (e) { throw new Error('not JSON from ' + url.split('/')[2]); }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('unexpected answer from ' + url.split('/')[2]);
+    return o;
+  });
+}
 function getJson(url, body) {
   var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' };
   if (body) headers['Content-Type'] = 'application/json';

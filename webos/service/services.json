@@ -11,7 +11,7 @@
         { "name": "shareTest" }, { "name": "shareList" }, { "name": "shareRead" }, { "name": "shareWriteNew" },
         { "name": "shareRemove" }, { "name": "shareMkdirp" }, { "name": "shareRename" }, { "name": "shareWalk" },
         { "name": "shareFingerprint" }, { "name": "mkvCues" }, { "name": "mkvText" }, { "name": "metaFetch" },
-        { "name": "aniskip" }, { "name": "keepAlive" }
+        { "name": "aniskip" }, { "name": "segdb" }, { "name": "keepAlive" }
       ]
     }
   ]

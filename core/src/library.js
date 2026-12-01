@@ -63,6 +63,13 @@
     for (var i = idx + 1; i < list.length; i++) if (list[i].sortKey > e.sortKey + (e.parsed.episodes ? e.parsed.episodes.length - 1 : 0)) return list[i];
     return null;
   }
+  /** The episode before this one ("Episodul anterior"): the closest earlier file of the same title, null on the first. */
+  function previousEpisode(lib, itemId) {
+    var e = lib.byItem[itemId]; if (!e || e.kind === 'movie') return null;
+    var list = lib.titles[e.titleKey].entries, idx = list.indexOf(e);
+    for (var i = idx - 1; i >= 0; i--) if (list[i].sortKey < e.sortKey) return list[i];
+    return null;
+  }
   /** Episode label: "S01E03", "S01E03–E04", "Ep. 12". */
   function episodeLabel(entry) {
     var p = entry.parsed;
@@ -71,6 +78,6 @@
     if (p.absolute) return 'Ep. ' + p.absolute;
     return entry.fileName;
   }
-  var api = { build: build, seasons: seasons, nextEpisode: nextEpisode, episodeLabel: episodeLabel };
+  var api = { build: build, seasons: seasons, nextEpisode: nextEpisode, previousEpisode: previousEpisode, episodeLabel: episodeLabel };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.library = api; }
 })(this);

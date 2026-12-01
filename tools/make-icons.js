@@ -2,6 +2,8 @@
 /* Draws the app icons from tools/icon.svg with the Chromium that Playwright uses:
  *   iOS   ios/App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png  (1024 x 1024, opaque)
  *   webOS webos/app/img/icon.png (80 x 80) and webos/app/img/largeIcon.png (130 x 130)
+ *   webOS webos/app/img/splash.png (1920 x 1080): the launch screen (appinfo.json splashBackground) that the TV shows instead
+ *         of its spinning dots; the first screen then appears at once, with no entrance animation
  * Run: node tools/make-icons.js */
 'use strict';
 var fs = require('fs'), path = require('path');
@@ -23,5 +25,18 @@ var out = [
       await page.close();
       console.log('wrote ' + out[i][1] + ' (' + size + ' px)');
     }
+    // the launch screen: dark like the app, the rounded icon in the middle and the name under it (variant A, 2026-11-29).
+    // Fixed places (icon 300 px at 810,310): webos/app/css/app.css #intro cuts its hole through the play sign right there.
+    var sp = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
+    await sp.setContent('<html><body style="margin:0;width:1920px;height:1080px;background:#0b0d12;position:relative;font-family:Inter,\'Segoe UI\',Roboto,Arial,sans-serif">' +
+      '<div style="position:absolute;left:810px;top:310px;width:300px;height:300px;border-radius:59px;overflow:hidden;box-shadow:0 30px 60px rgba(0,0,0,.6)">' + svg.replace('<svg ', '<svg width="300" height="300" ') + '</div>' +
+      '<div style="position:absolute;left:0;right:0;top:658px;text-align:center;font-size:92px;line-height:111px;font-weight:800;letter-spacing:1px;color:#F5A93A">Filmoteca</div></body></html>');
+    await sp.screenshot({ path: path.join(root, 'webos/app/img/splash.png') });
+    await sp.close();
+    // the same picture inside a stylesheet that index.html loads before it paints, so the app's first frame already has it
+    // (an image fetched on its own can arrive a frame late, and the screen blinked dark between the TV's picture and ours)
+    fs.writeFileSync(path.join(root, 'webos/app/css/intro.css'), '/* made by tools/make-icons.js: img/splash.png, for #intro (see app.css) */\n#intro { background: url(data:image/png;base64,' +
+      fs.readFileSync(path.join(root, 'webos/app/img/splash.png')).toString('base64') + ') 0 0 / 1920px 1080px no-repeat; }\n');
+    console.log('wrote webos/app/img/splash.png (1920 x 1080)');
   } finally { await browser.close(); }
 })().catch(function (e) { console.error(e); process.exit(1); });

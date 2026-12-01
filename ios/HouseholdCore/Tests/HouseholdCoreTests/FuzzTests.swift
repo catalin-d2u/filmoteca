@@ -211,6 +211,12 @@ final class FuzzTests: XCTestCase {
                 cur = nx; steps += 1
                 if steps > files.count { XCTFail("next episode loops from \(e.file.path)"); break }
             }
+            cur = e; steps = 0   // and "previous" only ever moves back
+            while let pv = lib.previousEpisode(before: cur.id) {
+                XCTAssertLessThan(pv.sortKey, cur.sortKey)
+                cur = pv; steps += 1
+                if steps > files.count { XCTFail("previous episode loops from \(e.file.path)"); break }
+            }
         }
     }
     func testEpisodeLabelsAfterOddCorrections() {

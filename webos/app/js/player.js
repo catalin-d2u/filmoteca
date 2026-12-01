@@ -23,7 +23,7 @@
     entry = e; profile = p; opts = o || {};
     state = { userSeekTarget: null, seekTimer: null, programmaticSeek: false, firstFrame: false, retryTimer: null, startWall: Date.now(), subs: [], subIndex: -1, overlayCues: null,
       subToken: 0, userPickedSub: false, subPrefKey: 'hh.subPref.' + p.profileId + '.' + (e.titleKey || ''),
-      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, introSkipped: false, upnext: null, upnextDismissed: false, completed: false };
+      delayKey: 'hh.subDelay.' + (e.titleKey || e.itemId), chapters: null, skip: null, skipped: {}, upnext: null, upnextDismissed: false, completed: false, loading: true };
     state.subDelayMs = Data.lsGet(state.delayKey, 0) || 0;
     state.subPref = HH.subtitles.newerPref(Data.lsGet(state.subPrefKey, null), null);
     loadSharedSubPref();
@@ -53,7 +53,8 @@
       bindVideo();
       v.src = e.dlna.url;
       v.load();
-      showOsd(true); state.osdAuto = true;   // shown by the app at the start: Back leaves at once
+      // a fresh bar: the focus kept from the episode before (often "Următorul") made one more OK skip a second episode
+      state.loading = false; osd.classList.add('hidden'); showOsd(true); state.osdAuto = true;   // shown by the app at the start: Back leaves at once
       loadSubtitles();
       return true;
     });
@@ -82,11 +83,12 @@
     };
     v.onseeked = function () {
       if (!session || state.closing) return;
+      if (state.skipGraceUntil > Date.now()) state.skipGraceUntil = Math.max(state.skipGraceUntil, Date.now() + 600);   // a slow jump: keep OK quiet a bit after it lands
       embedSeek();
       if (state.programmaticSeek) { state.programmaticSeek = false; return; }
       session.seeked(v.currentTime * 1000).catch(onSaveError);
     };
-    v.onpause = function () { paintToggle(); if (session && !v.ended && !state.closing) session.pause(v.currentTime * 1000).catch(onSaveError); };
+    v.onpause = function () { paintToggle(); if (session && !v.ended && !state.closing && !state.nextPending) session.pause(v.currentTime * 1000).catch(onSaveError); };
     v.onplay = paintToggle;
     v.ontimeupdate = function () {
       if (!session || state.closing) return;
@@ -102,6 +104,7 @@
       if (!session || state.closing) return;
       if (!state.completed) { state.completed = true; session.complete().catch(onSaveError); }
       hideSkip();
+      if (state.nextPending) return;   // "Redă acum" already pressed: the next episode is on its way
       var nx = HH.library.nextEpisode(Data.lib(), entry.itemId);
       if (!nx) return close();
       if (!state.upnext) showUpNext(nx);   // dismissed during the credits: offer it again now
@@ -181,8 +184,8 @@
     for (var i = 0; i < tt.length; i++) {
       var tr = tt[i];
       if (mine.indexOf(tr) >= 0 || (tr.kind !== 'subtitles' && tr.kind !== 'captions') || state.subs.some(function (s) { return s.inband === tr; })) continue;
-      var label = tr.label || tr.language || ('Pista ' + (i + 1));
-      state.subs.push({ label: label + ' · încorporată', lang: HH.subtitles.langOf(tr.language) || HH.subtitles.langOfTrackName(label), kind: 'text', flags: [], inband: tr });
+      var label = tr.label || tr.language || (T.track + ' ' + (i + 1));
+      state.subs.push({ label: label + ' · ' + T.embedded, lang: HH.subtitles.langOf(tr.language) || HH.subtitles.langOfTrackName(label), kind: 'text', flags: [], inband: tr });
       added++;
     }
     if (!added) return;
@@ -262,7 +265,7 @@
       overlay.innerHTML = ''; renderOverlay(v.currentTime);
     }, 350);
   }
-  function fmtDelay(ms) { var x = (ms / 1000).toFixed(1).replace('.', ','); return (ms > 0 ? '+' : ms < 0 ? '' : '') + x.replace('-', '−') + ' s'; }
+  function fmtDelay(ms) { var x = (ms / 1000).toFixed(1); if (window.LANG !== 'en') x = x.replace('.', ','); return (ms > 0 ? '+' : ms < 0 ? '' : '') + x.replace('-', '−') + ' s'; }
   // ---------- subtitles inside the MKV ----------
   // The TV's player shows embedded subtitles only in LG's own apps, so the service reads them from the file (4 MB at a time,
   // skipping video and fonts): from a few seconds before the current spot, up to 5 minutes ahead of the picture, then it
@@ -378,7 +381,7 @@
     var at = v.audioTracks; state.audio = [];
     if (!at) { state.audioSupported = false; return; }
     state.audioSupported = true;
-    for (var i = 0; i < at.length; i++) state.audio.push({ label: at[i].label || at[i].language || ('Pista ' + (i + 1)), lang: at[i].language, enabled: at[i].enabled });
+    for (var i = 0; i < at.length; i++) state.audio.push({ label: at[i].label || at[i].language || (T.track + ' ' + (i + 1)), lang: at[i].language, enabled: at[i].enabled });
   }
   function selectAudio(i) { var at = v.audioTracks; if (!at) return; for (var k = 0; k < at.length; k++) at[k].enabled = k === i; listAudio(); }
 
@@ -387,22 +390,12 @@
   function showOsd(autohide) {
     state.osdAuto = false;
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
-    var intro = offersSkip(v.currentTime * 1000);
+    // "recap", "intro" or null; the bar drawn as the episode opens looks at the spot it resumes from, not at 0
+    var intro = offersSkip((!state.firstFrame && state.target ? state.target : v.currentTime) * 1000);
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
-    var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId);
-    $('osd-actions').innerHTML = [
-      intro ? '<span class="pill skip" data-f data-act="skip">' + Icon.x('skip') + ' ' + T.skipIntro + '</span>' : '',
-      '<span class="rbtn" data-f data-act="back10">' + Icon.x('back10') + '</span>',
-      '<span class="rbtn big" data-f data-act="toggle">' + Icon.x(v.paused ? 'play' : 'pause') + '</span>',
-      '<span class="rbtn" data-f data-act="fwd10">' + Icon.x('fwd10') + '</span>',
-      '<span class="gap"></span>',
-      '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audio + ' și ' + T.subtitles.toLowerCase() + '</span>',
-      '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',
-      nx ? '<span class="pill" data-f data-act="next">' + Icon.x('next') + ' ' + T.next + '</span>' : ''
-    ].join('');
+    drawActions(intro);
     Nav.setLayer(osd);
     Nav.focus(osd.querySelector('[data-act="' + (keep || (intro ? 'skip' : 'seek')) + '"]') || $('osd-seek'));
-    Array.prototype.forEach.call($('osd-actions').querySelectorAll('[data-act]'), function (b) { b.onclick = function () { act(b.dataset.act); }; });
     $('osd-seek').onclick = function (ev) {   // Magic Remote pointer: jump to the clicked spot
       if (!ev.detail || !v.duration) return;
       var r = this.querySelector('.bar').getBoundingClientRect(), x = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
@@ -411,6 +404,55 @@
     paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime);
     clearTimeout(osdTimer);
     if (autohide) osdTimer = setTimeout(hideOsd, 5000);
+  }
+  /** The bar's buttons; intro: the "Sari peste …" pill ("recap", "intro" or null). It sits where "De la început" is, so
+   * when it comes or goes on an open bar the play controls do not move under the Magic Remote pointer. */
+  function drawActions(intro) {
+    var nx = entry && HH.library.nextEpisode(Data.lib(), entry.itemId), pv = entry && HH.library.previousEpisode(Data.lib(), entry.itemId);
+    $('osd-actions').innerHTML = [
+      '<span class="rbtn" data-f data-act="back10">' + Icon.x('back10') + '</span>',
+      '<span class="rbtn big" data-f data-act="toggle">' + Icon.x(v.paused ? 'play' : 'pause') + '</span>',
+      '<span class="rbtn" data-f data-act="fwd10">' + Icon.x('fwd10') + '</span>',
+      '<span class="gap"></span>',
+      '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audioAndSubs + '</span>',
+      intro ? '<span class="pill skip" data-f data-act="skip" data-seg="' + intro + '">' + Icon.x('skip') + ' ' + skipLabel(intro) + '</span>'
+        : '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',   // during the recap/intro "Sari peste …" takes its place
+      pv ? '<span class="pill" data-f data-act="prev">' + Icon.x('prev') + ' ' + T.prevShort + '</span>' : '',
+      nx ? '<span class="pill" data-f data-act="next">' + Icon.x('next') + ' ' + T.nextShort + '</span>' : ''
+    ].join('');
+    Array.prototype.forEach.call($('osd-actions').querySelectorAll('[data-act]'), function (b) {
+      b.onclick = function (ev) {
+        // a pointer click right after the pill came or went on the open bar was aimed at what used to be there
+        if (ev && ev.detail && Date.now() - (state.actionsDrawnAt || 0) < 400) return;
+        act(b.dataset.act);
+      };
+    });
+  }
+  /** The recap or intro starts (or ends) while the bar is open, e.g. the bar the app shows when an episode opens and a
+   * recap from second 1: the "Sari peste …" pill comes (or goes) at once, like on Netflix, instead of only after the bar
+   * hides. On the bar the app opened by itself it also takes the focus, so OK skips; a viewer moving around keeps theirs. */
+  function syncSkipPill(seg) {
+    var pill = $('osd-actions').querySelector('[data-act="skip"]');
+    if (pill && seg && pill.dataset.seg !== seg) { pill.dataset.seg = seg; pill.innerHTML = Icon.x('skip') + ' ' + skipLabel(seg); return; }   // from the recap into the intro
+    if (!!pill === !!seg) return;
+    var cur = Nav.current(), inBar = cur && $('osd-actions').contains(cur), keep = inBar ? cur.dataset.act : null;
+    drawActions(seg); state.actionsDrawnAt = Date.now();
+    var bar = $('osd-actions'), kept = keep && bar.querySelector('[data-act="' + keep + '"]'), pillNow = bar.querySelector('[data-act="skip"]');
+    if (seg && state.osdAuto) {
+      Nav.focus(pillNow);
+      clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 4000);   // time to see it before the bar the app opened goes away
+    } else if (inBar) {
+      // the focused button went away ("Sari peste rezumat" at the recap's end, "De la început" when it starts): the focus
+      // goes to the button in its place, and an OK meant for the old one must not press the new one
+      if (!kept) state.pillGoneUntil = Date.now() + 1500;
+      Nav.focus(kept || pillNow || (state.osdAuto ? $('osd-seek') : bar.querySelector('[data-act="toggle"]')));
+    }
+  }
+  /** Hides the controls and gives the remote back to the player, without looking at the intro/credits again. */
+  function quietOsd() {
+    clearTimeout(osdTimer);
+    osd.classList.add('hidden'); menu.classList.add('hidden'); $('player').classList.remove('osd-on');
+    if (!$('player').classList.contains('hidden')) Nav.setLayer($('player'));
   }
   function hideOsd() {
     clearTimeout(osdTimer);
@@ -424,9 +466,10 @@
     if (a === 'toggle') { if (v.paused) { refreshThenPlay(); } else v.pause(); showOsd(true); }
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
     else if (a === 'tracks') { listAudio(); showMenu('tracks'); }
-    else if (a === 'skip') { skipIntro(); hideOsd(); }
-    else if (a === 'startover') { state.introSkipped = false; state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
+    else if (a === 'skip') { if (skipSegment()) hideOsd(); }   // inside the 2 s after a jump nothing is skipped: the bar stays
+    else if (a === 'startover') { state.skipped = {}; state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
+    else if (a === 'prev') { var pv = HH.library.previousEpisode(Data.lib(), entry.itemId); if (pv) playNext(pv); }   // opens at its saved spot, like "Următorul"
   }
   /** Before resuming from a pause, check whether another device moved on (rule 3). */
   function play() { if (!v || !v.getAttribute('src')) return; var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
@@ -451,7 +494,7 @@
   function commitSeek() {
     clearTimeout(state.seekTimer);
     if (state.userSeekTarget === null) return;
-    var t = state.userSeekTarget; state.userSeekTarget = null; state.introSkipped = false; v.currentTime = t; paintSeek(t);   // went back into the intro: offer it again
+    var t = state.userSeekTarget; state.userSeekTarget = null; state.skipped = {}; v.currentTime = t; paintSeek(t);   // went back into the recap/intro: offer it again
   }
   /** Netflix-style scrubbing on the focused bar: 10 s per press, faster while the key is held (up to 1/40 of the file). */
   var scrub = { n: 0, last: 0, dir: 0 };
@@ -477,17 +520,17 @@
     function item(sel, attrs, text) { return '<div class="item' + (sel ? ' sel' : '') + '" ' + attrs + '><span class="chk">' + Icon.x('check') + '</span>' + esc(text) + '</div>'; }
     if (kind === 'tracks') {
       var audio = state.audioSupported && state.audio.length ? state.audio.map(function (a, i) { return item(a.enabled, 'data-f data-k="a" data-i="' + i + '" data-id="a' + i + '"', a.label); }).join('')
-        : '<div class="empty">' + (state.audioSupported ? 'O singură pistă audio' : 'Televizorul nu permite aplicațiilor să schimbe pista audio pentru acest fișier.') + '</div>' +
+        : '<div class="empty">' + (state.audioSupported ? T.oneAudio : T.audioLocked) + '</div>' +
           (state.probe ? (state.probe.tracks || []).filter(function (t) { return t.type === 'audio'; }).map(function (t) { return '<div class="item off"><span class="chk"></span>' + esc((t.lang || 'und') + ' · ' + t.codec + (t.channels ? ' ' + t.channels + 'ch' : '')) + '</div>'; }).join('') : '');
       var subs = item(state.subIndex < 0, 'data-f data-k="s" data-i="-1" data-id="s-1"', T.off) + state.subs.map(function (s, i) {
         return s.disabled ? '<div class="item off"><span class="chk"></span>' + esc(s.label) + '</div>' : item(i === state.subIndex, 'data-f data-k="s" data-i="' + i + '" data-id="s' + i + '"', s.label);
       }).join('');
       var adj = '<div class="adj"><span class="lbl">' + Icon.x('text') + ' ' + T.subSize + '</span><span class="rbtn sm" data-f data-adj="size" data-d="-1" data-id="size-1">A−</span>' +
         '<span class="val">' + Math.round(subScale() * 100) + '%</span><span class="rbtn sm" data-f data-adj="size" data-d="1" data-id="size1">A+</span></div>' +
-        '<div class="adj"><span class="lbl">' + Icon.x('clock') + ' ' + T.subDelay + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="-1" data-id="delay-1">−0,5</span>' +
-        '<span class="val">' + fmtDelay(state.subDelayMs || 0) + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="1" data-id="delay1">+0,5</span></div>' +
+        '<div class="adj"><span class="lbl">' + Icon.x('clock') + ' ' + T.subDelay + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="-1" data-id="delay-1">' + (window.LANG === 'en' ? '−0.5' : '−0,5') + '</span>' +
+        '<span class="val">' + fmtDelay(state.subDelayMs || 0) + '</span><span class="rbtn sm" data-f data-adj="delay" data-d="1" data-id="delay1">' + (window.LANG === 'en' ? '+0.5' : '+0,5') + '</span></div>' +
         '<div class="hint">' + T.subDelayHint + '</div>';
-      html = '<div class="panel"><h2>' + T.audio + ' și ' + T.subtitles.toLowerCase() + '</h2><div class="cols"><div class="col"><h3>' + Icon.x('speaker') + ' ' + T.audio + '</h3><div class="list">' + audio + '</div></div>' +
+      html = '<div class="panel"><h2>' + T.audioAndSubs + '</h2><div class="cols"><div class="col"><h3>' + Icon.x('speaker') + ' ' + T.audio + '</h3><div class="list">' + audio + '</div></div>' +
         '<div class="col"><h3>' + Icon.x('captions') + ' ' + T.subtitles + '</h3><div class="list">' + subs + '</div>' + adj + '</div></div></div>';
       menu.className = 'panel-wrap';
       focusSel = arg ? '[data-id="' + arg + '"]' : '.col:last-child .item.sel[data-f]';
@@ -512,7 +555,13 @@
   function playNext(nx) {
     var p = profile, st = state; if (st.userClosed || st.goingNext) return;
     st.goingNext = true; hideUpNext();
-    stopSession().then(function () { if (state !== st || st.userClosed) return; menu.classList.add('hidden'); open(nx, p, { mode: 'resume', title: App.titleFor(nx) }); });
+    quietOsd();   // the old bar stayed up while the stick answered, and an OK on its "Următorul" skipped one more episode
+    stopSession().then(function () {
+      if (state !== st || st.userClosed) return;
+      menu.classList.add('hidden');
+      // the next file is not on the router's DLNA list: open() only shows a message, so go back instead of a black screen
+      open(nx, p, { mode: 'resume', title: App.titleFor(nx) }).then(function (ok) { if (!ok && state !== st && !state.closing) close(); });
+    });
   }
 
   // ---------- intro and credits ----------
@@ -520,31 +569,52 @@
   function updateSkips() { if (entry) state.skip = Skips.forEntry(entry, state.chapters, durMs()); }
   function tickSkips(t) {
     if (!entry || state.closing) return;
+    if (state.nextPending) { hideSkip(); return; }   // "Redă acum" pressed: no card again while this episode is being saved
     var ms = t * 1000, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
-    if (offersSkip(ms) && !v.seeking && !osdOpen && !menuOpen && !state.upnext) showSkip(); else hideSkip();
+    var seg = offersSkip(ms);
+    if (seg && !v.seeking && !osdOpen && !menuOpen && !state.upnext) showSkip(seg); else hideSkip();
+    if (osdOpen && !menuOpen && !v.seeking && state.userSeekTarget === null && !state.upnext) syncSkipPill(seg);
     var at = HH.skips.upNextAt(state.skip, durMs()), nx;
     if (at === null || v.seeking || state.userSeekTarget !== null) return;
     if (ms < at - 2000) { if (state.upnext && !v.ended) hideUpNext(); state.upnextDismissed = false; return; }   // seeked back before the credits
     if (ms >= at && !state.upnext && !state.upnextDismissed && (nx = HH.library.nextEpisode(Data.lib(), entry.itemId))) showUpNext(nx);
   }
-  function showSkip() {
-    var b = $('skip-intro'); if (!b.classList.contains('hidden')) return;
-    b.innerHTML = Icon.x('skip') + ' ' + T.skipIntro; b.onclick = skipIntro; b.classList.remove('hidden');
+  function skipLabel(seg) { return seg === 'recap' ? T.skipRecap : T.skipIntro; }
+  /** seg: "recap" or "intro". A recap that ends where the intro starts hands the button over without hiding it. */
+  function showSkip(seg) {
+    seg = seg === 'recap' ? 'recap' : 'intro';
+    var b = $('skip-intro'); if (!b.classList.contains('hidden') && b.dataset.seg === seg) return;
+    b.dataset.seg = seg; b.innerHTML = Icon.x('skip') + ' ' + skipLabel(seg); b.onclick = skipSegment; b.classList.remove('hidden');
   }
   function hideSkip() { var b = $('skip-intro'); if (b) b.classList.add('hidden'); }
-  /** Once pressed, "Sari peste intro" stays away until the viewer seeks back themselves. The TV keeps reporting the old
-   * spot for a moment while it seeks, so the button used to come back, and each new OK jumped to the intro's end again. */
-  function offersSkip(ms) { return !state.introSkipped && HH.skips.inIntro(state.skip, ms); }
-  function skipIntro() {
-    if (!state.skip || !state.skip.intro || state.introSkipped) return;
-    state.introSkipped = true;
-    hideSkip(); v.currentTime = state.skip.intro.end / 1000;   // 'seeked' saves the new position
+  /** Once pressed, "Sari peste rezumat" / "Sari peste intro" stays away until the viewer seeks back themselves. The TV
+   * keeps reporting the old spot for a moment while it seeks, so the button used to come back, and each new OK jumped to
+   * the intro's end again. Returns "recap", "intro" or null. */
+  function offersSkip(ms) {
+    var sk = state.skipped || {};
+    if (!sk.recap && HH.skips.inRecap(state.skip, ms)) return 'recap';
+    if (!sk.intro && HH.skips.inIntro(state.skip, ms)) return 'intro';
+    return null;
+  }
+  function skipSegment() {
+    // a second OK while the TV is still jumping must not skip the intro that comes right after the recap
+    if (!state.skip || Date.now() < (state.skipGraceUntil || 0)) return false;
+    var b = $('skip-intro'), seg = b && !b.classList.contains('hidden') ? b.dataset.seg : offersSkip(v.currentTime * 1000);
+    var part = seg === 'recap' ? state.skip.recap : seg === 'intro' ? state.skip.intro : null;
+    if (!part || state.skipped[seg]) return false;
+    state.skipped[seg] = true;
+    state.skipGraceUntil = Date.now() + 2000;   // the TV takes a moment to jump; a second OK meanwhile used to pause the episode
+    hideSkip(); v.currentTime = part.end / 1000;   // 'seeked' saves the new position
+    return true;
   }
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
   function showUpNext(nx) {
     hideSkip();
     var wait = autoChain < 3, card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
     state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null, auto: wait };
+    // the card takes the remote, like on Netflix: with the controls open, OK used to press whatever button of the bar
+    // was focused (often "Următorul", so the card's own OK then skipped one more episode)
+    if (!menu.classList.contains('hidden') || !osd.classList.contains('hidden')) quietOsd();
     card.innerHTML = (img ? '<div class="still">' + Meta.img(img) + '</div>' : '') + '<div class="body"><div class="k">' + T.next + '</div>' +
       '<div class="t">' + esc(HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div>' +
       '<span class="btn play focus" id="upnext-go"><span class="fill"></span><span class="lbl">' + Icon.x('play') + ' ' + T.playNow + '</span></span>' +
@@ -570,7 +640,10 @@
   function upNextGo(auto) {
     var u = state.upnext, st = state; if (!u || state.closing) return;
     autoChain = auto ? autoChain + 1 : 0;
-    var nx = u.nx; hideUpNext();
+    // The card used to come back a moment later: the credits went on playing while the slow stick saved this episode,
+    // and the next tick showed it again (a second OK then counted as a new press). Now the picture stops and waits.
+    st.nextPending = true;
+    var nx = u.nx; hideUpNext(); hideSkip(); v.pause();
     var done = state.completed ? Promise.resolve() : (state.completed = true, session.complete().catch(function () {}));   // credits count as watched
     done.then(function () { if (state === st && !st.userClosed) playNext(nx); });
   }
@@ -606,13 +679,16 @@
     if (state.closing) { if (!state.userClosed && (e.keyCode === Nav.KEY.BACK || e.keyCode === Nav.KEY.ESC || e.keyCode === Nav.KEY.BACKSPACE || e.keyCode === Nav.KEY.STOP)) close(); return true; }
     var k = e.keyCode, K = Nav.KEY, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
     autoChain = 0;   // someone is watching
+    if (state.nextPending || state.loading) { if (k === K.BACK || k === K.ESC || k === K.BACKSPACE || k === K.STOP) close(); return true; }   // the next episode is starting / the stick is answering
     if (k !== K.BACK && k !== K.ESC && k !== K.BACKSPACE) state.osdAuto = false;
     if (state.upnext && !menuOpen && !osdOpen) {
       if (k === K.OK) { upNextGo(false); return true; }
       if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) { hideUpNext(); state.upnextDismissed = true; if (v.ended) close(); return true; }
       if (k === K.UP || k === K.DOWN || k === K.LEFT || k === K.RIGHT) return true;
     }
-    if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipIntro(); return true; }
+    if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipSegment(); return true; }
+    if (k === K.OK && !menuOpen && !osdOpen && Date.now() < (state.skipGraceUntil || 0)) return true;
+    if (k === K.OK && osdOpen && !menuOpen && Date.now() < (state.pillGoneUntil || 0)) return true;
     if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) {
       // Back hides the controls the viewer opened; the ones the app shows at the start do not need a second Back to leave
       if (menuOpen) { menu.classList.add('hidden'); showOsd(true); } else if (osdOpen && !state.osdAuto) hideOsd(); else close();
@@ -637,13 +713,13 @@
   // Magic Remote pointer: moving it brings up the controls (and keeps them up); a click on the picture shows or hides them.
   var lastMove = 0;
   $('player').addEventListener('mousemove', function () {
-    if (!state || state.closing || $('player').classList.contains('hidden') || !document.body.classList.contains('pointer')) return;
+    if (!state || state.closing || state.nextPending || state.loading || $('player').classList.contains('hidden') || !document.body.classList.contains('pointer')) return;
     var now = Date.now(); if (now - lastMove < 250) return; lastMove = now;
     if (!menu.classList.contains('hidden')) return;
-    if (osd.classList.contains('hidden')) showOsd(true); else { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 5000); }
+    if (osd.classList.contains('hidden')) showOsd(true); else { state.osdAuto = false; clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 5000); }   // pointing at the bar: it is the viewer's now
   });
   $('player').addEventListener('click', function (e) {
-    if (!e.detail || !state || state.closing || e.target.closest('[data-f], .panel, .upnext, .skipbtn, #player-menu')) return;
+    if (!e.detail || !state || state.closing || state.nextPending || state.loading || e.target.closest('[data-f], .panel, .upnext, .skipbtn, #player-menu')) return;
     if (osd.classList.contains('hidden')) showOsd(true); else hideOsd();
   });
   // Flush on background/suspend; refresh when visible again.
