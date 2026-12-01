@@ -8,7 +8,10 @@ enum MainTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var icon: String { ["home": "house.fill", "forYou": "sparkles", "discover": "safari", "myList": "text.badge.plus"][rawValue]! }
     @MainActor func name(_ r: RecsModel) -> String {
-        switch self { case .home: return r.t("home"); case .forYou: return r.t("forYou"); case .discover: return r.t("discoverTab"); case .myList: return r.t("myList") }
+        switch self {   // the TV's words once its code is loaded, the same words before
+        case .home: return r.t("home", L("Acasă", "Home")); case .forYou: return r.t("forYou", L("Pentru tine", "For you"))
+        case .discover: return r.t("discoverTab", L("Descoperă", "Discover")); case .myList: return r.t("myList", L("Lista mea", "My list"))
+        }
     }
 }
 
@@ -115,9 +118,9 @@ struct TabHeader: View {
     @Environment(\.horizontalSizeClass) var hsc
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if hsc != .regular {
+            if true {
                 HStack {
-                    BrandPill()
+                    if hsc != .regular { BrandPill() }   // on iPad the name is in the side bar
                     Spacer()
                     Menu {
                         Button { model.profile = nil } label: { Label(L("Schimbă profilul", "Switch profile"), systemImage: "person.2") }
@@ -138,7 +141,7 @@ struct TabHeader: View {
 
 /// Opens a YouTube trailer: the YouTube app when it is installed, else the browser.
 @MainActor func openTrailer(_ key: String) {
-    guard let u = URL(string: "https://www.youtube.com/watch?v=\(key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key)") else { return }
+    guard let u = URL(string: "https://www.youtube.com/watch?v=\(key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key)") else { return }
     UIApplication.shared.open(u)
 }
 
@@ -150,7 +153,7 @@ struct RecCard: View {
     var showSub = true
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            ArtImage(url: c.poster) { ArtPlaceholder(title: c.name, seed: c.id) }
+            ArtImage(url: c.poster, share: false) { ArtPlaceholder(title: c.name, seed: c.id) }
                 .frame(width: width, height: width * 1.5)
                 .overlay(alignment: .topLeading) {
                     if let p = c.prov, !p.name.isEmpty {
@@ -205,7 +208,7 @@ struct RecCover: View {
     var body: some View {
         let regular = hsc == .regular
         ZStack(alignment: .bottomLeading) {
-            ArtImage(url: regular ? (c.backdrop ?? c.poster) : (c.poster ?? c.backdrop)) { ArtPlaceholder(title: "", seed: c.id, showTitle: false) }
+            ArtImage(url: regular ? (c.backdrop ?? c.poster) : (c.poster ?? c.backdrop), share: false) { ArtPlaceholder(title: "", seed: c.id, showTitle: false) }
                 .frame(height: regular ? 480 : 470).frame(maxWidth: .infinity).clipped()
             LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: Theme.bg.opacity(0.85), location: 0.75), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 9) {
@@ -274,7 +277,7 @@ struct ForYouView: View {
             Theme.bg.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    TabHeader(title: recs.t("forYou"))
+                    TabHeader(title: MainTab.forYou.name(recs))
                     if let p = recs.forYou {
                         if let n = p.note { Text(n).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 18) }
                         if let first = p.rows.first?.ids.first, let c = p.items[first] { RecCover(c: c) }
@@ -294,7 +297,7 @@ struct ForYouView: View {
                 }
                 .padding(.bottom, 30)
             }
-            .refreshable { await recs.openForYou(model) }
+            .refreshable { await recs.openForYou(model, force: true) }
         }
         .task { await recs.openForYou(model) }
     }
@@ -324,7 +327,7 @@ struct RecDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ZStack(alignment: .bottom) {
-                    ArtImage(url: c.backdrop ?? c.poster) { ArtPlaceholder(title: "", seed: c.id, showTitle: false) }
+                    ArtImage(url: c.backdrop ?? c.poster, share: false) { ArtPlaceholder(title: "", seed: c.id, showTitle: false) }
                         .frame(height: regular ? 420 : 280).frame(maxWidth: .infinity).clipped()
                     LinearGradient(colors: [.clear, Theme.bg], startPoint: .center, endPoint: .bottom)
                 }
@@ -421,7 +424,7 @@ struct MyListView: View {
             Theme.bg.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    TabHeader(title: recs.t("myList"))
+                    TabHeader(title: MainTab.myList.name(recs))
                     if recs.listLoaded && recs.list.isEmpty {
                         Text(recs.t("listEmpty")).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity).padding(.horizontal, 30).padding(.top, 60)
@@ -475,7 +478,7 @@ struct DiscoverView: View {
             Theme.bg.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    TabHeader(title: recs.t("discoverTab"))
+                    TabHeader(title: MainTab.discover.name(recs))
                     chipBar
                     if let p = recs.disc {
                         if let n = p.note { Text(n).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 18) }
@@ -588,7 +591,7 @@ struct DiscoverView: View {
             Text(recs.genre == nil ? recs.t("genAll") : recs.genreLabel.replacingOccurrences(of: " ✕", with: "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(.horizontal, 18).frame(height: 38)
-        .background(.ultraThinMaterial.opacity(0.95)).background(Theme.bg.opacity(0.7))
+        .background(Material.ultraThinMaterial).background(Theme.bg.opacity(0.7))
         .transition(.move(edge: .top).combined(with: .opacity))
     }
 

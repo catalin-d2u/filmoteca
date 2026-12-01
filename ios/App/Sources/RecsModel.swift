@@ -124,10 +124,12 @@ final class RecsModel: ObservableObject {
     @Published private(set) var discBusy = false
     @Published private(set) var moreBusy: String?
     @Published var toast: String?
+    private var discGen = 0
     private var syncedLib = -1, syncedMeta = -1, syncedLang = "", forPid = ""
 
     /// A text of the TV's (webos/app/js/i18n.js) in the app's language.
     func t(_ k: String) -> String { strings[k] ?? k }
+    func t(_ k: String, _ before: String) -> String { strings[k] ?? before }
     private var js: JSCore { JSCore.shared }
 
     /// Sends the library, the artwork lookups and the language to the TV's code when they changed.
@@ -146,7 +148,7 @@ final class RecsModel: ObservableObject {
             }
         }
         let pid = Self.pid(model)
-        if pid != forPid { forPid = pid; forYou = nil; list = []; listLoaded = false; disc = nil }
+        if pid != forPid { forPid = pid; forYou = nil; list = []; listLoaded = false; disc = nil; _ = try? await js.call("cancel") }   // another profile: its own pages
         await refreshCount(model)
     }
     static func pid(_ model: AppModel) -> String { model.profile?["profileId"] as? String ?? "" }
@@ -157,21 +159,24 @@ final class RecsModel: ObservableObject {
     private static func cancelled(_ e: Error) -> Bool { (e as? JSCore.Failure)?.code == "HH_CANCELLED" }
 
     // MARK: Pentru tine
-    func openForYou(_ model: AppModel) async {
+    /// Shows the kept page, and works it out again when it is old (or when pulled down). An answer for a profile that is
+    /// no longer on screen is dropped.
+    func openForYou(_ model: AppModel, force: Bool = false) async {
         let pid = Self.pid(model), pr = Self.progress(model)
         guard !pid.isEmpty else { return }
         var stale = true
-        if let r = try? await js.call("forYouCached", [pid, pr]) as? [String: Any] {
+        if let r = try? await js.call("forYouCached", [pid, pr]) as? [String: Any], Self.pid(model) == pid {
             if let p = RecPage(r["page"]) { forYou = p }
             stale = r["stale"] as? Bool ?? true
         }
-        guard stale || forYou == nil, !forYouBusy else { return }
-        forYouBusy = true
-        defer { forYouBusy = false }
-        do { if let p = RecPage(try await js.call("forYouCompute", [pid, pr])) { forYou = p } }
-        catch { if !Self.cancelled(error) && forYou == nil { var p = RecPage(["items": [String: Any](), "rows": [Any]()] as [String: Any])!; p.empty = Redact.redact(error.localizedDescription); forYou = p } }
+        guard force || stale || forYou == nil, busyFor != pid else { return }
+        busyFor = pid; forYouBusy = true
+        defer { if busyFor == pid { busyFor = nil; forYouBusy = false } }
+        do { if let p = RecPage(try await js.call("forYouCompute", [pid, pr])), Self.pid(model) == pid { forYou = p } }
+        catch { if !Self.cancelled(error) && forYou == nil && Self.pid(model) == pid { var p = RecPage(["items": [String: Any](), "rows": [Any]()] as [String: Any])!; p.empty = Redact.redact(error.localizedDescription); forYou = p } }
         await refreshCount(model)
     }
+    private var busyFor: String?
 
     // MARK: the list
     func loadList(_ model: AppModel, refresh: Bool = true) async {
@@ -179,11 +184,11 @@ final class RecsModel: ObservableObject {
         if let names = try? await js.call("arrived", [pid]) as? [String], !names.isEmpty {
             toast = t("arrivedOnStick").replacingOccurrences(of: "{name}", with: names.joined(separator: ", "))
         }
-        if let l = try? await js.call("myList", [pid]) as? [[String: Any]] { list = l.map { Sugg(raw: $0) }; listLoaded = true }
+        if let l = try? await js.call("myList", [pid]) as? [[String: Any]], Self.pid(model) == pid { list = l.map { Sugg(raw: $0) }; listLoaded = true }
         await refreshCount(model)
         guard refresh else { return }
         _ = try? await js.call("myListRefresh", [pid])   // the stick's list (the TV's adds) and English names
-        if let l = try? await js.call("myList", [pid]) as? [[String: Any]] { list = l.map { Sugg(raw: $0) } }
+        if let l = try? await js.call("myList", [pid]) as? [[String: Any]], Self.pid(model) == pid { list = l.map { Sugg(raw: $0) } }
         await refreshCount(model)
     }
     /// Adaugă în listă / Scoate din listă. from: where the add counts as made (the TV's fromFor).
@@ -242,13 +247,15 @@ final class RecsModel: ObservableObject {
     func openDiscover(_ model: AppModel, chip k: String? = nil, force: Bool = false) async {
         if let k { chip = k }
         let pid = Self.pid(model), want = chip
+        discGen += 1; let gen = discGen
+        func current() -> Bool { gen == discGen && Self.pid(model) == pid }
         let cached = RecPage(try? await js.call("discCached", [pid, want]))
-        if want == chip { disc = cached }
-        guard force || cached == nil || cached!.stale || cached!.troubled else { return }
+        if current() { disc = cached }
+        guard current(), force || cached == nil || cached!.stale || cached!.troubled else { if gen == discGen { discBusy = false }; return }
         discBusy = true
-        defer { if want == chip { discBusy = false } }
-        do { let p = RecPage(try await js.call("discLoad", [pid, want])); if want == chip, let p { disc = p } }
-        catch { if !Self.cancelled(error), want == chip, disc == nil { var p = RecPage(["items": [String: Any](), "rows": [Any]()] as [String: Any])!; p.empty = Redact.redact(error.localizedDescription); disc = p } }
+        defer { if gen == discGen { discBusy = false } }   // the newest call decides the spinner
+        do { let p = RecPage(try await js.call("discLoad", [pid, want])); if current(), let p { disc = p } }
+        catch { if !Self.cancelled(error), current(), disc == nil { var p = RecPage(["items": [String: Any](), "rows": [Any]()] as [String: Any])!; p.empty = Redact.redact(error.localizedDescription); disc = p } }
     }
     func setGenre(_ k: String?, _ model: AppModel) async {
         _ = try? await js.call("setGenre", [orNull(k)])

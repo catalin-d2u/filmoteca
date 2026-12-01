@@ -181,7 +181,11 @@ var IOS = (function () {
     /** The trailer of a title on the stick; token: IOS.cancelToken(token) stops it between requests. */
     stickTrailer: function (titleKey, token) {
       var t = __lib.titles[titleKey]; if (!t) return null;
-      return Recs.stickTrailer(t, Meta.get(titleKey), function () { return !cancelled[token] && !Player.isOpen(); });
+      return Recs.stickTrailer(t, Meta.get(titleKey), function () { return !cancelled[token] && !Player.isOpen(); }).then(function (k) {
+        if (k) return k;
+        // none found: say so when it is the key that is missing (tmdbGet throws HH_NO_KEY / HH_KEY_UNREAD)
+        return Recs.tmdbGet('/configuration', {}).then(function () { return null; }, function (e) { if (e.code === 'HH_NO_KEY' || e.code === 'HH_KEY_UNREAD') throw e; return null; });
+      });
     },
     cancelToken: function (token) { cancelled[token] = true; return true; },
     // Descoperă

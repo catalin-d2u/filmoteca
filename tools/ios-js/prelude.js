@@ -95,7 +95,7 @@ var Luna = {
 function __run(id, fn, argsJson) {
   Promise.resolve().then(function () { return fn.apply(null, JSON.parse(argsJson)); }).then(function (v) {
     __native.result(id, null, JSON.stringify(v === undefined ? null : v));
-  }, function (e) {
+  }).catch(function (e) {   // also an answer that could not be sent: Swift waits for exactly one
     __native.result(id, JSON.stringify({ message: String((e && e.message) || e), code: (e && e.code) || null }), null);
   });
 }

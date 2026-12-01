@@ -31,8 +31,14 @@ final class JSCore: @unchecked Sendable {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 30
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: c)
+        return URLSession(configuration: c, delegate: SameHost(), delegateQueue: nil)
     }()
+    /// A redirect to another host is not followed (the TMDB key is in the address).
+    private final class SameHost: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+            request.url?.host == task.originalRequest?.url?.host && request.url?.scheme == "https" ? request : nil
+        }
+    }
 
     private init() {}
     private static func diag(_ s: String) { Task { @MainActor in Diagnostics.shared.log(s) } }
@@ -180,7 +186,7 @@ final class JSCore: @unchecked Sendable {
                 if let v = e.parsed.episodes { p["episodes"] = v }; if let v = e.parsed.absolute { p["absolute"] = v }
                 return ["itemId": e.id, "titleKey": e.titleKey, "kind": e.kind, "parsed": p]
             }
-            titles[k] = ["key": t.key, "kind": t.kind, "title": t.title, "year": t.year ?? NSNull(), "entries": entries]
+            titles[k] = ["key": t.key, "kind": t.kind, "title": t.title, "year": t.year ?? NSNull(), "entries": entries] as [String: Any]
             if let m = meta[k] {
                 var o: [String: Any] = ["source": m.source, "isAnime": m.isAnime]
                 if let v = m.sourceId { o["sourceId"] = v }; if let v = m.name { o["name"] = v }; if let v = m.year { o["year"] = v }

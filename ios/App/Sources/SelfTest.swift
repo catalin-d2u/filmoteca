@@ -70,11 +70,27 @@ final class SelfTest: ObservableObject {
         await check("an episode marked seen and not seen; \"Scoate din Continuă\" keeps the spot and playing brings it back") { await self.marks() }
         await check("looks for new episodes by itself after 6 hours, and waits 30 minutes after a scan that failed") { await self.quietRescan() }
         await check("signature expiry read from the provisioning profile; the notice shows only on the last day") { self.signingExpiry() }
+        await check("Pentru tine, Descoperă, Lista mea: the TV's code runs in JavaScriptCore (texts, categories, the stick, no key file)") { await self.jsCore() }
         await check("app language: Română by default, English after picking it in Settings, back to Română") { self.language() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
 
     // MARK: helpers
+    func jsCore() async -> String? {
+        let js = JSCore.shared
+        do {
+            _ = try await js.call("setLang", ["ro"])
+            guard let all = try await js.call("strings") as? [String: Any], (all["ro"] as? [String: Any])?["forYou"] as? String == "Pentru tine",
+                  (all["en"] as? [String: Any])?["forYou"] as? String == "For you" else { return "texts" }
+            guard let s = try await js.call("discSetup") as? [String: Any], let chips = s["chips"] as? [[String: Any]], chips.count >= 5,
+                  chips.contains(where: { $0["label"] as? String == "Netflix" }), (s["genres"] as? [Any])?.count ?? 0 >= 10 else { return "categories" }
+            guard (try await js.call("listCount", ["selftest1"]) as? NSNumber)?.intValue == 0 else { return "list count" }
+            // nothing watched and no tmdb-key.txt: the page says so, without asking the internet
+            guard let p = try await js.call("forYouCompute", ["selftest1", [String: Any]()]) as? [String: Any], (p["empty"] as? String)?.isEmpty == false else { return "empty page" }
+            do { _ = try await js.call("noSuchCall"); return "a missing call answered" } catch {}
+        } catch { return "error: \(error.localizedDescription)" }
+        return nil
+    }
     func language() -> String? {
         let before = AppLanguage.code
         defer { AppLanguage.set(before) }
