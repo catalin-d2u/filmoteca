@@ -9,9 +9,7 @@
  * Usage: node tools/dev/e2e-recs.js [outDir]   (screenshots of each step go to outDir) */
 'use strict';
 var fs = require('fs'), path = require('path'), http = require('http');
-var { chromium } = require('playwright');
 var out = process.argv[2] || path.join(__dirname, '../../dist/e2e-recs');
-fs.mkdirSync(out, { recursive: true });
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 function listen(s) { return new Promise(function (r) { if (s.listening) r(); else s.on('listening', r); }); }
 var failed = 0, step = 0;
@@ -238,7 +236,9 @@ var META = {
   'the matrix': { source: 'itunes', sourceId: '2', name: 'The Matrix', year: 1999, imdbId: 'tt0133093' }
 };
 
-(async function main() {
+async function main() {
+  var { chromium } = require('playwright');
+  fs.mkdirSync(out, { recursive: true });
   tmdbServer.listen(0, '127.0.0.1'); aniServer.listen(0, '127.0.0.1'); await listen(tmdbServer); await listen(aniServer);
   process.env.HH_TMDB_URL = 'http://127.0.0.1:' + tmdbServer.address().port;
   process.env.HH_ANILIST_URL = 'http://127.0.0.1:' + aniServer.address().port;
@@ -1049,4 +1049,7 @@ var META = {
   check(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close(); dev.close(); tmdbServer.close(); aniServer.close();
   console.log(failed ? failed + ' of ' + step + ' checks failed' : 'all ' + step + ' checks passed'); console.log('screenshots in ' + out);
-})().catch(function (e) { console.error(e); process.exit(1); });
+}
+// the fake TMDB, AniList and stick are also used by tools/dev/ios-js-check.js (the same pages run by the iOS app)
+if (require.main === module) main().catch(function (e) { console.error(e); process.exit(1); });
+else module.exports = { KEY: KEY, tmdbServer: tmdbServer, aniServer: aniServer, FILES: FILES, files: files, META: META, tmdbLog: tmdbLog, aniLog: aniLog, VIDEOS: VIDEOS };

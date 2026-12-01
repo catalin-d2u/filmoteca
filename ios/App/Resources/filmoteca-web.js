@@ -1,0 +1,2079 @@
+/* made by tools/make-ios-js.js from tools/ios-js/prelude.js, core/src/sha256.js, core/src/store.js, core/src/recs.js, core/src/discover.js, webos/app/js/i18n.js, webos/app/js/recs.js, webos/app/js/discover.js, tools/ios-js/after.js: do not edit here */
+
+// ===== tools/ios-js/prelude.js
+/* The iOS app runs the TV's own "Pentru tine", "Lista mea" and "Descoperă" code (core/src recs.js and discover.js, and
+ * webos/app/js recs.js and discover.js) in JavaScriptCore, so both apps pick, rank, keep and share the suggestions the
+ * same way. This prelude stands in for what those files expect from the TV: localStorage, setTimeout, the stick (Data),
+ * the TV's JS service (Luna: TMDB, AniList and the key file), the artwork lookups (Meta) and the player (Player).
+ * __native is set by ios/App/Sources/JSCore.swift before this runs; every call to it is answered later through
+ * __done(id, error, json). Made into ios/App/Resources/filmoteca-web.js by tools/make-ios-js.js. */
+var window = this, self = this;
+var __cbs = {}, __n = 0, __timers = {}, __lib = { titles: {}, byItem: {} }, __meta = {}, __share = false;
+function __call(fn, args) {
+  return new Promise(function (resolve, reject) { var id = ++__n; __cbs[id] = [resolve, reject]; __native[fn].apply(null, args.concat([id])); });
+}
+function __done(id, err, json) {
+  var c = __cbs[id]; delete __cbs[id]; if (!c) return;
+  if (err) { var o = JSON.parse(err), e = new Error(o.message || 'error'); if (o.code) e.code = o.code; c[1](e); }
+  else c[0](json === null || json === undefined ? null : JSON.parse(json));
+}
+function setTimeout(fn, ms) { var id = ++__n; __timers[id] = fn; __native.setTimeout(Math.max(0, +ms || 0), id); return id; }
+function clearTimeout(id) { delete __timers[id]; }
+function __fire(id) { var f = __timers[id]; delete __timers[id]; if (f) f(); }
+var localStorage = {
+  getItem: function (k) { var v = __native.lsGet(String(k)); return v === undefined ? null : v; },
+  setItem: function (k, v) { __native.lsSet(String(k), String(v)); },
+  removeItem: function (k) { __native.lsSet(String(k), null); }
+};
+var document = { documentElement: {} };
+var Diag = { log: function (level, msg) { __native.log(String(level), String(msg)); } };
+var Player = { isOpen: function () { return !!__native.playerOpen(); } };
+var Meta = { get: function (k) { return __meta[k] || null; } };
+var Data = {
+  settings: { get share() { return __share ? { host: 'ios' } : null; } },
+  lsGet: function (k, d) { var v = localStorage.getItem(k); if (v === null) return d; try { return JSON.parse(v); } catch (e) { return d; } },
+  lsSet: function (k, v) { localStorage.setItem(k, JSON.stringify(v)); },
+  lib: function () { return __lib; },
+  store: {
+    getAll: function (c) { return __call('storeGetAll', [c]).then(function (o) { return o || {}; }); },
+    get: function (c, k) { return __call('storeGet', [c, k]); },
+    put: function (c, k, body) { return __call('storePut', [c, k, JSON.stringify(body)]); }
+  }
+};
+/** The library and the artwork lookups as the TV has them (Swift sends them when they change). */
+function __setLib(titles) {
+  var byItem = {};
+  Object.keys(titles).forEach(function (k) { (titles[k].entries || []).forEach(function (e) { byItem[e.itemId] = e; }); });
+  __lib = { titles: titles, byItem: byItem };
+}
+function __setMeta(m) { __meta = m || {}; }
+function __setLang(l) { window.LANG = l === 'en' ? 'en' : 'ro'; window.T = window.LANG === 'en' ? EN : RO; }
+function __setShare(on) { __share = !!on; }
+
+// ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, shareRead) ----------
+var UA = 'Filmoteca/0.3 (personal home media player)';
+function __http(method, url, headers, body, maxBytes) { return __call('http', [method, url, JSON.stringify(headers || {}), body || null, maxBytes || 4194304]); }
+function __tmdb(p) {
+  var path = String(p.path || ''), key = String(p.key || '').replace(/\s+/g, ''), core = window.HH;
+  if (!core.recs.tmdbPathOk(path)) return Promise.reject(new Error('TMDB path not allowed'));
+  if (!/^[A-Za-z0-9._-]{20,600}$/.test(key)) { var bad = new Error('no usable TMDB key'); bad.code = 'HH_TMDB_KEY'; return Promise.reject(bad); }
+  var q = p.query || {}, parts = [], APPEND = '(credits|aggregate_credits|recommendations|watch/providers|translations|videos)';
+  Object.keys(q).forEach(function (k) {
+    if (!core.discover.QUERY_FIELDS.test(k) || k === 'include_adult' || q[k] === null || q[k] === undefined || q[k] === '') return;
+    if (k === 'append_to_response' && !new RegExp('^' + APPEND + '(,' + APPEND + ')*$').test(String(q[k]))) return;
+    parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(q[k])));
+  });
+  if (/^\/(discover|search)\//.test(path)) parts.push('include_adult=false');
+  var bearer = key.length > 40, headers = { 'User-Agent': UA, Accept: 'application/json' };
+  if (!bearer) parts.push('api_key=' + encodeURIComponent(key)); else headers.Authorization = 'Bearer ' + key;
+  var url = 'https://api.themoviedb.org/3' + path + (parts.length ? '?' + parts.join('&') : '');
+  return __http('GET', url, headers, null, 4194304).then(function (r) {
+    if (r.status === 401) { var e = new Error('TMDB did not accept the key'); e.code = 'HH_TMDB_KEY'; throw e; }
+    if (r.status === 404) return { data: null };
+    if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from TMDB');
+    try { return { data: JSON.parse(r.body) }; } catch (e2) { throw new Error('TMDB answered something that is not JSON'); }
+  });
+}
+function __anilist(p) {
+  var id = +p.id, R = window.HH.recs; if (!(id > 0) || id % 1 !== 0) return Promise.reject(new Error('id required'));
+  var query = p.query === 'details' ? R.ANILIST_DETAILS : p.query === 'trailer' ? R.ANILIST_TRAILER : R.ANILIST_RECS;
+  return __http('POST', 'https://graphql.anilist.co', { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
+    JSON.stringify({ query: query, variables: { id: id } }), 8388608).then(function (r) {
+    if (r.status === 404) return { media: null };
+    if (r.status === 429 || r.status >= 500) throw new Error('HTTP ' + r.status + ' from graphql.anilist.co');
+    var o; try { o = JSON.parse(r.body); } catch (e) { throw new Error('not JSON from graphql.anilist.co'); }
+    return { media: (o && o.data && o.data.Media) || null };
+  });
+}
+var Luna = {
+  svc: function (name, p) {
+    if (name === 'tmdb') return __tmdb(p || {});
+    if (name === 'anilist') return __anilist(p || {});
+    if (name === 'shareRead') return __call('readKeyFile', []).then(function (text) { return { text: text }; });
+    return Promise.reject(new Error('no service ' + name + ' on iOS'));
+  }
+};
+
+/** Runs fn(...args) for Swift and answers through __native.result(id, error, json). */
+function __run(id, fn, argsJson) {
+  Promise.resolve().then(function () { return fn.apply(null, JSON.parse(argsJson)); }).then(function (v) {
+    __native.result(id, null, JSON.stringify(v === undefined ? null : v));
+  }, function (e) {
+    __native.result(id, JSON.stringify({ message: String((e && e.message) || e), code: (e && e.code) || null }), null);
+  });
+}
+
+// ===== core/src/sha256.js
+/* Minimal SHA-256 over Uint8Array chunks. Pure JS, ES5, runs in webOS web apps,
+ * webOS JS services (Node 12/16) and tests. */
+(function (g) {
+  'use strict';
+  var K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+
+  function Sha256() {
+    this.h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    this.buf = new Uint8Array(64); this.bufLen = 0; this.total = 0; this.w = new Array(64);
+  }
+  Sha256.prototype._block = function (b, off) {
+    var w = this.w, h = this.h, i, t1, t2;
+    for (i = 0; i < 16; i++) w[i] = (b[off + i * 4] << 24) | (b[off + i * 4 + 1] << 16) | (b[off + i * 4 + 2] << 8) | b[off + i * 4 + 3];
+    for (i = 16; i < 64; i++) {
+      var x = w[i - 15], y = w[i - 2];
+      var s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      var s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    var a = h[0], bb = h[1], c = h[2], d = h[3], e = h[4], f = h[5], gg = h[6], hh = h[7];
+    for (i = 0; i < 64; i++) {
+      var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      var ch = (e & f) ^ (~e & gg);
+      t1 = (hh + S1 + ch + K[i] + w[i]) | 0;
+      var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      var maj = (a & bb) ^ (a & c) ^ (bb & c);
+      t2 = (S0 + maj) | 0;
+      hh = gg; gg = f; f = e; e = (d + t1) | 0; d = c; c = bb; bb = a; a = (t1 + t2) | 0;
+    }
+    h[0] = (h[0] + a) | 0; h[1] = (h[1] + bb) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+    h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + gg) | 0; h[7] = (h[7] + hh) | 0;
+  };
+  Sha256.prototype.update = function (data) {
+    if (typeof data === 'string') data = utf8(data);
+    var i = 0, n = data.length;
+    this.total += n;
+    if (this.bufLen) {
+      while (i < n && this.bufLen < 64) this.buf[this.bufLen++] = data[i++];
+      if (this.bufLen === 64) { this._block(this.buf, 0); this.bufLen = 0; }
+    }
+    for (; i + 64 <= n; i += 64) this._block(data, i);
+    while (i < n) this.buf[this.bufLen++] = data[i++];
+    return this;
+  };
+  Sha256.prototype.digest = function () {
+    var bits = this.total * 8, pad = new Uint8Array(((this.bufLen < 56) ? 56 : 120) - this.bufLen + 8);
+    pad[0] = 0x80;
+    var hi = Math.floor(bits / 0x100000000), lo = bits >>> 0, L = pad.length;
+    pad[L - 8] = hi >>> 24; pad[L - 7] = hi >>> 16; pad[L - 6] = hi >>> 8; pad[L - 5] = hi;
+    pad[L - 4] = lo >>> 24; pad[L - 3] = lo >>> 16; pad[L - 2] = lo >>> 8; pad[L - 1] = lo;
+    this.update(pad);
+    var out = new Uint8Array(32);
+    for (var i = 0; i < 8; i++) { out[i * 4] = this.h[i] >>> 24; out[i * 4 + 1] = this.h[i] >>> 16; out[i * 4 + 2] = this.h[i] >>> 8; out[i * 4 + 3] = this.h[i]; }
+    return out;
+  };
+  function utf8(s) {
+    var out = [], i, c;
+    for (i = 0; i < s.length; i++) {
+      c = s.charCodeAt(i);
+      if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) { c = 0x10000 + ((c - 0xd800) << 10) + (s.charCodeAt(++i) - 0xdc00); }
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+      else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    }
+    return new Uint8Array(out);
+  }
+  function hex(bytes) { var s = ''; for (var i = 0; i < bytes.length; i++) s += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16); return s; }
+  var api = { Sha256: Sha256, utf8: utf8, hex: hex, sha256Hex: function (d) { return hex(new Sha256().update(d).digest()); } };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else { g.HH = g.HH || {}; g.HH.sha256 = api; }
+})(this);
+
+// ===== core/src/store.js
+/* Versioned, append-only record store on a plain file share (SMB, FTP or local disk).
+ *
+ * Layout:  <root>/v1/<collection>/<key>~<hlc>.json   (one small file per save)
+ *
+ * - Every save creates a NEW uniquely named file. Nothing is overwritten, so no
+ *   rename/replace atomicity is needed, and two devices can never clobber each other's bytes.
+ * - Each file carries a checksum. A file cut short by an interrupted write fails the check and is
+ *   ignored, and readers fall back to the newest valid version ("retain the last valid record").
+ * - Order is by Hybrid Logical Clock (HLC): wall ms + counter + deviceId. A writer always
+ *   advances its clock past every record it has read, so causal order survives clock skew.
+ * - Old versions are compacted. The newest KEEP versions per key are retained.
+ *
+ * Adapter interface (all methods return Promises):
+ *   list(dir) -> [{name}] or [] when dir is missing
+ *   read(path) -> string (UTF-8)
+ *   writeNew(path, text)  (create; should fail if it exists)
+ *   remove(path)
+ *   mkdirp(dir)
+ */
+(function (g) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports;
+  var sha = isNode ? require('./sha256') : g.HH.sha256;
+  var KEEP = 4;
+
+  // ---------- HLC ----------
+  function pad(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
+  function formatHlc(wall, counter, device) { return pad(wall, 15) + '-' + pad(counter, 4) + '-' + device; }
+  function parseHlc(s) {
+    var m = /^(\d{15})-(\d{4})-([a-z0-9]{1,16})$/.exec(s || '');
+    return m ? { wall: parseInt(m[1], 10), counter: parseInt(m[2], 10), device: m[3] } : null;
+  }
+  function compareHlc(a, b) { if (a === b) return 0; if (!a) return -1; if (!b) return 1; return a < b ? -1 : 1; } // fixed width => lexical
+  function Hlc(deviceId, now) {
+    if (!/^[a-z0-9]{1,16}$/.test(deviceId)) throw new Error('deviceId must be [a-z0-9]{1,16}');
+    this.device = deviceId; this.now = now || function () { return Date.now(); }; this.wall = 0; this.counter = 0;
+  }
+  Hlc.prototype.tick = function () {
+    var t = this.now();
+    if (t > this.wall) { this.wall = t; this.counter = 0; } else { this.counter++; }
+    if (this.counter > 9999) { this.wall++; this.counter = 0; }
+    return formatHlc(this.wall, this.counter, this.device);
+  };
+  Hlc.prototype.observe = function (hlcStr) {
+    var p = parseHlc(hlcStr); if (!p) return;
+    if (p.wall > this.wall || (p.wall === this.wall && p.counter >= this.counter)) { this.wall = p.wall; this.counter = p.counter; }
+  };
+
+  // ---------- record codec ----------
+  /** The text the checksum covers. It leaves out what JSON leaves out (a field set to undefined, a function), so a record
+   *  written with such a field still reads back as valid: the file holds the JSON text, without that field. */
+  function canonical(obj) {
+    if (obj === null || typeof obj !== 'object') { var s = JSON.stringify(obj); return s === undefined ? 'null' : s; }
+    if (Array.isArray(obj)) return '[' + obj.map(canonical).join(',') + ']';
+    return '{' + Object.keys(obj).filter(function (k) { return obj[k] !== undefined && typeof obj[k] !== 'function'; }).sort()
+      .map(function (k) { return JSON.stringify(k) + ':' + canonical(obj[k]); }).join(',') + '}';
+  }
+  function encode(rec) {
+    var body = {}; for (var k in rec) if (k !== 'crc') body[k] = rec[k];
+    body.crc = sha.sha256Hex(canonical(body)).slice(0, 16);
+    return JSON.stringify(body) + '\n';
+  }
+  function decode(text) {
+    var obj; try { obj = JSON.parse(text); } catch (e) { return null; }
+    if (!obj || typeof obj !== 'object' || typeof obj.crc !== 'string') return null;
+    var body = {}; for (var k in obj) if (k !== 'crc') body[k] = obj[k];
+    return sha.sha256Hex(canonical(body)).slice(0, 16) === obj.crc ? obj : null;
+  }
+
+  var KEY_RE = /^[A-Za-z0-9_.-]{1,80}$/;
+  function fileName(key, hlc) { return key + '~' + hlc + '.json'; }
+  function parseFileName(name) {
+    var m = /^([A-Za-z0-9_.-]{1,80})~(\d{15}-\d{4}-[a-z0-9]{1,16})\.json$/.exec(name);
+    return m ? { key: m[1], hlc: m[2] } : null;
+  }
+
+  function Store(adapter, root, hlc, opts) {
+    this.a = adapter; this.root = String(root).replace(/\/+$/, ''); this.hlc = hlc; this.opts = opts || {};
+  }
+  Store.prototype.dir = function (collection) {
+    if (!/^[A-Za-z0-9_.\/-]{1,120}$/.test(collection) || collection.indexOf('..') >= 0) throw new Error('bad collection');
+    return this.root + '/v1/' + collection;
+  };
+  /** Versions present, grouped by key, newest first (from filenames only; nothing is read). */
+  Store.prototype.index = function (collection) {
+    return this.a.list(this.dir(collection)).then(function (entries) {
+      var byKey = {};
+      (entries || []).forEach(function (e) {
+        var p = parseFileName(e.name); if (!p) return;
+        (byKey[p.key] = byKey[p.key] || []).push(p.hlc);
+      });
+      for (var k in byKey) byKey[k].sort(function (x, y) { return -compareHlc(x, y); });
+      return byKey;
+    });
+  };
+  /** Newest valid record for a key, given its version list (newest first). */
+  Store.prototype._newestValid = function (collection, key, versions) {
+    var self = this, dir = this.dir(collection), i = 0, skipped = [];
+    function next() {
+      if (i >= versions.length) return Promise.resolve({ record: null, skipped: skipped });
+      var v = versions[i++];
+      return self.a.read(dir + '/' + fileName(key, v)).then(function (txt) {
+        var rec = decode(txt);
+        if (rec && rec.hlc === v && rec.key === key) { self.hlc.observe(v); return { record: rec, skipped: skipped }; }
+        skipped.push(v); return next();
+      }, function (e) {
+        // a version removed meanwhile (compaction on another device) is passed over; a read that failed is NOT a damaged
+        // record: answering with an older version would let the next save sort before the newest one, so the call fails
+        if (gone(e)) { skipped.push(v); return next(); }
+        throw e;
+      });
+    }
+    return next();
+  };
+  function gone(e) { return /NOT_FOUND|ENOENT|no such file|not exist|\b550\b/i.test(String(e && ((e.code || '') + ' ' + (e.message || e)))); }
+  Store.prototype.get = function (collection, key) {
+    var self = this;
+    return this.index(collection).then(function (idx) {
+      return self._newestValid(collection, key, idx[key] || []).then(function (r) { return r.record; });
+    });
+  };
+  /** Newest valid record for every key in a collection.
+   * opts.known: records already read ({key: record}); a key whose newest version is still that record is not read again
+   * (a version never changes once written), so a refresh costs one listing plus the records that really changed.
+   * Reads run a few at a time: hundreds at once made a slow router miss the per-call time limit. */
+  Store.prototype.getAll = function (collection, opts) {
+    var self = this, known = (opts && opts.known) || {}, limit = (opts && opts.parallel) || 6;
+    return this.index(collection).then(function (idx) {
+      var keys = Object.keys(idx), out = {}, i = 0;
+      function worker() {
+        if (i >= keys.length) return Promise.resolve();
+        var k = keys[i++], have = known[k];
+        if (have && have.hlc === idx[k][0] && have.key === k) { out[k] = have; self.hlc.observe(have.hlc); return worker(); }
+        return self._newestValid(collection, k, idx[k]).then(function (r) { if (r.record) out[k] = r.record; return worker(); });
+      }
+      var ws = []; for (var w = 0; w < Math.min(limit, keys.length || 1); w++) ws.push(worker());
+      return Promise.all(ws).then(function () { return out; });
+    });
+  };
+  /**
+   * Append a new version.
+   * opts.guard(current) -> true to write, or a string reason to refuse (the record is superseded).
+   * Resolves {written:true, record} or {written:false, reason, current}.
+   */
+  Store.prototype.put = function (collection, key, body, opts) {
+    if (!KEY_RE.test(key)) return Promise.reject(new Error('bad key'));
+    var self = this, dir = this.dir(collection); opts = opts || {};
+    return this.get(collection, key).then(function (current) {
+      if (opts.guard) {
+        var verdict = opts.guard(current);
+        if (verdict !== true) return { written: false, reason: verdict, current: current };
+      }
+      var hlc = self.hlc.tick();               // tick AFTER observing current, so the new version sorts last
+      var rec = {}; for (var k in body) rec[k] = body[k];
+      rec.schema = 1; rec.key = key; rec.hlc = hlc; rec.device = self.hlc.device;
+      if (current) rec.prev = current.hlc;
+      var text = encode(rec);
+      return self.a.mkdirp(dir).then(function () { return self.a.writeNew(dir + '/' + fileName(key, hlc), text); })
+        .then(function () { return { written: true, record: rec, current: current }; });
+    });
+  };
+  /** Delete all but the newest KEEP versions of every key. Safe for any device to run. */
+  /** opts.busy(): while it answers true (a video is starting, say), the clean-up waits between deletions. */
+  Store.prototype.compact = function (collection, keep, opts) {
+    var self = this, dir = this.dir(collection); keep = keep || KEEP; opts = opts || {};
+    function wait() { return opts.busy && opts.busy() ? new Promise(function (r) { setTimeout(r, opts.waitMs || 2000); }).then(wait) : Promise.resolve(); }
+    return this.index(collection).then(function (idx) {
+      var dead = [];
+      for (var k in idx) idx[k].slice(keep).forEach(function (v) { dead.push(dir + '/' + fileName(k, v)); });
+      return dead.reduce(function (p, path) { return p.then(wait).then(function () { return self.a.remove(path).catch(function () {}); }); }, Promise.resolve())
+        .then(function () { return dead.length; });
+    });
+  };
+
+  var api = { Store: Store, Hlc: Hlc, formatHlc: formatHlc, parseHlc: parseHlc, compareHlc: compareHlc,
+    encode: encode, decode: decode, canonical: canonical, fileName: fileName, parseFileName: parseFileName, KEEP: KEEP };
+  if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.store = api; }
+})(this);
+
+// ===== core/src/recs.js
+/* Recommendations per profile: titles that are NOT on the stick, chosen from what the profile watched.
+ *
+ * Everything here is plain data in, plain data out (no network, no store), so the TV app, the iOS app (later, by the
+ * same rules) and the tests use it the same way. The app feeds it:
+ *   - what the profile watched (`history`, kept on the stick per profile so it survives files being deleted),
+ *   - the answers of TMDB (films and series, "recommendations" of one title) and AniList (anime),
+ * and gets back ranked suggestions, the rows to show and the reasons ("De ce").
+ *
+ * Shared records (collection recs/<profileId>):
+ *   seen   {items: {titleKey: SeenEntry}}       what the profile watched, with the TMDB/AniList id once known
+ *   list   {items: {id: {c, at, from, removed}}} "Lista mea": wanted titles; an entry is removed, never deleted
+ *   nope   {items: {id: {at, name}}}             "Nu mă interesează"
+ *   cache  {at, basis, items, rows}              the last computed result, so the page opens at once
+ */
+(function (g) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports;
+  var store = isNode ? require('./store') : g.HH.store;
+  var DAY = 864e5;
+  var MAX_SEEN = 400, MAX_SEEDS = 10, MAX_ITEMS = 120;
+  var STALE_MS = DAY;              // the page is computed again in the background after a day…
+  var RETRY_UNKNOWN_MS = 7 * DAY;  // …and a title TMDB did not know is asked about again after a week
+
+  // ---------- titles ----------
+  /** Comparable form of a title: lower case, no accents, no "the"/"a", letters and digits only. */
+  function norm(s) {
+    var t = String(s || '').toLowerCase();
+    if (t.normalize) t = t.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    t = t.replace(/&/g, ' and ').replace(/['’`]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '');
+    t = t.replace(/^(the|a|an) /, '');
+    return t.replace(/ /g, '');
+  }
+  function yearOf(s) { var n = parseInt(String(s || '').slice(0, 4), 10); return isFinite(n) && n > 1800 ? n : null; }
+  function wallOf(hlc) { var p = store.parseHlc(hlc); return p ? p.wall : 0; }
+
+  // ---------- genres ----------
+  /* TMDB genre ids (films and series share most of them); series-only ones are mapped to the film ones so a film and a
+   * series can be compared. AniList names its genres; those TMDB also has map to the same ids. */
+  var GENRES = {
+    28: ['Acțiune', 'Action'], 12: ['Aventură', 'Adventure'], 16: ['Animație', 'Animation'], 35: ['Comedie', 'Comedy'], 80: ['Crimă', 'Crime'],
+    99: ['Documentar', 'Documentary'], 18: ['Dramă', 'Drama'], 10751: ['Familie', 'Family'], 14: ['Fantezie', 'Fantasy'], 36: ['Istoric', 'History'],
+    27: ['Groază', 'Horror'], 10402: ['Muzică', 'Music'], 9648: ['Mister', 'Mystery'], 10749: ['Romantic', 'Romance'], 878: ['SF', 'Sci-Fi'],
+    10770: ['Film TV', 'TV movie'], 53: ['Thriller', 'Thriller'], 10752: ['Război', 'War'], 37: ['Western', 'Western'],
+    10762: ['Copii', 'Kids'], 10763: ['Știri', 'News'], 10764: ['Reality', 'Reality'], 10766: ['Telenovelă', 'Soap'], 10767: ['Talk-show', 'Talk'],
+    'a:Psychological': ['Psihologic', 'Psychological'], 'a:Slice of Life': ['Viața de zi cu zi', 'Slice of life'], 'a:Sports': ['Sport', 'Sports'],
+    'a:Supernatural': ['Supranatural', 'Supernatural'], 'a:Mecha': ['Mecha', 'Mecha'], 'a:Ecchi': ['Ecchi', 'Ecchi'], 'a:Mahou Shoujo': ['Mahou shoujo', 'Mahou shoujo']
+  };
+  var TV_TO_FILM = { 10759: [28, 12], 10765: [878, 14], 10768: [10752, 36] };
+  var ANILIST_TO_ID = { Action: 28, Adventure: 12, Comedy: 35, Drama: 18, Fantasy: 14, Horror: 27, Music: 10402, Mystery: 9648, Romance: 10749, 'Sci-Fi': 878, Thriller: 53 };
+  /** Genre keys of a TMDB id list or AniList name list, series ids folded into film ids. */
+  function genreKeys(ids, names) {
+    var out = [];
+    function add(k) { k = String(k); if (out.indexOf(k) < 0) out.push(k); }
+    (ids || []).forEach(function (id) { if (TV_TO_FILM[id]) TV_TO_FILM[id].forEach(add); else add(id); });
+    (names || []).forEach(function (n) { add(ANILIST_TO_ID[n] || 'a:' + n); });
+    return out;
+  }
+  function genreLabel(k, lang) { var g2 = GENRES[k]; return g2 ? g2[lang === 'en' ? 1 : 0] : null; }
+
+  // ---------- what the profile watched ----------
+  /**
+   * The profile's progress records grouped by library title: films count by how much was seen, series by the number of
+   * episodes watched. Files no longer on the stick are not in the library and are left out here; mergeSeen keeps what
+   * an earlier run remembered about them.
+   * metaOf(titleKey) -> the title's artwork lookup (name, year, imdbId, source, sourceId, malId, isAnime) or null.
+   */
+  function history(progress, lib, metaOf) {
+    var out = {};
+    Object.keys(progress || {}).forEach(function (id) {
+      var r = progress[id], e = lib && lib.byItem && lib.byItem[id];
+      if (!r || !e || r.event === 'hide' && !r.positionMs && !r.watched) return;
+      var t = lib.titles[e.titleKey]; if (!t) return;
+      var m = metaOf ? metaOf(t.key) : null, at = wallOf(r.hlc);
+      var s = out[t.key];
+      if (!s) {
+        var kind = t.kind === 'show' && m && m.isAnime ? 'anime' : t.kind;
+        s = out[t.key] = { name: (m && m.name) || t.title, year: (m && m.year) || t.year || null, kind: kind, imdbId: (m && m.imdbId) || null,
+          anilistId: m && m.source === 'anilist' && /^\d+$/.test(m.sourceId || '') ? +m.sourceId : null, malId: (m && m.malId) || null,
+          eps: 0, started: 0, frac: 0, total: t.entries.length, at: 0, firstAt: 0 };
+      }
+      s.started++;
+      if (r.watched) s.eps++;
+      var f = r.watched ? 1 : r.durationMs ? Math.min(1, (r.positionMs || 0) / r.durationMs) : 0;
+      if (f > s.frac) s.frac = f;
+      if (at > s.at) s.at = at;
+      if (at && (!s.firstAt || at < s.firstAt)) s.firstAt = at;
+    });
+    return out;
+  }
+  /**
+   * The stored history with the fresh one laid over it: names and counts from now, the TMDB/AniList ids found earlier
+   * kept, titles no longer on the stick kept. Only the newest MAX_SEEN titles stay. Answers {items, changed}.
+   */
+  function mergeSeen(stored, fresh) {
+    var items = {}, changed = false, k;
+    stored = stored || {};
+    for (k in stored) items[k] = stored[k];
+    for (k in fresh) {
+      var o = stored[k], n = fresh[k], m = {};
+      for (var f in n) m[f] = n[f];
+      if (o) {
+        if (o.tmdb && !m.tmdb) m.tmdb = o.tmdb;
+        if (o.anilistId && !m.anilistId) m.anilistId = o.anilistId;
+        if (o.imdbId && !m.imdbId) m.imdbId = o.imdbId;
+        m.eps = Math.max(m.eps || 0, o.eps || 0); m.started = Math.max(m.started || 0, o.started || 0); m.frac = Math.max(m.frac || 0, o.frac || 0);
+        m.at = Math.max(m.at || 0, o.at || 0); m.firstAt = o.firstAt && (!m.firstAt || o.firstAt < m.firstAt) ? o.firstAt : m.firstAt;
+        if (o.total > (m.total || 0)) m.total = o.total;
+        if (!same(o, m)) changed = true;
+      } else changed = true;
+      items[k] = m;
+    }
+    var keys = Object.keys(items);
+    if (keys.length > MAX_SEEN) {
+      keys.sort(function (a, b) { return (items[b].at || 0) - (items[a].at || 0); }).slice(MAX_SEEN).forEach(function (x) { delete items[x]; });
+      changed = true;
+    }
+    return { items: items, changed: changed };
+  }
+  function same(a, b) { return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b)); }
+  function sorted(o) { var r = {}; Object.keys(o || {}).sort().forEach(function (k) { r[k] = o[k]; }); return r; }
+
+  /** How much a title says about the profile's taste, 0..1: finished > several episodes > a taste of it; recent weighs more. */
+  function interest(s, now) {
+    var base;
+    if (s.kind === 'movie') base = s.frac >= 0.9 ? 1 : s.frac >= 0.5 ? 0.6 : s.frac >= 0.2 ? 0.25 : 0;
+    else base = s.eps >= 6 || (s.total && s.eps >= s.total && s.eps >= 2) ? 1 : s.eps >= 3 ? 0.75 : s.eps >= 1 ? 0.4 : s.frac >= 0.5 ? 0.2 : 0;
+    var age = Math.max(0, ((now || Date.now()) - (s.at || 0)) / DAY);
+    if (s.kind !== 'movie' && s.eps <= 1 && age > 21) base = Math.min(base, 0.1);   // tried one episode long ago and stopped
+    return base * (0.4 + 0.6 * Math.exp(-age / 120));
+  }
+  /** The titles the suggestions start from: the ones that say most about the taste, at most MAX_SEEDS. */
+  function seeds(seen, now, max) {
+    return Object.keys(seen || {}).map(function (k) { return { key: k, s: seen[k], w: interest(seen[k], now) }; })
+      .filter(function (x) { return x.w > 0.05; })
+      .sort(function (a, b) { return b.w - a.w || (b.s.at || 0) - (a.s.at || 0); })
+      .slice(0, max || MAX_SEEDS)
+      .map(function (x) { return { key: x.key, name: x.s.name, kind: x.s.kind, weight: x.w, src: seedSource(x.s), entry: x.s }; });
+  }
+  /** Anime with an AniList id are asked about on AniList (its fans' suggestions are better for anime); the rest on TMDB. */
+  function seedSource(s) { return s.kind === 'anime' && s.anilistId ? 'anilist' : 'tmdb'; }
+  /** Whether the TMDB id of a watched title still has to be found (never asked, or not found more than a week ago). */
+  function needsTmdbLookup(s, now) { return !s.tmdb || (!!s.tmdb.none && (now || Date.now()) - (s.tmdb.at || 0) > RETRY_UNKNOWN_MS); }
+  /** What changes the result: the seeds and how much of each was seen. */
+  function basis(seedList) { return seedList.map(function (s) { return s.key + ':' + (s.entry.eps || 0) + ':' + Math.round((s.entry.frac || 0) * 10); }).join('|'); }
+  function stale(cache, seedList, now) { return !cache || !cache.at || (now || Date.now()) - cache.at > STALE_MS || cache.basis !== basis(seedList); }
+
+  // ---------- TMDB and AniList answers ----------
+  var IMG = 'https://image.tmdb.org/t/p/';
+  /** A TMDB search/recommendation result as a suggestion. type: 'movie' | 'tv'. */
+  function fromTmdb(r, type) {
+    if (!r || typeof r.id !== 'number' || r.adult) return null;
+    type = r.media_type === 'movie' || r.media_type === 'tv' ? r.media_type : type;
+    if (type !== 'movie' && type !== 'tv') return null;
+    var ids = r.genre_ids || (r.genres || []).map(function (x) { return x.id; });
+    var anime = ids.indexOf(16) >= 0 && (r.original_language === 'ja' || (r.origin_country || []).indexOf('JP') >= 0);
+    var c = { id: 'tm' + (type === 'movie' ? 'm' : 't') + r.id, src: 'tmdb', type: type, tmdbId: r.id, name: r.title || r.name || r.original_title || r.original_name || '',
+      original: r.original_title || r.original_name || null, year: yearOf(r.release_date || r.first_air_date), overview: r.overview || null,
+      poster: r.poster_path ? IMG + 'w342' + r.poster_path : null, backdrop: r.backdrop_path ? IMG + 'w1280' + r.backdrop_path : null,
+      vote: typeof r.vote_average === 'number' ? Math.round(r.vote_average * 10) / 10 : null, votes: r.vote_count || 0,
+      genres: genreKeys(ids), kind: anime ? 'anime' : type === 'movie' ? 'movie' : 'show' };
+    return c.name ? c : null;
+  }
+  /** An AniList media (from a recommendation or a lookup) as a suggestion. */
+  function fromAnilist(media) {
+    if (!media || typeof media.id !== 'number' || media.isAdult || (media.type && media.type !== 'ANIME')) return null;
+    var t = media.title || {};
+    var c = { id: 'al' + media.id, src: 'anilist', type: 'anime', anilistId: media.id, malId: typeof media.idMal === 'number' ? media.idMal : null,
+      name: t.english || t.romaji || '', original: t.romaji || null, year: media.seasonYear || (media.startDate && media.startDate.year) || null,
+      overview: stripHtml(media.description), poster: (media.coverImage && (media.coverImage.large || media.coverImage.extraLarge)) || null, backdrop: media.bannerImage || null,
+      vote: typeof media.averageScore === 'number' ? media.averageScore / 10 : null, votes: media.popularity || 0, genres: genreKeys(null, media.genres),
+      kind: 'anime', episodes: typeof media.episodes === 'number' ? media.episodes : null, format: media.format || null };
+    return c.name ? c : null;
+  }
+  function stripHtml(s) {
+    if (!s) return null;
+    var t = String(s).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
+    [['&amp;', '&'], ['&quot;', '"'], ['&#039;', "'"], ['&#39;', "'"], ['&lt;', '<'], ['&gt;', '>'], ['&nbsp;', ' ']].forEach(function (p) { t = t.split(p[0]).join(p[1]); });
+    t = t.replace(/\(Source:[^)]*\)\s*$/i, '').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, '');
+    return t || null;
+  }
+  /** TMDB id of a watched title from a /find (IMDb id) or /search answer: the result of the right year, else the first. */
+  function pickTmdb(answer, type, year) {
+    if (!answer) return null;
+    var list = type === 'movie' ? (answer.movie_results || answer.results || []) : (answer.tv_results || answer.results || []);
+    list = list.filter(function (r) { return r && typeof r.id === 'number'; });
+    if (!list.length && answer.movie_results && answer.tv_results) {   // /find: an IMDb id may name the other kind
+      list = (type === 'movie' ? answer.tv_results : answer.movie_results) || []; type = type === 'movie' ? 'tv' : 'movie';
+    }
+    var byYear = year ? list.filter(function (r) { var y = yearOf(r.release_date || r.first_air_date); return y && Math.abs(y - year) <= 1; })[0] : null;
+    var r = byYear || list[0];
+    return r ? { type: type, id: r.id, genres: genreKeys(r.genre_ids || []) } : null;
+  }
+
+  // ---------- what is left out ----------
+  /** Titles on the stick, watched before, in the list or turned down, by comparable name (and year when known). */
+  function excluder(opts) {
+    var names = {}, ids = {};
+    function addName(n, y) { var k = norm(n); if (!k) return; (names[k] = names[k] || []).push(y || null); }
+    var lib = opts.lib, metaOf = opts.metaOf;
+    if (lib && lib.titles) Object.keys(lib.titles).forEach(function (k) {
+      var t = lib.titles[k], m = metaOf ? metaOf(k) : null;
+      addName(t.title, t.year); if (m && m.name) addName(m.name, m.year || t.year);
+    });
+    var seen = opts.seen || {};
+    Object.keys(seen).forEach(function (k) {
+      var s = seen[k]; addName(s.name, s.year);
+      if (s.tmdb && s.tmdb.id) ids['tm' + (s.tmdb.type === 'movie' ? 'm' : 't') + s.tmdb.id] = 1;
+      if (s.anilistId) ids['al' + s.anilistId] = 1;
+    });
+    [opts.list, opts.nope].forEach(function (rec) { var it = (rec && rec.items) || {}; Object.keys(it).forEach(function (id) { if (!it[id].removed || rec === opts.nope) ids[id] = 1; }); });
+    return function (c) {
+      if (!c || ids[c.id]) return true;
+      return [c.name, c.original].some(function (n) {
+        var ys = names[norm(n)]; if (!ys) return false;
+        return ys.some(function (y) { return !y || !c.year || Math.abs(y - c.year) <= 1; });
+      });
+    };
+  }
+  /** Films are told apart from series: a film and a series may share a name (an anime film counts as a film). */
+  function isFilm(c) { return c.type === 'movie' || c.format === 'MOVIE'; }
+  /** The library's titles by comparable name, built once for many lookups (the home checks the whole list). */
+  function stickIndex(lib, metaOf) {
+    var idx = {};
+    Object.keys((lib && lib.titles) || {}).forEach(function (k) {
+      var t = lib.titles[k], m = metaOf ? metaOf(t.key) : null, e = { t: t, y: (m && m.year) || t.year || null, film: t.kind === 'movie' };
+      [t.title, m && m.name].forEach(function (n) { var key = norm(n); if (key && (idx[key] = idx[key] || []).indexOf(e) < 0) idx[key].push(e); });
+    });
+    return idx;
+  }
+  /** The library title that is this wanted title (for "A apărut pe stick"), or null. index: from stickIndex (optional). */
+  function onStick(c, lib, metaOf, index) {
+    if (!c) return null;
+    index = index || stickIndex(lib, metaOf);
+    var want = [norm(c.name), norm(c.original)], film = isFilm(c);
+    for (var i = 0; i < want.length; i++) {
+      var hits = want[i] ? index[want[i]] || [] : [];
+      for (var j = 0; j < hits.length; j++) if (hits[j].film === film && (!hits[j].y || !c.year || Math.abs(hits[j].y - c.year) <= 1)) return hits[j].t;
+    }
+    return null;
+  }
+
+  // ---------- ranking ----------
+  /**
+   * seedResults: [{seed, items: [suggestion, in the order the source ranked them]}]
+   * Answers suggestions with score (0..1), pct (shown as "92% pe gustul tău"), because (seed names, strongest first),
+   * shared (genre keys shared with the taste) and seed (the key of the strongest seed), best first.
+   */
+  function rank(seedResults, exclude, opts) {
+    opts = opts || {};
+    var acc = {}, byName = {}, taste = {}, tasteSum = 0;
+    seedResults.forEach(function (sr) {
+      var gs = sr.genres || (sr.seed.entry && sr.seed.entry.tmdb && sr.seed.entry.tmdb.genres) || [];
+      gs.forEach(function (gk) { taste[gk] = (taste[gk] || 0) + sr.seed.weight; tasteSum += sr.seed.weight; });
+    });
+    seedResults.forEach(function (sr) {
+      (sr.items || []).forEach(function (c, i) {
+        if (!c || (exclude && exclude(c))) return;
+        var dk = c.kind + ':' + norm(c.name), a = acc[c.id] || (byName[dk] && acc[byName[dk]]) || (c.original && byName[c.kind + ':' + norm(c.original)] && acc[byName[c.kind + ':' + norm(c.original)]]);
+        if (!a) {
+          a = acc[c.id] = { c: c, raw: 0, because: [] };
+          byName[dk] = c.id; if (c.original) byName[c.kind + ':' + norm(c.original)] = c.id;
+        }
+        var part = sr.seed.weight / (1 + i * 0.12);
+        a.raw += part;
+        var b = a.because.filter(function (x) { return x.key === sr.seed.key; })[0];
+        if (b) b.w += part; else a.because.push({ key: sr.seed.key, name: sr.seed.name, w: part });
+      });
+    });
+    var list = Object.keys(acc).map(function (k) { return acc[k]; });
+    var maxRaw = list.reduce(function (m, a) { return Math.max(m, a.raw); }, 0) || 1;
+    var topTaste = Object.keys(taste).map(function (k) { return taste[k]; }).sort(function (a, b) { return b - a; }).slice(0, 3).reduce(function (s, v) { return s + v; }, 0) || 1;
+    var out = list.map(function (a) {
+      var c = a.c, shared = (c.genres || []).filter(function (gk) { return taste[gk]; }).sort(function (x, y) { return taste[y] - taste[x]; });
+      var fit = Math.min(1, shared.slice(0, 3).reduce(function (s, gk) { return s + taste[gk]; }, 0) / topTaste);
+      var q = typeof c.vote === 'number' && (c.votes >= 30 || c.src === 'anilist') ? Math.max(0, Math.min(1, (c.vote - 5) / 4)) : 0.35;
+      var score = 0.6 * Math.sqrt(a.raw / maxRaw) + 0.25 * fit + 0.15 * q;
+      a.because.sort(function (x, y) { return y.w - x.w; });
+      var r = {}; for (var f in c) r[f] = c[f];
+      r.score = Math.round(score * 1000) / 1000; r.pct = Math.min(98, Math.round(60 + 38 * Math.pow(score, 0.8)));
+      r.because = a.because.slice(0, 3).map(function (x) { return x.name; }); r.seed = a.because[0].key; r.shared = shared.slice(0, 3);
+      return r;
+    });
+    out.sort(function (x, y) { return y.score - x.score || (y.votes || 0) - (x.votes || 0); });
+    return out.slice(0, opts.max || MAX_ITEMS);
+  }
+  /**
+   * The page: the best suggestion first (the big picture), then a row per strong seed ("Pentru că ai văzut X", each
+   * suggestion in the row of the seed it owes most to), then the rest by kind. A title shows in one row only.
+   * Answers [{type: 'seed'|'kind', key, name, kind, ids: [...]}]
+   */
+  function rows(ranked, seedList, opts) {
+    opts = opts || {};
+    var perRow = opts.perRow || 20, minRow = opts.minRow || 4, used = {}, out = [];
+    seedList.slice(0, opts.seedRows || 4).forEach(function (s) {
+      var mine = ranked.filter(function (c) { return !used[c.id] && c.seed === s.key; }).slice(0, perRow);
+      if (mine.length < minRow) return;
+      mine.forEach(function (c) { used[c.id] = 1; });
+      out.push({ type: 'seed', key: s.key, name: s.name, kind: s.kind, ids: mine.map(function (c) { return c.id; }) });
+    });
+    ['movie', 'show', 'anime'].forEach(function (k) {
+      var mine = ranked.filter(function (c) { return !used[c.id] && c.kind === k; }).slice(0, perRow);
+      if (mine.length < 2) return;
+      mine.forEach(function (c) { used[c.id] = 1; });
+      out.push({ type: 'kind', key: k, kind: k, ids: mine.map(function (c) { return c.id; }) });
+    });
+    return out;
+  }
+  /** The record kept on the stick: suggestions without what is not shown (descriptions cut short). */
+  function slim(c) {
+    var r = {}; ['id', 'src', 'type', 'tmdbId', 'anilistId', 'malId', 'name', 'original', 'year', 'poster', 'backdrop', 'vote', 'votes', 'genres', 'kind', 'episodes', 'format', 'pct', 'score', 'because', 'seed', 'shared', 'names']
+      .forEach(function (k) { if (c[k] !== undefined && c[k] !== null) r[k] = c[k]; });
+    if (c.overview) r.overview = String(c.overview).slice(0, 420);
+    return r;
+  }
+
+  // ---------- "Lista mea" and "Nu mă interesează" ----------
+  /** Two copies of a list record joined item by item: the newer change of each item wins (added or removed). */
+  function mergeItems(a, b) {
+    var items = {}, k, ia = (a && a.items) || {}, ib = (b && b.items) || {};
+    for (k in ia) items[k] = ia[k];
+    for (k in ib) if (!items[k] || (ib[k].at || 0) > (items[k].at || 0)) items[k] = ib[k];
+    return { items: items };
+  }
+  /** A change's time: now, but always after the item's last change (a device whose clock is behind still wins). */
+  function nextAt(rec, id, now) { var cur = rec && rec.items && rec.items[id]; return Math.max(now || Date.now(), cur ? (cur.at || 0) + 1 : 0); }
+  /** from: where it was added from, e.g. {t: 'because', name: 'Breaking Bad'} (shown in the app's language). */
+  function listAdd(rec, c, from, now) { var it = {}; it[c.id] = { c: slim(c), at: nextAt(rec, c.id, now), from: from || null }; return mergeItems(rec, { items: it }); }
+  /** Removed items stay as a short note (so another device does not bring them back), without the whole suggestion. */
+  function listRemove(rec, id, why, now) {
+    var cur = rec && rec.items && rec.items[id]; if (!cur) return rec || { items: {} };
+    var it = {};
+    it[id] = { c: cur.c ? slim({ id: cur.c.id, name: cur.c.name, kind: cur.c.kind }) : null, at: nextAt(rec, id, now), removed: why || 'user' };
+    return mergeItems(rec, { items: it });
+  }
+  /** A title of the list with some of its facts changed (e.g. its English name): same place and "added from", and
+   *  the change wins the join on every device. A removed title stays removed. */
+  function listRefresh(rec, id, patch) {
+    var cur = rec && rec.items && rec.items[id]; if (!cur || cur.removed || !cur.c) return rec || { items: {} };
+    var c = {}, k; for (k in cur.c) c[k] = cur.c[k];
+    for (k in patch) if (patch[k] !== undefined && patch[k] !== null) c[k] = patch[k];
+    var it = {}; it[id] = { c: slim(c), at: (cur.at || 0) + 1, from: cur.from || null };
+    return mergeItems(rec, { items: it });
+  }
+  /** What the list shows: not removed, newest first. */
+  function listItems(rec) {
+    var it = (rec && rec.items) || {};
+    return Object.keys(it).filter(function (k) { return !it[k].removed && it[k].c; }).map(function (k) { return it[k]; })
+      .sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+  }
+  /** Items that are on the stick now: they leave the list by themselves ("A apărut pe stick"). */
+  function arrived(rec, lib, metaOf) {
+    var items = listItems(rec); if (!items.length) return [];
+    var idx = stickIndex(lib, metaOf);
+    return items.filter(function (x) { return !!onStick(x.c, lib, metaOf, idx); });
+  }
+  function nopeAdd(rec, c, now) { var it = {}; it[c.id] = { at: nextAt(rec, c.id, now), name: c.name }; return mergeItems(rec, { items: it }); }
+
+  // ---------- queries ----------
+  /** AniList: the fans' suggestions for one anime (no key needed). */
+  var ANILIST_RECS = 'query($id:Int){Media(id:$id,type:ANIME){id genres recommendations(sort:RATING_DESC,perPage:25){nodes{rating mediaRecommendation{' +
+    'id idMal type format isAdult title{romaji english} coverImage{large} bannerImage description(asHtml:false) genres averageScore popularity seasonYear startDate{year} episodes status}}}}}';
+  /** AniList: one anime for its page ("Mai multe"). */
+  var ANILIST_DETAILS = 'query($id:Int){Media(id:$id,type:ANIME){id idMal type format isAdult title{romaji english} coverImage{large} bannerImage description(asHtml:false) genres averageScore popularity ' +
+    'seasonYear startDate{year} endDate{year} episodes status duration trailer{id site} studios(isMain:true){nodes{name}} recommendations(sort:RATING_DESC,perPage:12){nodes{mediaRecommendation{' +
+    'id idMal type format isAdult title{romaji english} coverImage{large} bannerImage description(asHtml:false) genres averageScore popularity seasonYear startDate{year} episodes status}}}}}';
+  /** AniList: only the trailer of one anime (the page of a title on the stick). */
+  var ANILIST_TRAILER = 'query($id:Int){Media(id:$id,type:ANIME){id trailer{id site}}}';
+  /** TMDB paths the TV service may ask for (anything else is refused). */
+  function tmdbPathOk(path) {
+    return /^\/(search\/(movie|tv)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/(recommendations|videos))?|discover\/(movie|tv)|trending\/(movie|tv)\/week|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers\/(movie|tv))$/.test(String(path || ''));
+  }
+  /** A title's text in another language, from a details answer with "translations" appended: {name, overview}. */
+  function translationOf(d, lang) {
+    var list = (d && d.translations && d.translations.translations) || [], hit = null, best = -1;
+    list.forEach(function (t) {   // the one with a text first, then the language's own country (ro-RO before ro-MD)
+      if (!t || t.iso_639_1 !== lang || !t.data) return;
+      var score = (t.data.overview ? 2 : 0) + (t.iso_3166_1 === lang.toUpperCase() ? 1 : 0);
+      if (score > best) { best = score; hit = t.data; }
+    });
+    return hit ? { name: hit.title || hit.name || null, overview: hit.overview ? String(hit.overview) : null } : null;
+  }
+  /** A YouTube video id as YouTube makes them (anything else is not opened). */
+  function ytKey(k) { return typeof k === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(k) ? k : null; }
+  var VIDEO_KIND = { Trailer: 2, Teaser: 1 }, VIDEO_LANG = { ro: 3, en: 2 };
+  /** The trailer to open from TMDB's videos of a title: a trailer before a teaser, the studio's own before a fan's,
+   *  Romanian, then English, then any other language, the newest of equals. Only YouTube ones; null when there is none. */
+  function pickTrailer(list) {
+    var best = null, bestScore = -1, bestAt = '';
+    (list || []).forEach(function (v) {
+      if (!v || v.site !== 'YouTube' || !ytKey(v.key) || !VIDEO_KIND[v.type]) return;
+      var score = VIDEO_KIND[v.type] * 100 + (v.official ? 10 : 0) + (VIDEO_LANG[v.iso_639_1] || (v.iso_639_1 ? 0 : 1)), at = String(v.published_at || '');
+      if (score > bestScore || (score === bestScore && at > bestAt)) { best = v.key; bestScore = score; bestAt = at; }
+    });
+    return best;
+  }
+  /** The trailer of an AniList anime (YouTube only), or null. */
+  function anilistTrailer(media) { var t = media && media.trailer; return t && /^youtube$/i.test(String(t.site || '')) ? ytKey(t.id) : null; }
+  function episodeOf(x) { return x && /^\d{4}-\d{2}-\d{2}$/.test(x.air_date || '') ? { date: x.air_date, s: x.season_number || null, e: x.episode_number || null } : null; }
+  /** Page of a title ("Mai multe") from a TMDB details answer (with credits and recommendations appended). */
+  function tmdbDetails(d, type, lang) {
+    if (!d || typeof d.id !== 'number') return null;
+    var c = fromTmdb(d, type); if (!c) return null;
+    var crew = (d.credits && d.credits.crew) || [], cast = ((d.credits && d.credits.cast) || (d.aggregate_credits && d.aggregate_credits.cast) || []);
+    c.genres = genreKeys((d.genres || []).map(function (x) { return x.id; }));
+    // TMDB is asked in English (titles keep their English names); the text comes from its translations in the TV's
+    // language, English when there is none. Genre names come in English too, so the app names them itself.
+    var tr = lang && lang !== 'en' ? translationOf(d, lang) : null;
+    if (tr && tr.overview) c.overview = tr.overview;
+    c.genreNames = !lang || lang === 'en' ? (d.genres || []).map(function (x) { return x.name; }).filter(Boolean) : [];
+    c.runtime = typeof d.runtime === 'number' ? d.runtime : (d.episode_run_time && d.episode_run_time[0]) || null;
+    c.directors = crew.filter(function (x) { return x.job === 'Director'; }).map(function (x) { return x.name; }).slice(0, 2);
+    c.creators = (d.created_by || []).map(function (x) { return x.name; }).slice(0, 2);
+    c.cast = cast.slice(0, 5).map(function (x) { return x.name; });
+    c.collection = d.belongs_to_collection ? d.belongs_to_collection.name : null;
+    if (type === 'tv') {
+      c.endYear = yearOf(d.last_air_date); c.ended = d.status === 'Ended' || d.status === 'Canceled'; c.running = d.status === 'Returning Series' || d.in_production === true;
+      c.seasonCount = d.number_of_seasons || null; c.episodeCount = d.number_of_episodes || null;
+      c.nextEp = episodeOf(d.next_episode_to_air); c.lastEp = episodeOf(d.last_episode_to_air);
+      c.seasons = (d.seasons || []).filter(function (s) { return s.season_number > 0 && s.episode_count > 0; })
+        .map(function (s) { return { n: s.season_number, year: yearOf(s.air_date), eps: s.episode_count, vote: typeof s.vote_average === 'number' && s.vote_average > 0 ? Math.round(s.vote_average * 10) / 10 : null }; });
+    }
+    c.similar = (((d.recommendations && d.recommendations.results) || []).map(function (r) { return fromTmdb(r, type); })).filter(Boolean).slice(0, 20);
+    c.trailer = pickTrailer(d.videos && d.videos.results);
+    c.lang = lang || null;
+    return c;
+  }
+  function anilistDetails(media) {
+    var c = fromAnilist(media); if (!c) return null;
+    c.endYear = (media.endDate && media.endDate.year) || null; c.ended = media.status === 'FINISHED'; c.running = media.status === 'RELEASING';
+    c.runtime = media.duration || null; c.studios = ((media.studios && media.studios.nodes) || []).map(function (s) { return s.name; }).slice(0, 2);
+    // no genreNames: AniList names its genres in English; the app shows them from the genre keys, in its own language
+    c.similar = (((media.recommendations && media.recommendations.nodes) || []).map(function (n) { return fromAnilist(n.mediaRecommendation); })).filter(Boolean);
+    c.trailer = anilistTrailer(media);
+    return c;
+  }
+
+  var api = { norm: norm, genreKeys: genreKeys, genreLabel: genreLabel, history: history, mergeSeen: mergeSeen, interest: interest, seeds: seeds,
+    needsTmdbLookup: needsTmdbLookup, basis: basis, stale: stale, fromTmdb: fromTmdb, fromAnilist: fromAnilist, pickTmdb: pickTmdb, excluder: excluder,
+    onStick: onStick, stickIndex: stickIndex, rank: rank, rows: rows, slim: slim, mergeItems: mergeItems, listAdd: listAdd, listRemove: listRemove, listRefresh: listRefresh, listItems: listItems,
+    arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails, pickTrailer: pickTrailer, anilistTrailer: anilistTrailer, ytKey: ytKey,
+    ANILIST_RECS: ANILIST_RECS, ANILIST_DETAILS: ANILIST_DETAILS, ANILIST_TRAILER: ANILIST_TRAILER, STALE_MS: STALE_MS, MAX_SEEDS: MAX_SEEDS };
+  if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.recs = api; }
+})(this);
+
+// ===== core/src/discover.js
+/* "Descoperă": what is new or popular on the streaming services in Romania, in cinemas, coming soon, top rated…
+ * from TMDB's lists (which service has what comes from JustWatch, through TMDB). Not personal: only the category, the
+ * genre picked, the region and today's date go out, nothing about the household. This file says what to ask for each category and how
+ * the answers become rows; the app asks, keeps the answers for a while and draws them. */
+(function (g) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports;
+  var R = isNode ? require('./recs') : g.HH.recs;
+  var REGION = 'RO';
+
+  /** The services with a chip. ids: TMDB's ids when this was written; the provider list TMDB gives for Romania adds the
+   *  ids it names under the same name, so a service TMDB renames or numbers anew still answers. region: a service not
+   *  sold in Romania is asked about in that country's catalogue instead (Apple TV+, Hulu: TMDB has nothing for them here);
+   *  Netflix too, by the household's choice: they know what Netflix has here, the US catalogue is what they want to see. */
+  var PROVIDERS = [
+    { key: 'nf', name: 'Netflix', color: '#e50914', re: /^netflix$/i, ids: [8], region: 'US' },
+    { key: 'pv', name: 'Prime Video', color: '#1ea4ff', re: /^(amazon )?prime video$/i, ids: [119] },
+    { key: 'dp', name: 'Disney+', color: '#3b5bdb', re: /^disney( plus|\+)$/i, ids: [337] },
+    { key: 'at', name: 'Apple TV+', color: '#c9ced6', re: /^apple tv( plus|\+)$/i, ids: [350], region: 'US' },
+    { key: 'hb', name: 'HBO Max', color: '#7b3ff2', re: /^(hbo max|max)$/i, ids: [1899, 384] },
+    { key: 'sk', name: 'SkyShowtime', color: '#11b3a6', re: /^sky ?showtime$/i, ids: [1773] },
+    { key: 'cr', name: 'Crunchyroll', color: '#f47521', re: /^crunchyroll$/i, ids: [283] },
+    { key: 'hu', name: 'Hulu', color: '#1ce783', re: /^hulu$/i, ids: [15], region: 'US' }
+  ];
+  var BY_KEY = {}; PROVIDERS.forEach(function (p) { BY_KEY[p.key] = p; });
+  /** Romania's services first: a title found on one of them and also abroad is shown with the one from here. */
+  var HERE_FIRST = PROVIDERS.filter(function (p) { return !p.region; }).concat(PROVIDERS.filter(function (p) { return !!p.region; }));
+  var CINEMA = { key: 'cin', color: '#f5b544' };
+  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
+  /** The genres a page can keep to (the "Gen" button): TMDB's ids for films and for series (null: films only), and the
+   *  genre keys of a suggestion that count (recs.js folds a series' genres into the film ones). */
+  var GENRES = [
+    { key: 'act', name: ['Acțiune și aventură', 'Action & Adventure'], movie: [28, 12], tv: [10759], keys: ['28', '12'] },
+    { key: 'anim', name: ['Animație', 'Animation'], movie: [16], tv: [16], keys: ['16'] },
+    { key: 'com', name: ['Comedie', 'Comedy'], movie: [35], tv: [35], keys: ['35'] },
+    { key: 'crime', name: ['Crimă', 'Crime'], movie: [80], tv: [80], keys: ['80'] },
+    { key: 'doc', name: ['Documentar', 'Documentary'], movie: [99], tv: [99], keys: ['99'] },
+    { key: 'drama', name: ['Dramă', 'Drama'], movie: [18], tv: [18], keys: ['18'] },
+    { key: 'fam', name: ['Familie', 'Family'], movie: [10751], tv: [10751, 10762], keys: ['10751', '10762'] },
+    { key: 'mys', name: ['Mister', 'Mystery'], movie: [9648], tv: [9648], keys: ['9648'] },
+    { key: 'scifi', name: ['SF și fantasy', 'Sci-Fi & Fantasy'], movie: [878, 14], tv: [10765], keys: ['878', '14'] },
+    { key: 'war', name: ['Război și politică', 'War & Politics'], movie: [10752], tv: [10768], keys: ['10752'] },
+    { key: 'west', name: ['Western', 'Western'], movie: [37], tv: [37], keys: ['37'] },
+    { key: 'horror', name: ['Horror', 'Horror'], movie: [27], tv: null, keys: ['27'] },
+    { key: 'rom', name: ['Romantic', 'Romance'], movie: [10749], tv: null, keys: ['10749'] }
+  ];
+  var GENRE = {}; GENRES.forEach(function (x) { GENRE[x.key] = x; });
+  function genre(key) { return GENRE[key] || null; }
+  var NOT_SHOWS = '10763|10764|10766|10767';   // news, reality, soap, talk: not what "a new series on Netflix" means
+  var SOON_DETAILS = 10;                         // series in "În curând" whose next episode date is asked (one call each)
+  var PREMIERE_DAYS = 60;                        // a series first shown this many days ago or less is a new series
+  /** Query fields any TMDB call of the app may carry (the service lets only these through). */
+  var QUERY_FIELDS = /^(query|year|first_air_date_year|language|page|append_to_response|include_video_language|external_source|include_adult|region|watch_region|with_watch_providers|with_watch_monetization_types|sort_by|with_genres|without_genres|with_release_type|release_date\.(gte|lte)|primary_release_date\.(gte|lte)|first_air_date\.(gte|lte)|air_date\.(gte|lte)|vote_count\.(gte|lte)|vote_average\.gte)$/;
+
+  function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+  function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function provider(key) { return BY_KEY[key] || (key === 'cin' ? CINEMA : null); }
+  function regionOf(key) { return (BY_KEY[key] && BY_KEY[key].region) || REGION; }
+  /** Countries asked about besides Romania (for the services not sold here). */
+  var ABROAD = []; PROVIDERS.forEach(function (p) { if (p.region && ABROAD.indexOf(p.region) < 0) ABROAD.push(p.region); });
+  /** A call's id: "new:nf:tv"; a service asked about in another country's catalogue says so ("new:at@US:tv"). */
+  function cid(kind, key, type) { var r = regionOf(key); return kind + ':' + key + (r === REGION ? '' : '@' + r) + ':' + type; }
+
+  // ---------- which services ----------
+  /** {nf: [8], …}: the ids to ask for each service. list: TMDB's provider list for Romania (or null), which says nothing
+   *  about a service asked about in another country. */
+  function providerIds(list) {
+    var out = {};
+    PROVIDERS.forEach(function (p) {
+      var ids = p.ids.slice();
+      if (!p.region) (list || []).forEach(function (x) {
+        if (x && typeof x.provider_id === 'number' && p.re.test(String(x.provider_name || '').trim()) && ids.indexOf(x.provider_id) < 0) ids.push(x.provider_id);
+      });
+      out[p.key] = ids;
+    });
+    return out;
+  }
+  /** The part of TMDB's provider list worth keeping (the entries of our services). */
+  function keepProviders(list) {
+    return (list || []).filter(function (x) { return x && typeof x.provider_id === 'number' && PROVIDERS.some(function (p) { return p.re.test(String(x.provider_name || '').trim()); }); })
+      .map(function (x) { return { provider_id: x.provider_id, provider_name: String(x.provider_name) }; });
+  }
+  function keyOf(ids, id, name) {
+    for (var i = 0; i < PROVIDERS.length; i++) {
+      var p = PROVIDERS[i];
+      if (((ids && ids[p.key]) || p.ids).indexOf(id) >= 0 || p.re.test(String(name || '').trim())) return p.key;
+    }
+    return null;
+  }
+
+  // ---------- what to ask ----------
+  function req(id, path, type, query, lang) {
+    var q = { language: lang || 'ro-RO' }; for (var k in query) q[k] = query[k];
+    return { id: id, path: path, type: type, query: q };
+  }
+  function onService(p, ctx, extra) {
+    var q = { watch_region: regionOf(p), with_watch_providers: ((ctx.ids && ctx.ids[p]) || BY_KEY[p].ids).join('|'), with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc' };
+    for (var k in extra) q[k] = extra[k];
+    return q;
+  }
+  function newOn(p, type, ctx) {
+    var x = type === 'movie' ? { 'primary_release_date.gte': addDays(ctx.today, -180), 'primary_release_date.lte': ctx.today }
+      : { 'air_date.gte': addDays(ctx.today, -21), 'air_date.lte': ctx.today, without_genres: NOT_SHOWS };
+    return req(cid('new', p, type), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
+  }
+  /** Series first shown in the last two months that are on one service (a whole season out at once included). */
+  function premieresOn(p, ctx) {
+    return req(cid('prem', p, 'tv'), '/discover/tv', 'tv', onService(p, ctx, { 'first_air_date.gte': addDays(ctx.today, -PREMIERE_DAYS), 'first_air_date.lte': ctx.today, without_genres: NOT_SHOWS }), ctx.lang);
+  }
+  function popularOn(p, type, ctx) {
+    var x = type === 'movie' ? { 'vote_count.gte': 50 } : { 'vote_count.gte': 20, without_genres: NOT_SHOWS };
+    return req(cid('pop', p, type), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
+  }
+  function cinemaNow(ctx) { return req('cin:now', '/movie/now_playing', 'movie', { region: REGION }, ctx.lang); }
+  function cinemaSoon(ctx) { return req('cin:soon', '/movie/upcoming', 'movie', { region: REGION }, ctx.lang); }
+  /** Series of our services with an episode in the next two months: one call for Romania, one per other country.
+   *  "soon2": the services of each call changed in 0.3.16 (Netflix went to the US one), so answers kept before are not used. */
+  var SOON = 'soon2:tv';
+  function seriesSoon(ctx, region) {
+    var all = []; PROVIDERS.forEach(function (p) { if ((p.region || REGION) === region) ((ctx.ids && ctx.ids[p.key]) || p.ids).forEach(function (id) { all.push(id); }); });
+    return req(region === REGION ? SOON : SOON + '@' + region, '/discover/tv', 'tv', { watch_region: region, with_watch_providers: all.join('|'), with_watch_monetization_types: 'flatrate', sort_by: 'popularity.desc',
+      'air_date.gte': addDays(ctx.today, 1), 'air_date.lte': addDays(ctx.today, 60), without_genres: NOT_SHOWS }, ctx.lang);
+  }
+  function soonCalls(ctx) { return [seriesSoon(ctx, REGION)].concat(ABROAD.map(function (r) { return seriesSoon(ctx, r); })); }
+  /** Series first shown in the last two months, wherever they are (not only on our services). */
+  function premieres(ctx) {
+    return req('prem:tv', '/discover/tv', 'tv', { sort_by: 'popularity.desc', 'first_air_date.gte': addDays(ctx.today, -PREMIERE_DAYS), 'first_air_date.lte': ctx.today,
+      'vote_count.gte': 10, without_genres: NOT_SHOWS }, ctx.lang);
+  }
+  /** The calls a category needs: [{id, path, type, query}]. Ids are shared between categories ("Nou pe Netflix" is part
+   *  of "Nou pe streaming"), so an answer kept for one serves the other. ctx: {today: 'YYYY-MM-DD', lang, ids}. */
+  function plan(chip, ctx) { return withPages(withGenre(plain0(chip, ctx), genre(ctx.genre), ctx), ctx.more); }
+  /** "Încarcă mai multe" (2026-11-29): the next pages of the lists a row is made of. more: {row name: pages shown}. Page n of
+   *  call X is asked as X~pn with TMDB's page=n; rows() reads X and its pages as one list. */
+  var ROW_CALLS = { newShows: /^new:.*:tv/, newMovies: /^new:.*:movie/, newOn: /^new:/, popularOn: /^pop:/, premieresOn: /^prem:[^:]+:tv/,
+    returning: /^new:.*:tv/, premieres: /^prem:tv/, trendMovies: /^trend:movie/, popMovies: /^trend:movie/, trendShows: /^trend:tv/, popShows: /^trend:tv/,
+    inCinema: /^cin:now/, cinemaSoon: /^cin:soon/, soon: /^(cin:soon|soon2:)/, topMovies: /^top:movie/, topShows: /^top:tv/,
+    gemsMovies: /^gems:movie/, gemsShows: /^gems:tv/ };
+  var MAX_PAGES = 10;
+  function withPages(calls, more) {
+    if (!more) return calls;
+    var out = calls.slice();
+    Object.keys(more).forEach(function (row) {
+      var re = ROW_CALLS[row], n = Math.min(MAX_PAGES, more[row] | 0); if (!re || n < 2) return;
+      calls.forEach(function (r) {
+        if (r.details || !re.test(r.id)) return;
+        for (var pg = 2; pg <= n; pg++) {
+          var id = r.id + '~p' + pg; if (out.some(function (x) { return x.id === id; })) continue;
+          var q = {}; for (var k in r.query) q[k] = r.query[k]; q.page = pg;
+          out.push({ id: id, path: r.path, type: r.type, query: q });
+        }
+      });
+    });
+    return out;
+  }
+  /** A call's answer with the further pages asked for it ("Încarcă mai multe"), in page order. */
+  function paged(res, id) {
+    var all = res[id] || [];
+    for (var pg = 2; pg <= MAX_PAGES; pg++) if (res[id + '~p' + pg]) all = all.concat(res[id + '~p' + pg]);   // a page missing: the others still count
+    return all;
+  }
+  /** With a genre every call asks for it, under an id of its own (id#genre). The lists that have no genre of their own
+   *  are asked the same from /discover: "Populare" (popular now, not this week's), "Top" (best rated with enough votes),
+   *  cinema (films out in Romania's cinemas lately, or coming in the next four months). */
+  var BY_GENRE = {
+    trend: function (r) { return r.type === 'movie' ? { sort_by: 'popularity.desc', 'vote_count.gte': 100 } : { sort_by: 'popularity.desc', 'vote_count.gte': 50, without_genres: NOT_SHOWS }; },
+    top: function (r) { return r.type === 'movie' ? { sort_by: 'vote_average.desc', 'vote_count.gte': 1000 } : { sort_by: 'vote_average.desc', 'vote_count.gte': 300, without_genres: NOT_SHOWS }; },
+    cin: function (r, ctx) {
+      var now = r.id === 'cin:now';
+      return { region: REGION, with_release_type: '2|3', sort_by: 'popularity.desc',
+        'release_date.gte': now ? addDays(ctx.today, -42) : addDays(ctx.today, 1), 'release_date.lte': now ? ctx.today : addDays(ctx.today, 120) };
+    }
+  };
+  function gid(id, g) { return g ? id + '#' + g.key : id; }
+  function withGenre(calls, g, ctx) {
+    if (!g) return calls;
+    return calls.map(function (r) {
+      if (r.details) return r;
+      var ids = g[r.type]; if (!ids) return null;   // horror, romance: films only
+      var kind = r.id.split(':')[0], q = {}, path = r.path, k;
+      if (/^\/discover\//.test(path)) { for (k in r.query) q[k] = r.query[k]; }
+      else if (BY_GENRE[kind]) { path = '/discover/' + r.type; q = BY_GENRE[kind](r, ctx); q.language = r.query.language; }
+      else return null;   // a list with no genre and no /discover twin (none today): nothing to show for a genre
+      q.with_genres = ids.join('|');
+      return { id: gid(r.id, g), path: path, type: r.type, query: q };
+    }).filter(Boolean);
+  }
+  function plain0(chip, ctx) {
+    if (chip === 'new') { var all = []; PROVIDERS.forEach(function (p) { all.push(newOn(p.key, 'tv', ctx), newOn(p.key, 'movie', ctx)); }); return all; }
+    if (BY_KEY[chip]) return [newOn(chip, 'tv', ctx), newOn(chip, 'movie', ctx), popularOn(chip, 'tv', ctx), popularOn(chip, 'movie', ctx)];
+    if (chip === 'pop') return [req('trend:movie', '/trending/movie/week', 'movie', {}, ctx.lang), req('trend:tv', '/trending/tv/week', 'tv', {}, ctx.lang)];
+    if (chip === 'cin') return [cinemaNow(ctx), cinemaSoon(ctx)];
+    if (chip === 'series') {
+      var calls = PROVIDERS.map(function (p) { return premieresOn(p.key, ctx); });
+      return calls.concat(PROVIDERS.map(function (p) { return newOn(p.key, 'tv', ctx); }), [premieres(ctx)]);
+    }
+    if (chip === 'soon') return [cinemaSoon(ctx)].concat(soonCalls(ctx), [cinemaNow(ctx)]);
+    if (chip === 'top') return [req('top:movie', '/movie/top_rated', 'movie', {}, ctx.lang), req('top:tv', '/tv/top_rated', 'tv', {}, ctx.lang)];
+    if (chip === 'gems') return [
+      req('gems:movie', '/discover/movie', 'movie', { sort_by: 'vote_average.desc', 'vote_count.gte': 300, 'vote_count.lte': 3000, 'vote_average.gte': 7.4 }, ctx.lang),
+      req('gems:tv', '/discover/tv', 'tv', { sort_by: 'vote_average.desc', 'vote_count.gte': 150, 'vote_count.lte': 1500, 'vote_average.gte': 7.8, without_genres: NOT_SHOWS }, ctx.lang)
+    ];
+    return [];
+  }
+  /** The series of "În curând" (Romania's and the other countries' answers together), most popular first. */
+  function soonSeries(res, g) {
+    var seen = {}, all = [];
+    [SOON].concat(ABROAD.map(function (r) { return SOON + '@' + r; })).forEach(function (id) {
+      paged(res, gid(id, g)).forEach(function (e) { if (!seen[e.c.id]) { seen[e.c.id] = 1; all.push(e); } });
+    });
+    return all.sort(function (a, b) { return b.pop - a.pop; });
+  }
+  /** Calls that need the first answers: the next episode (and service) of the series in "În curând". */
+  function followUps(chip, res, ctx) {
+    if (chip !== 'soon') return [];
+    return soonSeries(res, genre(ctx.genre)).slice(0, SOON_DETAILS * Math.max(1, Math.min(MAX_PAGES, (ctx.more && ctx.more.soon) | 0))).map(function (e) {
+      return { id: 'tvd:' + e.c.tmdbId, path: '/tv/' + e.c.tmdbId, type: 'tv', details: true, query: { language: ctx.lang || 'ro-RO', append_to_response: 'watch/providers' } };
+    });
+  }
+
+  // ---------- answers ----------
+  /** A list answer as kept by the app: [{c: suggestion, pop: TMDB popularity, rel: first release date}], titles with a poster only. */
+  function parse(r, data) {
+    return ((data && data.results) || []).map(function (x) {
+      var c = R.fromTmdb(x, r.type); if (!c || !c.poster) return null;
+      var s = R.slim(c); if (s.overview) s.overview = s.overview.slice(0, 300);
+      return { c: s, pop: typeof x.popularity === 'number' ? x.popularity : 0, rel: isDate(x.release_date) ? x.release_date : isDate(x.first_air_date) ? x.first_air_date : null };
+    }).filter(Boolean).slice(0, 20);
+  }
+  function episode(x) { return x && isDate(x.air_date) ? { date: x.air_date, s: x.season_number || null, e: x.episode_number || null } : null; }
+  /** A series' details answer, as "În curând" needs it: {next: {date, s, e}, prov: our service that has it in Romania,
+   *  or one of ours asked about in another country that has it there, here: 1 when prov has it in Romania (Netflix,
+   *  asked about in the US, then says plain "Netflix")}. A service sold here comes before Netflix here, then abroad. */
+  function parseDetails(d, ids) {
+    var all = (d && d['watch/providers'] && d['watch/providers'].results) || {}, prov = null, here = null;
+    var ro = ((all[REGION] && all[REGION].flatrate) || []).map(function (x) { return keyOf(ids, x.provider_id, x.provider_name); }).filter(Boolean);
+    ro.some(function (k) { if (!BY_KEY[k].region) prov = k; return !!prov; });
+    if (!prov && ro.length) prov = ro[0];
+    if (prov) here = 1;
+    else PROVIDERS.some(function (p) {
+      return p.region && ((all[p.region] && all[p.region].flatrate) || []).some(function (x) { if (p.ids.indexOf(x.provider_id) >= 0) prov = p.key; return !!prov; });
+    });
+    var out = { next: episode(d && d.next_episode_to_air), prov: prov };
+    if (here && BY_KEY[prov].region) out.here = 1;
+    return out;
+  }
+  function copy(c) { var o = {}; for (var k in c) o[k] = c[k]; return o; }
+  /** A suggestion of a genre: one of its genre keys is the genre's. */
+  function fits(c, g) { return (c.genres || []).some(function (k) { return g.keys.indexOf(String(k)) >= 0; }); }
+
+  /**
+   * The page of a category: {rows: [{name, p, ids}], items: {id: suggestion}}. Each suggestion also has
+   * dsrc ({t: newOn|on|popular|popularNow|cinema|cinemaOn|episodeOn|top|gem|premiere, p, here, date, s, e}: what the big picture says
+   * about it), prov (its service, or "cin"), date (a coming date, for the badge) and note (newSeries|newEpisodes|film|{s}).
+   * A title shows once on a page. res: {call id: parsed answer}.
+   */
+  function rows(chip, res, ctx) {
+    var items = {}, out = [], G = genre(ctx.genre);
+    function at(id) { return paged(res, gid(id, G)); }   // the answer asked for the genre chosen, if any, with its further pages
+    function add(name, p, list) {
+      var ids = [];
+      list.forEach(function (x) {
+        if (!x || !x.e || items[x.e.c.id] || (G && !fits(x.e.c, G))) return;
+        var c = copy(x.e.c); c.dsrc = x.src;
+        if (x.src.p) c.prov = x.src.p;
+        if (x.src.date && (x.src.t === 'cinemaOn' || x.src.t === 'episodeOn')) c.date = x.src.date;   // the badge is for coming dates
+        c.note = x.note || null;
+        items[c.id] = c; ids.push(c.id);
+      });
+      if (ids.length) out.push({ name: name, p: p || null, ids: ids });
+    }
+    function fresh(e) { return !!e.rel && e.rel >= addDays(ctx.today, -PREMIERE_DAYS); }
+    function seriesNote(e) { return fresh(e) ? 'newSeries' : 'newEpisodes'; }
+    /** Answers of several calls, most popular first; a title found twice keeps the first service it was found on. */
+    function merged(calls, src) {
+      var all = [], seen = {};
+      calls.forEach(function (k) {
+        at(k[0]).forEach(function (e) {
+          if (seen[e.c.id]) return; seen[e.c.id] = 1;
+          all.push({ e: e, src: src(k[1]), note: k[2] === 'tv' ? seriesNote(e) : k[2] === 'movie' ? 'film' : null });
+        });
+      });
+      return all.sort(function (a, b) { return b.e.pop - a.e.pop; });
+    }
+    function plain(id, src) { return at(id).map(function (e) { return { e: e, src: src(e) }; }); }
+    function comingToCinemas() {
+      return at('cin:soon').filter(function (e) { return e.rel && e.rel > ctx.today; })
+        .map(function (e) { return { e: e, src: { t: 'cinemaOn', p: 'cin', date: e.rel } }; })
+        .sort(function (a, b) { return a.e.rel < b.e.rel ? -1 : a.e.rel > b.e.rel ? 1 : 0; });
+    }
+    if (chip === 'new') {
+      add('newShows', null, merged(HERE_FIRST.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), function (p) { return { t: 'newOn', p: p }; }));
+      add('newMovies', null, merged(HERE_FIRST.map(function (p) { return [cid('new', p.key, 'movie'), p.key, 'movie']; }), function (p) { return { t: 'newOn', p: p }; }));
+    } else if (BY_KEY[chip]) {
+      add('newOn', chip, merged([[cid('new', chip, 'tv'), chip, 'tv'], [cid('new', chip, 'movie'), chip, 'movie']], function (p) { return { t: 'newOn', p: p }; }));
+      add('popularOn', chip, merged([[cid('pop', chip, 'tv'), chip], [cid('pop', chip, 'movie'), chip]], function (p) { return { t: 'on', p: p }; }));
+    } else if (chip === 'series') {
+      // first shown lately on our services; then older series with new episodes; then new series anywhere else
+      var newOnOurs = function (p) { return { t: 'newOn', p: p }; };
+      add('premieresOn', null, merged(HERE_FIRST.map(function (p) { return [cid('prem', p.key, 'tv'), p.key, 'tv']; }), newOnOurs).filter(function (x) { return fresh(x.e); }));
+      add('returning', null, merged(HERE_FIRST.map(function (p) { return [cid('new', p.key, 'tv'), p.key, 'tv']; }), newOnOurs).filter(function (x) { return !fresh(x.e); }));
+      add('premieres', null, at('prem:tv').filter(fresh).map(function (e) { return { e: e, src: { t: 'premiere', date: e.rel }, note: 'newSeries' }; }));
+    } else if (chip === 'pop') {   // with a genre: popular now (TMDB has this week's only without a genre)
+      add(G ? 'popMovies' : 'trendMovies', null, plain('trend:movie', function () { return { t: G ? 'popularNow' : 'popular' }; }));
+      add(G ? 'popShows' : 'trendShows', null, plain('trend:tv', function () { return { t: G ? 'popularNow' : 'popular' }; }));
+    } else if (chip === 'cin') {
+      add('inCinema', null, plain('cin:now', function () { return { t: 'cinema', p: 'cin' }; }));
+      add('cinemaSoon', null, comingToCinemas());
+    } else if (chip === 'soon') {
+      var series = soonSeries(res, G).map(function (e) {
+        var d = res['tvd:' + e.c.tmdbId], n = d && d.next;
+        if (!n || !(n.date > ctx.today)) return null;
+        var src = { t: 'episodeOn', date: n.date, s: n.s, e: n.e }; if (d.prov) src.p = d.prov; if (d.here) src.here = 1;
+        return { e: e, src: src, note: n.e === 1 && n.s ? { s: n.s } : 'newEpisodes' };
+      }).filter(Boolean);
+      add('soon', null, comingToCinemas().concat(series).sort(function (a, b) { return a.src.date < b.src.date ? -1 : a.src.date > b.src.date ? 1 : b.e.pop - a.e.pop; }));
+      add('inCinema', null, plain('cin:now', function () { return { t: 'cinema', p: 'cin' }; }));
+    } else if (chip === 'top') {
+      add('topMovies', null, plain('top:movie', function () { return { t: 'top' }; }));
+      add('topShows', null, plain('top:tv', function () { return { t: 'top' }; }));
+    } else if (chip === 'gems') {
+      add('gemsMovies', null, plain('gems:movie', function () { return { t: 'gem' }; }));
+      add('gemsShows', null, plain('gems:tv', function () { return { t: 'gem' }; }));
+    }
+    return { rows: out, items: items };
+  }
+
+  // ---------- a title's page ----------
+  var NAMES = [[/^amazon prime video$/i, 'Prime Video'], [/^disney plus$/i, 'Disney+'], [/^apple tv plus$/i, 'Apple TV+'], [/^max$/i, 'HBO Max'],
+    [/^amazon video$/i, 'Amazon'], [/^google play movies$/i, 'Google Play']];
+  function cleanName(n) { n = String(n || '').trim(); for (var i = 0; i < NAMES.length; i++) if (NAMES[i][0].test(n)) return NAMES[i][1]; return n; }
+  /** Where a title can be watched in Romania (TMDB's "watch/providers", from JustWatch): {sub: [{name, key, region}],
+   *  free: [...], buy: [...]} (with a subscription, free, to buy or rent), or null when nothing is listed. One of our
+   *  services asked about in another country is added to sub with that country (region: 'US') when it has the title and
+   *  is not listed here already (Netflix here stays plain "Netflix"). */
+  function where(wp, ids) {
+    var all = (wp && wp.results) || {}, r = all[REGION] || {};
+    function names(lists, max) {
+      var seen = {}, out = [];
+      lists.forEach(function (l) {
+        (l || []).slice().sort(function (a, b) { return (a.display_priority || 0) - (b.display_priority || 0); }).forEach(function (x) {
+          var name = cleanName(x && x.provider_name); if (!name || seen[name.toLowerCase()]) return;
+          seen[name.toLowerCase()] = 1; out.push({ name: name, key: keyOf(ids, x.provider_id, x.provider_name) });
+        });
+      });
+      return out.slice(0, max);
+    }
+    var sub = names([r.flatrate], 5), free = names([r.free, r.ads], 3), buy = names([r.buy, r.rent], 4);
+    PROVIDERS.forEach(function (p) {
+      if (!p.region || (r.flatrate || []).some(function (x) { return keyOf(ids, x.provider_id, x.provider_name) === p.key; })) return;
+      var there = (all[p.region] && all[p.region].flatrate) || [];
+      if (there.some(function (x) { return p.ids.indexOf(x.provider_id) >= 0; })) sub.push({ name: p.name, key: p.key, region: p.region });
+    });
+    return sub.length || free.length || buy.length ? { sub: sub, free: free, buy: buy } : null;
+  }
+
+  // ---------- dates ----------
+  var MONTHS = {
+    ro: ['ianuarie', 'februarie', 'martie', 'aprilie', 'mai', 'iunie', 'iulie', 'august', 'septembrie', 'octombrie', 'noiembrie', 'decembrie'],
+    en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+  };
+  /** "19 dec" / "19 decembrie" (Romanian), "Dec 19" / "December 19" (English). */
+  function dayMonth(iso, lang, long) {
+    if (!isDate(iso)) return '';
+    var m = +iso.slice(5, 7) - 1, d = +iso.slice(8, 10), en = lang === 'en', name = MONTHS[en ? 'en' : 'ro'][m];
+    if (!long) name = name.slice(0, 3);
+    return en ? name + ' ' + d : d + ' ' + name;
+  }
+
+  var api = { CHIPS: CHIPS, PROVIDERS: PROVIDERS, GENRES: GENRES, genre: genre, QUERY_FIELDS: QUERY_FIELDS, REGION: REGION, provider: provider, providerIds: providerIds, keepProviders: keepProviders,
+    plan: plan, ROW_CALLS: ROW_CALLS, MAX_PAGES: MAX_PAGES, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
+  if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.discover = api; }
+})(this);
+
+// ===== webos/app/js/i18n.js
+/* UI strings in Romanian (the default) and English. The language is chosen per device in Settings (hh.settings.lang)
+ * and applies after the app restarts. Subtitles keep their own language choice. */
+var RO = {
+  forYou: 'Pentru tine', myList: 'Lista mea', addToList: 'Adaugă în listă', removeFromList: 'Scoate din listă', more: 'Mai multe', notInterested: 'Nu mă interesează',
+  matchPct: '{n}% pe gustul tău', becauseYouWatched: 'Pentru că ai văzut {name}', alsoWatched: 'ai văzut și {name}',
+  likeYourTaste: '{genres}, ca ce-ți place', moviesForYou: 'Filme pe gustul tău', showsForYou: 'Seriale pe gustul tău', animeForYou: 'Anime pe gustul tău',
+  notOnStick: 'nu e pe stick', inList: 'în listă', searchingRecs: 'Caut recomandări pentru tine…', refreshingRecs: 'Actualizez recomandările…',
+  addedToList: '„{name}” e în Lista mea.', nopeDone: 'Nu-ți mai recomand „{name}”.', removedFromList: 'Am scos „{name}” din listă.',
+  arrivedOnStick: 'A apărut pe stick: {name}. L-am scos din Lista mea.',
+  recsNoHistory: 'Încă nu ai văzut nimic pe acest profil. Uită-te la un film sau un serial și revino aici.',
+  recsNoKey: 'Lipsește cheia TMDB, așa că la filme și seriale nu am ce recomanda. Pune-o în fișierul tmdb-key.txt din folderul HouseholdPlayer de pe stick.',
+  recsBadKey: 'TMDB nu a acceptat cheia din tmdb-key.txt. Verifică să fie „API Key” (cea scurtă, de 32 de caractere).',
+  recsKeyUnread: 'Stick-ul nu a răspuns când am citit cheia TMDB, așa că la filme și seriale încerc din nou peste o jumătate de oră.',
+  recsOffline: 'Nu am putut ajunge la TMDB. Încearcă mai târziu.', recsOfflineOld: 'Nu am putut ajunge la TMDB, așa că arăt recomandările de data trecută.',
+  recsNone: 'Nu am găsit recomandări noi. Revino după ce mai vezi ceva.',
+  listEmpty: 'Lista ta e goală. În „Pentru tine” sau „Descoperă”, apasă „Adaugă în listă” la ce vrei să descarci.',
+  listHint: 'Când îl pui pe stick, iese singur din listă și apare la {kind}.', addedFrom: 'L-ai adăugat din: ', addedToday: 'adăugat azi', addedYesterday: 'adăugat ieri', addedDaysAgo: 'acum {n} zile',
+  director: 'Regie: ', createdBy: 'Creat de: ', starring: 'Cu: ', studio: 'Studio: ', partOf: 'Face parte din: ', similar: 'Asemănătoare', likeTitle: 'Asemănător cu {name}',
+  seasonsN: '{n} sezoane', seasonOne: '1 sezon', endedL: 'încheiat', runningL: 'încă apar episoade', epsShort: 'ep', minutesShort: 'min',
+  loadingDetails: 'Se încarcă…', detailsFailed: 'Nu am putut încărca detaliile.',
+  discoverTab: 'Descoperă', dc_new: 'Nou pe streaming', dc_series: 'Seriale noi', dc_pop: 'Populare', dc_cin: 'În cinema', dc_soon: 'În curând', dc_top: 'Top', dc_gems: 'Perle ascunse',
+  dcRow_newShows: 'Seriale noi pe streaming', dcRow_newMovies: 'Filme noi pe streaming', dcRow_newOn: 'Nou pe {p}', dcRow_popularOn: 'Populare acum pe {p}',
+  dcRow_trendMovies: 'Filme populare săptămâna asta', dcRow_trendShows: 'Seriale populare săptămâna asta', dcRow_popMovies: 'Filme populare acum', dcRow_popShows: 'Seriale populare acum', dcRow_inCinema: 'În cinema acum', dcRow_cinemaSoon: 'Apar curând în cinema',
+  dcRow_premieresOn: 'Seriale apărute de curând pe streaming', dcRow_returning: 'Sezoane și episoade noi', dcRow_premieres: 'Alte seriale noi, din ultimele două luni',
+  dcSrc_premiere: 'Premieră pe {date}', dcIn_US: 'SUA',
+  genAll: 'Gen: Toate', genOn: 'Gen: {g} ✕', genAllLong: 'Toate genurile', genFilmsOnly: 'doar filme', genTitle: 'Alege genul',
+  genSub: 'Rămâne ales și când schimbi categoria. OK alege, Înapoi închide.', genEmpty: 'Nu am găsit nimic din genul „{g}” aici. Alege alt gen sau altă categorie.',
+  genFilmsOnlyHere: '„{g}” e doar la filme, iar aici sunt doar seriale. Alege altă categorie sau alt gen.',
+  dcRow_soon: 'În curând', dcRow_topMovies: 'Cele mai apreciate filme', dcRow_topShows: 'Cele mai apreciate seriale',
+  dcRow_gemsMovies: 'Filme mai puțin știute, foarte apreciate', dcRow_gemsShows: 'Seriale mai puțin știute, foarte apreciate',
+  dcSrc_newOn: 'Nou pe {p}', dcSrc_on: 'Pe {p}', dcSrc_popular: 'Popular săptămâna asta', dcSrc_popularNow: 'Popular acum', dcSrc_cinema: 'În cinema acum', dcSrc_cinemaOn: 'Apare în cinema pe {date}',
+  dcSrc_episodeOn: 'Episod nou pe {p}, pe {date}', dcSrc_episode: 'Episod nou pe {date}', dcSrc_seasonOn: 'Sezonul {s} pe {p}, din {date}', dcSrc_season: 'Sezonul {s}, din {date}',
+  dcSrc_top: 'Printre cele mai apreciate pe TMDB', dcSrc_gem: 'Mai puțin știut, dar foarte apreciat', dcSrc_stick: 'Îl ai deja pe stick', dcSeasonDate: 'sezonul {s}, {date}',
+  dcNewSeries: 'Serial nou', dcNewEpisodes: 'Episoade noi', dcFilm: 'Film', dcCinema: 'În cinema',
+  onStickBadge: '✓ pe stick', onStickTag: '✓ e pe stick', openOnStick: 'Deschide', fromDiscover: 'Descoperă · {name}',
+  dcLoading: 'Caut ce e nou…', dcEmpty: 'Nu am găsit nimic aici acum.', dcNoKey: 'Pentru „Descoperă” e nevoie de cheia TMDB. Pune-o în fișierul tmdb-key.txt din folderul HouseholdPlayer de pe stick.',
+  dcKeyUnread: 'Stick-ul nu a răspuns când am citit cheia TMDB. Încerc din nou când revii aici.',
+  dcOffline: 'Nu am putut ajunge la TMDB. Încerc din nou când revii aici.', dcOfflineOld: 'Nu am putut ajunge la TMDB, așa că vezi ce am găsit ultima dată.',
+  whereSub: 'Cu abonament', whereFree: 'Gratuit', whereBuy: 'De cumpărat sau închiriat', whereNone: 'În România nu e acum pe nicio platformă.', whereAttrib: 'Unde îl vezi: date de la JustWatch, prin TMDB.',
+  nextEpisode: 'Episodul următor', nextEpisodeText: 'sezonul {s}, episodul {e} · {date}', lastEpisodeText: 'episod nou pe {date}',
+  appName: 'Filmoteca', whoIsWatching: 'Cine se uită?', addProfile: 'Profil nou', continueWatching: 'Continuă vizionarea',
+  movies: 'Filme', shows: 'Seriale', anime: 'Anime', resume: 'Continuă', fromStart: 'De la început', next: 'Episodul următor', prev: 'Episodul anterior', prevShort: 'Anterior', nextShort: 'Următorul',
+  season: 'Sezonul', episodes: 'Episoade', settings: 'Setări', diagnostics: 'Diagnostic', rescan: 'Rescanează biblioteca', rescanShort: 'Rescanează', home: 'Acasă',
+  switchProfile: 'Schimbă profilul', saved: 'Salvat', waiting: 'Se așteaptă sincronizarea…', supersededBy: 'Progres mai nou de pe alt dispozitiv păstrat',
+  offline: 'Folderul partajat nu răspunde – progresul e păstrat local', subtitles: 'Subtitrări', audio: 'Audio', off: 'Dezactivate',
+  setupTitle: 'Configurare', mediaServer: 'Server media (DLNA)', share: 'Folder partajat (SMB/FTP)', save: 'Salvează', cancel: 'Renunță',
+  discover: 'Caută automat', testShare: 'Testează accesul', name: 'Nume', avatar: 'Avatar', color: 'Culoare', create: 'Creează', back: 'Înapoi',
+  hideFromRow: 'Scoate din Continuă',
+  autoScanning: 'Caut episoade noi…', foundOne: 'Am găsit un episod nou.', foundMany: 'Am găsit {n} episoade noi.',
+  manageProfiles: 'Gestionează profilurile', done: 'Gata', later: 'Mai târziu',
+  editProfileTitle: 'Editează profilul', editProfileSub: 'Schimbă numele, fața sau culoarea. Istoricul rămâne la fel.',
+  deleteProfile: 'Șterge profilul', keepProfile: 'Păstrează', deleteProfileQ: 'Ștergi profilul?',
+  deleteProfileText: '„{name}” nu mai apare pe niciun dispozitiv. Ce a văzut rămâne salvat pe stick.', profileDeleted: 'Profilul „{name}” a fost șters.',
+  extendTitle: 'Amintire: Developer Mode', extendText: 'Pe acest televizor, Developer Mode păstrează Filmoteca cam 41 de zile. Deschide aplicația Developer Mode și apasă EXTEND, ca să nu se șteargă. Istoricul rămâne oricum pe stick.',
+  extendDone: 'Am apăsat EXTEND',
+  addProfileTitle: 'Adaugă profil', addProfileSub: 'Adaugă un profil pentru altcineva care se uită.',
+  unmatched: 'Nepotrivit', emptyLibrary: 'Biblioteca e goală. Apasă „Rescanează”, sus în dreapta.', scanning: 'Se scanează…',
+  watched: 'Văzut', markWatched: 'Marchează ca văzut', markUnwatched: 'Marchează ca nevăzut', correct: 'Corectează titlul',
+  plainFallback: 'text simplu (stil ASS pierdut)', embeddedNotExposed: 'încorporată – televizorul nu o expune aplicațiilor', embedded: 'încorporată', embeddedFailed: 'Subtitrarea din fișier nu a putut fi citită',
+  bitmapSub: 'imagine (PGS/VobSub) – nu poate fi convertită', notOnDlna: 'Fișierul nu apare pe serverul media',
+  restart: 'Repornește', startOver: 'De la început', resumeAt: 'Continuă de la', playError: 'Redarea a eșuat',
+  skipIntro: 'Sari peste intro', skipRecap: 'Sari peste rezumat', playNow: 'Redă acum', startsIn: 'Începe în', subSize: 'Mărime', subDelay: 'Decalaj',
+  subDelayHint: '+ înseamnă că subtitrarea apare mai târziu, − mai devreme', introMarks: 'Intro',
+  details: 'Detalii', episodeN: 'Episodul ', oneAudio: 'O singură pistă audio', audioLocked: 'Televizorul nu permite aplicațiilor să schimbe pista audio pentru acest fișier.',
+  track: 'Pista', imdbNote: 'Nota IMDb: ', shareNotSet: 'Folderul partajat nu este configurat', dlnaDown: 'Serverul media nu răspunde', identifying: 'Identificare fișiere', folders: 'foldere',
+  noContentDir: 'fără ContentDirectory', noServer: 'Niciun server găsit automat. Introdu URL-ul de descriere (vezi ghidul: Probe-Router.ps1).', discoverFailed: 'Căutarea automată a eșuat',
+  items: 'elemente', needServer: 'Configurează cel puțin serverul media.', titlesN: 'titluri', dlnaMatched: 'DLNA potrivite cu SMB', scanFailed: 'Scanare eșuată', pictures: 'Imagini…',
+  versions: 'Versiuni', kind: 'Tip', titleL: 'Titlu', year: 'An', episodesL: 'Episod(e) ex. 3 sau 3-4', absoluteL: 'Episod absolut (anime)', correctionNote: 'Corecția se salvează în folderul partajat și apare pe toate dispozitivele.',
+  xPlay: 'Test redare DLNA', xCreate: 'Probă scriere: creează', xAnswer: 'Probă: răspunde la cod', xVerify: 'Probă: verifică', xRename: 'Semantică redenumire', xReport: 'Salvează raportul pe stick', xCode: 'Cod probă',
+  jsService: 'Serviciu JS', deviceId: 'ID dispozitiv', pendingSaves: 'salvări în așteptare',
+  language: 'Limba aplicației', languageHint: 'Doar pe acest televizor. Subtitrările își păstrează alegerea separată.',
+  loadMore: 'Încarcă mai multe', noMore: 'Nu mai sunt alte titluri în lista asta.', introSound: 'Sunet la pornire', introSoundHint: 'Gongul scurt de la deschiderea aplicației, doar pe acest televizor.', soundOn: 'Pornit', soundOff: 'Oprit',
+  minLeft: ' min rămase', recentlyAdded: 'Adăugate recent', play: 'Redă', episode: ' episod', episodesN: ' episoade', audioAndSubs: 'Audio și subtitrări',
+  dlnaUrl: 'URL descriere', useUrl: 'Folosește URL-ul', ftpLocal: 'FTP (doar rețeaua locală)', routerAddr: 'Adresa routerului', shareName: 'Nume partajare / volum', subfolder: 'Subfolder (opțional)', user: 'Utilizator', password: 'Parolă', tvName: 'Numele acestui televizor',
+  trailer: 'Trailer', trailerOpening: 'Se deschide trailerul în YouTube…', trailerFailed: 'Nu am putut deschide YouTube pe acest televizor.',
+  about: 'Despre', aboutVersion: 'versiunea {v}', aboutSources: 'De unde vin informațiile', aboutNetTitle: 'Ce pleacă pe internet',
+  aboutTmdbL: 'Descoperă, Pentru tine și Lista mea', aboutTmdb: 'liste, imagini și descrieri de la TMDB. Acest produs folosește API-ul TMDB, dar nu este aprobat sau certificat de TMDB.',
+  aboutWhereL: 'Unde îl vezi', aboutWhere: 'date de la JustWatch, prin TMDB.', aboutAnimeL: 'Anime', aboutAnime: 'recomandări, imagini și descrieri de la AniList.',
+  aboutStickL: 'Ce aveți pe stick', aboutStick: 'postere și descrieri de la TVmaze, AniList, Apple iTunes, Wikipedia și Wikidata.', aboutImdbL: 'Note IMDb',
+  aboutTrailerL: 'Trailere', aboutTrailer: 'de pe YouTube, așa cum le arată TMDB și AniList; se deschid în aplicația YouTube a televizorului.',
+  aboutSkipsL: 'Rezumat, intro și generic', aboutSkips: 'din capitolele fișierului, apoi de la AniSkip (anime), TheIntroDB și IntroDB (seriale), baze de date făcute de comunitate.',
+  aboutNet: 'Doar numele titlurilor și categoria aleasă în Descoperă. Când deschizi pagina unui titlu de pe stick, numele lui pleacă o dată, ca să-i găsesc trailerul. Pentru rezumat, intro și generic pleacă, pentru toate episoadele de pe stick deodată, numărul titlului (IMDb sau MyAnimeList) și numerele episoadelor, nu doar ce vă uitați. Fișierele, progresul și ce vă uitați rămân acasă. Un trailer se vede în aplicația YouTube, ca orice alt video de acolo.'
+};
+
+var EN = {
+  forYou: 'For you', myList: 'My list', addToList: 'Add to list', removeFromList: 'Remove from list', more: 'More', notInterested: 'Not interested',
+  matchPct: '{n}% match', becauseYouWatched: 'Because you watched {name}', alsoWatched: 'you also watched {name}',
+  likeYourTaste: '{genres}, like what you enjoy', moviesForYou: 'Movies for you', showsForYou: 'TV shows for you', animeForYou: 'Anime for you',
+  notOnStick: 'not on the stick', inList: 'in list', searchingRecs: 'Finding recommendations for you…', refreshingRecs: 'Updating recommendations…',
+  addedToList: '“{name}” is in My list.', nopeDone: 'I won\'t suggest “{name}” again.', removedFromList: 'Removed “{name}” from the list.',
+  arrivedOnStick: 'Now on the stick: {name}. Removed from My list.',
+  recsNoHistory: 'This profile has not watched anything yet. Watch a film or a series and come back here.',
+  recsNoKey: 'The TMDB key is missing, so there is nothing to suggest for films and series. Put it in tmdb-key.txt in the HouseholdPlayer folder on the stick.',
+  recsBadKey: 'TMDB did not accept the key in tmdb-key.txt. Check that it is the “API Key” (the short one, 32 characters).',
+  recsKeyUnread: 'The stick did not answer when reading the TMDB key, so films and series will be tried again in half an hour.',
+  recsOffline: 'Could not reach TMDB. Try again later.', recsOfflineOld: 'Could not reach TMDB, so these are the recommendations from last time.',
+  recsNone: 'No new recommendations found. Come back after watching something else.',
+  listEmpty: 'Your list is empty. In “For you” or “Discover”, press “Add to list” on what you want to download.',
+  listHint: 'Once it is on the stick, it leaves the list and shows under {kind}.', addedFrom: 'Added from: ', addedToday: 'added today', addedYesterday: 'added yesterday', addedDaysAgo: '{n} days ago',
+  director: 'Director: ', createdBy: 'Created by: ', starring: 'Starring: ', studio: 'Studio: ', partOf: 'Part of: ', similar: 'More like this', likeTitle: 'Like {name}',
+  seasonsN: '{n} seasons', seasonOne: '1 season', endedL: 'ended', runningL: 'still running', epsShort: 'ep', minutesShort: 'min',
+  loadingDetails: 'Loading…', detailsFailed: 'Could not load the details.',
+  discoverTab: 'Discover', dc_new: 'New on streaming', dc_series: 'New series', dc_pop: 'Popular', dc_cin: 'In cinemas', dc_soon: 'Coming soon', dc_top: 'Top rated', dc_gems: 'Hidden gems',
+  dcRow_newShows: 'New series on streaming', dcRow_newMovies: 'New films on streaming', dcRow_newOn: 'New on {p}', dcRow_popularOn: 'Popular now on {p}',
+  dcRow_trendMovies: 'Popular films this week', dcRow_trendShows: 'Popular series this week', dcRow_popMovies: 'Popular films now', dcRow_popShows: 'Popular series now', dcRow_inCinema: 'In cinemas now', dcRow_cinemaSoon: 'Coming to cinemas',
+  dcRow_premieresOn: 'Just released on streaming', dcRow_returning: 'New seasons and episodes', dcRow_premieres: 'Other new series, last two months',
+  dcSrc_premiere: 'Premiered {date}', dcIn_US: 'US',
+  genAll: 'Genre: All', genOn: 'Genre: {g} ✕', genAllLong: 'All genres', genFilmsOnly: 'films only', genTitle: 'Pick a genre',
+  genSub: 'It stays on when you change category. OK picks, Back closes.', genEmpty: 'Nothing in “{g}” here. Pick another genre or category.',
+  genFilmsOnlyHere: '“{g}” is for films only, and this category has only series. Pick another category or genre.',
+  dcRow_soon: 'Coming soon', dcRow_topMovies: 'Top rated films', dcRow_topShows: 'Top rated series',
+  dcRow_gemsMovies: 'Lesser-known, highly rated films', dcRow_gemsShows: 'Lesser-known, highly rated series',
+  dcSrc_newOn: 'New on {p}', dcSrc_on: 'On {p}', dcSrc_popular: 'Popular this week', dcSrc_popularNow: 'Popular now', dcSrc_cinema: 'In cinemas now', dcSrc_cinemaOn: 'In cinemas on {date}',
+  dcSrc_episodeOn: 'New episode on {p}, {date}', dcSrc_episode: 'New episode on {date}', dcSrc_seasonOn: 'Season {s} on {p}, from {date}', dcSrc_season: 'Season {s}, from {date}',
+  dcSrc_top: 'Among the top rated on TMDB', dcSrc_gem: 'Lesser-known, highly rated', dcSrc_stick: 'Already on the stick', dcSeasonDate: 'season {s}, {date}',
+  dcNewSeries: 'New series', dcNewEpisodes: 'New episodes', dcFilm: 'Film', dcCinema: 'In cinemas',
+  onStickBadge: '✓ on the stick', onStickTag: '✓ on the stick', openOnStick: 'Open', fromDiscover: 'Discover · {name}',
+  dcLoading: 'Looking for what is new…', dcEmpty: 'Nothing here right now.', dcNoKey: 'Discover needs the TMDB key. Put it in tmdb-key.txt in the HouseholdPlayer folder on the stick.',
+  dcKeyUnread: 'The stick did not answer when the TMDB key was read. I will try again when you come back here.',
+  dcOffline: 'TMDB could not be reached. I will try again when you come back here.', dcOfflineOld: 'TMDB could not be reached, so this is what was found last time.',
+  whereSub: 'With a subscription', whereFree: 'Free', whereBuy: 'To buy or rent', whereNone: 'Not on any service in Romania right now.', whereAttrib: 'Where to watch: data from JustWatch, via TMDB.',
+  nextEpisode: 'Next episode', nextEpisodeText: 'season {s}, episode {e} · {date}', lastEpisodeText: 'new episode on {date}',
+  appName: 'Filmoteca', whoIsWatching: "Who's watching?", addProfile: 'Add profile', continueWatching: 'Continue watching',
+  movies: 'Movies', shows: 'TV shows', anime: 'Anime', resume: 'Resume', fromStart: 'From the beginning', next: 'Next episode', prev: 'Previous episode', prevShort: 'Previous', nextShort: 'Next',
+  season: 'Season', episodes: 'Episodes', settings: 'Settings', diagnostics: 'Diagnostics', rescan: 'Rescan library', rescanShort: 'Rescan', home: 'Home',
+  switchProfile: 'Switch profile', saved: 'Saved', waiting: 'Waiting to sync…', supersededBy: 'Kept newer progress from another device',
+  offline: 'The shared folder is not answering – progress is kept on this TV', subtitles: 'Subtitles', audio: 'Audio', off: 'Off',
+  setupTitle: 'Settings', mediaServer: 'Media server (DLNA)', share: 'Shared folder (SMB/FTP)', save: 'Save', cancel: 'Cancel',
+  discover: 'Find automatically', testShare: 'Test access', name: 'Name', avatar: 'Avatar', color: 'Colour', create: 'Create', back: 'Back',
+  hideFromRow: 'Remove from Continue watching',
+  autoScanning: 'Looking for new episodes…', foundOne: 'Found 1 new episode.', foundMany: 'Found {n} new episodes.',
+  manageProfiles: 'Manage profiles', done: 'Done', later: 'Later',
+  editProfileTitle: 'Edit profile', editProfileSub: 'Change the name, face or colour. The history stays the same.',
+  deleteProfile: 'Delete profile', keepProfile: 'Keep', deleteProfileQ: 'Delete this profile?',
+  deleteProfileText: '“{name}” will disappear from every device. What it watched stays saved on the stick.', profileDeleted: 'Profile “{name}” was deleted.',
+  extendTitle: 'Reminder: Developer Mode', extendText: 'On this TV, Developer Mode keeps Filmoteca for about 41 days. Open the Developer Mode app and press EXTEND so it is not removed. Your history stays on the stick anyway.',
+  extendDone: 'I pressed EXTEND',
+  addProfileTitle: 'Add profile', addProfileSub: 'Add a profile for someone else who watches.',
+  unmatched: 'Unmatched', emptyLibrary: 'The library is empty. Press “Rescan”, top right.', scanning: 'Scanning…',
+  watched: 'Watched', markWatched: 'Mark as watched', markUnwatched: 'Mark as unwatched', correct: 'Fix title',
+  plainFallback: 'plain text (ASS styling lost)', embeddedNotExposed: 'embedded – the TV does not expose it to apps', embedded: 'embedded', embeddedFailed: 'The subtitles in the file could not be read',
+  bitmapSub: 'picture (PGS/VobSub) – cannot be converted', notOnDlna: 'The file is not on the media server',
+  restart: 'Restart', startOver: 'From the beginning', resumeAt: 'Resume from', playError: 'Playback failed',
+  skipIntro: 'Skip intro', skipRecap: 'Skip recap', playNow: 'Play now', startsIn: 'Starts in', subSize: 'Size', subDelay: 'Delay',
+  subDelayHint: '+ means the subtitles appear later, − earlier', introMarks: 'Intro',
+  details: 'Details', episodeN: 'Episode ', oneAudio: 'Only one audio track', audioLocked: 'The TV does not let apps change the audio track for this file.',
+  track: 'Track', imdbNote: 'IMDb rating: ', shareNotSet: 'The shared folder is not set up', dlnaDown: 'The media server is not answering', identifying: 'Identifying files', folders: 'folders',
+  noContentDir: 'no ContentDirectory', noServer: 'No server found automatically. Type the description URL (see the guide: Probe-Router.ps1).', discoverFailed: 'Automatic search failed',
+  items: 'items', needServer: 'Set up at least the media server.', titlesN: 'titles', dlnaMatched: 'DLNA matched to SMB', scanFailed: 'Scan failed', pictures: 'Pictures…',
+  versions: 'Versions', kind: 'Type', titleL: 'Title', year: 'Year', episodesL: 'Episode(s), e.g. 3 or 3-4', absoluteL: 'Absolute episode (anime)', correctionNote: 'The fix is saved in the shared folder and shows on every device.',
+  xPlay: 'DLNA playback test', xCreate: 'Write probe: create', xAnswer: 'Probe: answer code', xVerify: 'Probe: verify', xRename: 'Rename semantics', xReport: 'Save report to stick', xCode: 'Probe code',
+  jsService: 'JS service', deviceId: 'device ID', pendingSaves: 'saves waiting',
+  language: 'App language', languageHint: 'Only on this TV. Subtitles keep their own choice.',
+  loadMore: 'Load more', noMore: 'There is nothing more in this list.', introSound: 'Sound at start', introSoundHint: 'The short chime when the app opens, only on this TV.', soundOn: 'On', soundOff: 'Off',
+  minLeft: ' min left', recentlyAdded: 'Recently added', play: 'Play', episode: ' episode', episodesN: ' episodes', audioAndSubs: 'Audio and subtitles',
+  dlnaUrl: 'Description URL', useUrl: 'Use this URL', ftpLocal: 'FTP (local network only)', routerAddr: 'Router address', shareName: 'Share / volume name', subfolder: 'Subfolder (optional)', user: 'User name', password: 'Password', tvName: 'Name of this TV',
+  trailer: 'Trailer', trailerOpening: 'Opening the trailer in YouTube…', trailerFailed: 'Could not open YouTube on this TV.',
+  about: 'About', aboutVersion: 'version {v}', aboutSources: 'Where the information comes from', aboutNetTitle: 'What goes to the internet',
+  aboutTmdbL: 'Discover, For you and My list', aboutTmdb: 'lists, pictures and descriptions from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.',
+  aboutWhereL: 'Where to watch', aboutWhere: 'data from JustWatch, via TMDB.', aboutAnimeL: 'Anime', aboutAnime: 'recommendations, pictures and descriptions from AniList.',
+  aboutStickL: 'What is on the stick', aboutStick: 'posters and descriptions from TVmaze, AniList, Apple iTunes, Wikipedia and Wikidata.', aboutImdbL: 'IMDb ratings',
+  aboutTrailerL: 'Trailers', aboutTrailer: 'from YouTube, as TMDB and AniList list them; they open in the TV\'s YouTube app.',
+  aboutSkipsL: 'Recap, intro and credits', aboutSkips: 'from the file\'s chapters, then from AniSkip (anime), TheIntroDB and IntroDB (series), community-made databases.',
+  aboutNet: 'Only the names of titles and the category chosen in Discover. When you open the page of a title on the stick, its name is sent once, to find its trailer. For the recap, intro and credits, the title\'s number (IMDb or MyAnimeList) and the episode numbers are sent for every episode on the stick at once, not only what you watch. The files, the progress and what you watch stay at home. A trailer plays in the YouTube app, like any other video there.'
+};
+window.LANG = (function () { try { return (JSON.parse(localStorage.getItem('hh.settings') || '{}').lang) === 'en' ? 'en' : 'ro'; } catch (e) { return 'ro'; } })();
+window.T = window.LANG === 'en' ? EN : RO;
+document.documentElement.lang = window.LANG;
+
+// ===== webos/app/js/recs.js
+/* "Pentru tine" and "Lista mea" on the TV: the data side (the screens are in ui.js, the rules in core/src/recs.js).
+ *
+ * Nothing here runs when the app starts or while a video plays. The suggestions are worked out only when "Pentru tine"
+ * is opened, and the result is kept per profile on the stick (recs/<profileId>/cache) and on the TV, so the next time
+ * the page shows at once and is worked out again in the background only after a day or when something new was watched.
+ * A video started meanwhile stops the work at once (it goes on the next time the page opens).
+ *
+ * Requests: one TMDB "recommendations" call per title the suggestions start from (at most 10), plus one call per
+ * watched title the first time, to find its TMDB id (kept on the stick afterwards). Anime with an AniList id ask
+ * AniList instead (no key). A suggestion's own page (cast, seasons) is asked for only when it is opened.
+ * TMDB needs the household's key: HouseholdPlayer/tmdb-key.txt on the stick (read by the app, never stored in the code).
+ */
+(function () {
+  'use strict';
+  var HH = window.HH, R = HH.recs;
+  var KEY_FILE = 'HouseholdPlayer/tmdb-key.txt';
+  var mem = {}, gen = 0, busyFor = null, keyCache = null, keyReadAt = 0, keyReading = null, details = {}, known = {};
+
+  function hasShare() { return !!(Data.settings.share && Data.settings.share.host); }
+  function coll(pid) { return 'recs/' + pid; }
+  function lsKey(pid) { return 'hh.recs.' + pid; }
+  /** Everything kept for a profile on this TV: {seen, list, nope, cache}. The worked-out page (the big part) has its own
+   *  key, so a click on "Adaugă în listă" does not write it again. */
+  function local(pid) {
+    if (!mem[pid]) {
+      var v = Data.lsGet(lsKey(pid), {}), c = Data.lsGet(lsKey(pid) + '.cache', null);
+      mem[pid] = { seen: v.seen || { items: {} }, list: v.list || { items: {} }, nope: v.nope || { items: {} }, cache: c || v.cache || null };
+      if (v.cache) { saveLocal(pid); saveCache(pid); }   // kept together before
+    }
+    return mem[pid];
+  }
+  function saveLocal(pid) { var L = mem[pid]; Data.lsSet(lsKey(pid), { seen: L.seen, list: L.list, nope: L.nope }); }
+  function saveCache(pid) { Data.lsSet(lsKey(pid) + '.cache', mem[pid].cache); }
+  function metaOf(k) { return Meta.get(k); }
+  /** TMDB is asked in English, so titles keep their English names (the household's wish: translated titles read worse);
+   *  a title's page takes its Romanian text from TMDB's translations. */
+  var NAMES_LANG = 'en-US';
+  function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
+
+  // ---------- the stick ----------
+  var loadedFor = {};
+  /** The profile's records from the stick, joined with what this TV has (another TV or the phone may have changed them). */
+  function load(pid) {
+    var L = local(pid);
+    if (!hasShare()) return Promise.resolve(L);
+    if (loadedFor[pid] && Date.now() - loadedFor[pid] < 60000) return Promise.resolve(L);
+    return Data.store.getAll(coll(pid)).then(function (all) {
+      loadedFor[pid] = Date.now();
+      if (all.seen && all.seen.items) L.seen = { items: R.mergeSeen(all.seen.items, L.seen.items).items };
+      ['list', 'nope'].forEach(function (k) {
+        var mineAhead = ahead(L[k], all[k]);
+        if (all[k]) L[k] = R.mergeItems(L[k], all[k]);
+        // a change of this TV the stick does not have (another TV saved at the same moment): saved again, quietly
+        if (mineAhead) put(pid, k, joinItems(pid, k));
+      });
+      if (all.cache && all.cache.at && (!L.cache || all.cache.at > L.cache.at)) { L.cache = all.cache; saveCache(pid); }
+      saveLocal(pid);
+      return L;
+    }, function (e) { log('warn', 'recommendations: the stick did not answer (' + e.message + ')'); return L; });
+  }
+  /** True when this TV's copy holds a change the stick's record does not have. */
+  function ahead(mine, stick) {
+    var a = (mine && mine.items) || {}, b = (stick && stick.items) || {};
+    return Object.keys(a).some(function (id) { return !b[id] || (a[id].at || 0) > (b[id].at || 0); });
+  }
+  /** This TV's copy of a record with what was just written to the stick laid over it (nothing changed meanwhile is lost). */
+  function joinLocal(key, mine, written) {
+    if (key === 'seen') return { items: R.mergeSeen(mine && mine.items, written.items).items };
+    return R.mergeItems(mine, written);
+  }
+  var chains = {};
+  /**
+   * Saves one record on the stick: what is there joined with this TV's whole copy (join(cur) builds it when the save
+   * runs). Saves of one record go one at a time, so quick presses on one TV and another TV saving at the same moment
+   * all count: the join is per item, newer change wins. Writes wait while a video plays.
+   */
+  function put(pid, key, join) {
+    var L = local(pid); if (key !== 'cache') saveLocal(pid);
+    if (!hasShare()) return Promise.resolve();
+    var id = pid + '/' + key, p;
+    p = (chains[id] || Promise.resolve()).then(function () { return afterPlayback(); }).then(function () {
+      return Data.store.get(coll(pid), key).then(function (cur) {
+        var body = join(cur);
+        if (key !== 'cache') { L[key] = joinLocal(key, L[key], body); saveLocal(pid); }
+        return Data.store.put(coll(pid), key, body);
+      });
+    }).catch(function (e) { log('warn', 'recommendations: ' + key + ' not saved on the stick (' + e.message + ')'); })
+      .then(function () { if (chains[id] === p) delete chains[id]; });
+    chains[id] = p;
+    return p;
+  }
+  /** Resolves when no video plays (checked every 20 s): the stick is left to the player. */
+  function afterPlayback() {
+    return new Promise(function (resolve) { (function wait() { if (!Player.isOpen()) resolve(); else setTimeout(wait, 20000); })(); });
+  }
+  function joinSeen(pid) { return function (cur) { return { items: R.mergeSeen(cur && cur.items, local(pid).seen.items).items }; }; }
+  function joinItems(pid, key) { return function (cur) { return R.mergeItems(cur, local(pid)[key]); }; }
+
+  // ---------- what the profile watched ----------
+  var rememberTimer = null;
+  /** Keeps what the profile watched, with the titles' names, so it still counts after the files leave the stick.
+   *  Called when the home has the fresh progress; it waits a while and never runs while a video plays. */
+  function remember(pid, progress, delayMs) {
+    clearTimeout(rememberTimer);
+    rememberTimer = setTimeout(function () {
+      if (Player.isOpen()) return remember(pid, progress, 60000);
+      rememberNow(pid, progress);
+    }, delayMs === undefined ? 20000 : delayMs);
+  }
+  function rememberNow(pid, progress) {
+    var L = local(pid), fresh = R.history(progress, Data.lib(), metaOf), m = R.mergeSeen(L.seen.items, fresh);
+    L.seen = { items: m.items };
+    if (!m.changed) return Promise.resolve(false);
+    return put(pid, 'seen', joinSeen(pid)).then(function () { return true; });
+  }
+
+  // ---------- network ----------
+  function cancelled() { var e = new Error('cancelled'); e.code = 'HH_CANCELLED'; return e; }
+  /** The TMDB key from the stick (read again after 5 minutes, so a new file counts soon). Resolves the key, null when
+   *  there is no key file, or false when the stick did not answer. */
+  function key() {
+    var dev = Data.lsGet('hh.tmdbKey', '');   // tests and demos without a stick
+    if (dev) return Promise.resolve(dev);
+    if (!hasShare()) return Promise.resolve(null);
+    if (keyCache !== null && Date.now() - keyReadAt < 5 * 60000) return Promise.resolve(keyCache || null);
+    if (keyReading) return keyReading;   // already being read (several calls at once wait for the same read)
+    var p = keyReading = Luna.svc('shareRead', { cfg: Data.settings.share, path: KEY_FILE, encoding: 'utf8' }, 20000).then(function (r) {
+      keyCache = String(r.text || '').replace(/^﻿/, '').replace(/\s+/g, ''); keyReadAt = Date.now(); return keyCache || null;
+    }, function (e) {
+      if (/NOT_FOUND|ENOENT|no such|not exist|550/i.test((e.code || '') + ' ' + e.message)) { keyCache = ''; keyReadAt = Date.now(); return null; }   // no key file
+      log('warn', 'recommendations: tmdb-key.txt not readable now (' + e.message + ')');
+      return keyCache || false;   // the stick did not answer: the key read before, or "try later" (not "no key")
+    });
+    function done() { if (keyReading === p) keyReading = null; }
+    p.then(done, done);
+    return p;
+  }
+  function tmdb(k, path, query) { return Luna.svc('tmdb', { key: k, path: path, query: query || {} }, 30000).then(function (r) { return r.data; }); }
+  function anilist(id, q) { return Luna.svc('anilist', { id: id, query: q || 'recs' }, 30000).then(function (r) { return r.media; }); }
+  /** Runs fn over items, `n` at a time, stopping when a video starts or the work was called off. */
+  function each(items, n, fn, g) {
+    var i = 0;
+    function worker() {
+      if (i >= items.length) return Promise.resolve();
+      if (g !== gen || Player.isOpen()) return Promise.reject(cancelled());
+      var x = items[i++];
+      return Promise.resolve(fn(x)).then(worker);
+    }
+    var ws = []; for (var j = 0; j < Math.min(n, items.length); j++) ws.push(worker());
+    return Promise.all(ws);
+  }
+
+  // ---------- working the page out ----------
+  /**
+   * Works out the suggestions for a profile (progress: its records). Resolves the new cache, or rejects when called off.
+   * cache: {at, basis, lang, items: [suggestion], rows, problems: {noKey, badKey, offline, noHistory}}
+   */
+  var pending = null;
+  function compute(pid, progress, onStage) {
+    if (pending && pending.pid === pid && busyFor === pid) return pending.p;   // the page opened again while it is being worked out
+    var p = computeNow(pid, progress, onStage);
+    pending = { pid: pid, p: p };
+    var done = function () { if (pending && pending.p === p) pending = null; };
+    p.then(done, done);
+    return p;
+  }
+  function computeNow(pid, progress, onStage) {
+    var g = ++gen, now = Date.now(), problems = {}, failures = 0;
+    busyFor = pid;
+    return Promise.all([load(pid), key()]).then(function (r) {
+      var L = r[0], k = r[1];
+      var m = R.mergeSeen(L.seen.items, R.history(progress, Data.lib(), metaOf)); L.seen = { items: m.items };
+      var seenChanged = m.changed, seeds = R.seeds(L.seen.items, now);
+      if (k === false) problems.keyUnread = true; else if (!k) problems.noKey = true;
+      if (!seeds.length) { problems.noHistory = true; return finish(L, [], seeds, seenChanged); }
+      if (onStage) onStage('seeds');
+      var badKey = false;
+      function noteFail(e) { if (e && e.code === 'HH_TMDB_KEY') badKey = problems.badKey = true; else failures++; log('warn', 'recommendations: ' + e.message); }
+      // 1. the TMDB id of each watched title that has none yet (kept on the stick: asked once)
+      var need = k ? seeds.filter(function (s) { return s.src === 'tmdb' && R.needsTmdbLookup(s.entry, now); }) : [];
+      return each(need, 3, function (s) {
+        if (badKey || failures >= 4) return null;
+        var e = s.entry, type = e.kind === 'movie' ? 'movie' : 'tv';
+        var ask = e.imdbId ? tmdb(k, '/find/' + e.imdbId, { external_source: 'imdb_id', language: NAMES_LANG })
+          : tmdb(k, '/search/' + type, type === 'movie' ? { query: e.name, year: e.year || '', language: NAMES_LANG } : { query: e.name, first_air_date_year: e.year || '', language: NAMES_LANG });
+        return ask.then(function (ans) {
+          var found = R.pickTmdb(ans, type, e.year);
+          if (!found && e.imdbId) return tmdb(k, '/search/' + type, { query: e.name, language: NAMES_LANG }).then(function (a2) { return R.pickTmdb(a2, type, e.year); });
+          return found;
+        }).then(function (found) {
+          e.tmdb = found ? { type: found.type, id: found.id, genres: found.genres } : { none: true, at: now }; seenChanged = true;
+        }, noteFail);
+      }, g).then(function () {
+        // 2. what is like each of them
+        if (onStage) onStage('recs');
+        var results = [];
+        return each(seeds, 3, function (s) {
+          if (failures >= 4) return null;
+          if (s.src === 'anilist') {
+            return anilist(s.entry.anilistId, 'recs').then(function (media) {
+              if (!media) return;
+              var items = ((media.recommendations && media.recommendations.nodes) || []).filter(function (n) { return n && n.rating > 0; })
+                .map(function (n) { return R.fromAnilist(n.mediaRecommendation); }).filter(Boolean);
+              results.push({ seed: s, genres: R.genreKeys(null, media.genres), items: items });
+            }, noteFail);
+          }
+          var t = s.entry.tmdb; if (!k || badKey || !t || t.none) return null;
+          return tmdb(k, '/' + t.type + '/' + t.id + '/recommendations', { language: NAMES_LANG, page: 1 }).then(function (ans) {
+            var items = ((ans && ans.results) || []).map(function (x) { return R.fromTmdb(x, t.type); }).filter(Boolean);
+            results.push({ seed: s, genres: t.genres || [], items: items });
+          }, noteFail);
+        }, g).then(function () {
+          if (failures && !results.length) problems.offline = true;
+          // the same order whatever answered first
+          results.sort(function (a, b) { return seeds.indexOf(a.seed) - seeds.indexOf(b.seed); });
+          if (!results.length && L.cache && L.cache.items && L.cache.items.length) {   // nothing new: the last result stays
+            var keep = {}; for (var f in L.cache) keep[f] = L.cache[f]; keep.problems = problems; saveSeen(); return keep;
+          }
+          return finish(L, results, seeds, seenChanged);
+        });
+      });
+      function saveSeen() { return seenChanged ? put(pid, 'seen', joinSeen(pid)) : Promise.resolve(); }
+      function finish(L2, results, sd, changed) {
+        seenChanged = changed;
+        var ex = R.excluder({ lib: Data.lib(), metaOf: metaOf, seen: L2.seen.items, list: L2.list, nope: L2.nope });
+        var ranked = R.rank(results, ex), cache = { at: now, basis: R.basis(sd), lang: window.LANG, names: 'en', items: ranked.map(R.slim), rows: R.rows(ranked, sd), problems: problems };
+        if (problems.noKey || problems.badKey || problems.offline || problems.keyUnread) cache.at = now - R.STALE_MS + 30 * 60000;   // asked again in half an hour, not a day
+        L2.cache = cache; saveLocal(pid); saveCache(pid);
+        saveSeen(); if (results.length) put(pid, 'cache', function () { return cache; });   // in the background: the page shows at once
+        return cache;
+      }
+    }).then(function (c) { if (busyFor === pid) busyFor = null; return c; }, function (e) { if (busyFor === pid) busyFor = null; throw e; });
+  }
+  /** The kept result, and whether it should be worked out again (a day old, something new watched, another language). */
+  function cached(pid, progress) {
+    var L = local(pid), c = L.cache;
+    if (!c) return { cache: null, stale: true };
+    var seen = R.mergeSeen(L.seen.items, R.history(progress, Data.lib(), metaOf)).items;
+    return { cache: c, stale: R.stale(c, R.seeds(seen, Date.now()), Date.now()) || c.lang !== window.LANG || c.names !== 'en' };
+  }
+  /** Suggestions of the kept result still to show: not on the stick now, not in the list, not turned down. */
+  /** The rule for what is never suggested to the profile: on the stick, watched, in the list, turned down. */
+  function excluder(pid) { var L = local(pid); return R.excluder({ lib: Data.lib(), metaOf: metaOf, seen: L.seen.items, list: L.list, nope: L.nope }); }
+  function visible(pid, cache) {
+    var ex = excluder(pid);
+    var items = {}, order = [];
+    ((cache && cache.items) || []).forEach(function (c) { if (!ex(c)) { items[c.id] = c; order.push(c.id); known[c.id] = c; } });
+    var rows = ((cache && cache.rows) || []).map(function (r) {
+      var o = {}; for (var f in r) o[f] = r[f]; o.ids = r.ids.filter(function (id) { return items[id]; }); return o;
+    }).filter(function (r) { return r.ids.length; });
+    return { items: items, order: order, rows: rows };
+  }
+
+  // ---------- "Lista mea" and "Nu mă interesează" ----------
+  function listOf(pid) { return R.listItems(local(pid).list); }
+  function inList(pid, id) { var it = local(pid).list.items[id]; return !!(it && !it.removed); }
+  function addToList(pid, c, from) {
+    var L = local(pid), now = Date.now(); known[c.id] = c;
+    L.list = R.listAdd(L.list, c, from, now);
+    return put(pid, 'list', joinItems(pid, 'list'));
+  }
+  function removeFromList(pid, id, why) {
+    var L = local(pid); L.list = R.listRemove(L.list, id, why || 'user', Date.now());
+    return put(pid, 'list', joinItems(pid, 'list'));
+  }
+  function nope(pid, c) {
+    var L = local(pid); L.nope = R.nopeAdd(L.nope, c, Date.now());
+    if (inList(pid, c.id)) removeFromList(pid, c.id, 'nope');
+    return put(pid, 'nope', joinItems(pid, 'nope'));
+  }
+  /** Titles kept in the list before 0.3.14 have the names TMDB gave in Romanian then: each gets its English name and
+   *  cover once (a short TMDB call per title, only when "Lista mea" is opened; a video starting stops it). Resolves
+   *  true when the list changed. */
+  function englishNames(pid) {
+    var todo = listOf(pid).filter(function (x) { return x.c.src !== 'anilist' && x.c.tmdbId && x.c.type && x.c.names !== 'en'; }).slice(0, 25);
+    if (!todo.length) return Promise.resolve(false);
+    return key().then(function (k) {
+      if (!k) return false;
+      var L = local(pid), changed = false, fails = 0, i = 0;
+      function next() {
+        if (i >= todo.length || fails >= 2 || Player.isOpen()) return Promise.resolve();
+        var x = todo[i++];
+        return tmdb(k, '/' + x.c.type + '/' + x.c.tmdbId, { language: NAMES_LANG }).then(function (d) {
+          var en = R.fromTmdb(d, x.c.type); if (!en) return;
+          L.list = R.listRefresh(L.list, x.c.id, { name: en.name, original: en.original, poster: en.poster, backdrop: en.backdrop, names: 'en' });
+          var now = L.list.items[x.c.id]; if (now && now.c && known[x.c.id]) known[x.c.id] = now.c;
+          changed = true;
+        }, function (e) { fails++; log('warn', 'recommendations: English name of ' + x.c.id + ' not read (' + e.message + ')'); }).then(next);
+      }
+      return next().then(function () { if (!changed) return false; return put(pid, 'list', joinItems(pid, 'list')).then(function () { return true; }, function () { return true; }); });
+    }, function () { return false; });
+  }
+  /** Titles of the list that are on the stick now leave it; answers their names (for "A apărut pe stick"). */
+  function arrived(pid) {
+    var L = local(pid), got = R.arrived(L.list, Data.lib(), metaOf);
+    got.forEach(function (x) { removeFromList(pid, x.c.id, 'arrived'); });
+    return got.map(function (x) { return x.c.name; });
+  }
+
+  // ---------- a suggestion's own page ----------
+  /** Cast, seasons, similar titles… of one suggestion (asked once per app session; a video starting does not stop it). */
+  function detailsOf(c) {
+    if (details[c.id]) return details[c.id];
+    var p;
+    if (c.src === 'anilist') p = anilist(c.anilistId, 'details').then(function (m) { return R.anilistDetails(m); });
+    else p = key().then(function (k) {
+      if (!k) { var e = new Error('no TMDB key'); e.code = 'HH_TMDB_KEY'; throw e; }
+      var extra = (c.type === 'movie' ? 'credits,recommendations' : 'aggregate_credits,recommendations') + ',watch/providers,videos' + (window.LANG === 'en' ? '' : ',translations');
+      return tmdb(k, '/' + c.type + '/' + c.tmdbId, { language: NAMES_LANG, append_to_response: extra, include_video_language: VIDEO_LANGS }).then(function (d) {
+        var full = R.tmdbDetails(d, c.type, window.LANG);   // English names; the text in the TV's language when TMDB has it
+        if (full && window.HH.discover) { full.where = HH.discover.where(d['watch/providers'], window.Disc ? Disc.providerIds() : null); full.whereAsked = true; }
+        return full;
+      });
+    });
+    details[c.id] = p.then(function (d) { if (d) { known[c.id] = known[c.id] || c; (d.similar || []).forEach(function (s) { if (!known[s.id]) known[s.id] = s; }); } return d; },
+      function (e) { delete details[c.id]; throw e; });
+    return details[c.id];
+  }
+  /** The trailer of a title on the stick (a YouTube id, or null), asked when its page opens, once per app session:
+   *  AniList's for an anime it knows, else TMDB's (the title found by its IMDb id, or by name and year). Never throws.
+   *  alive(): false once a video starts or the page is left; no further request is made then, and nothing is kept. */
+  var VIDEO_LANGS = 'ro,en,null,ja,ko,es,fr,de,it,zh';   // TMDB gives only the asked language's videos without this
+  var stickTrailers = {};
+  function stickTrailer(t, m, alive) {
+    if (!t || !t.key) return Promise.resolve(null);
+    if (stickTrailers[t.key]) return stickTrailers[t.key];
+    var type = t.kind === 'movie' ? 'movie' : 'tv', name = (m && m.name) || t.title, year = (m && m.year) || t.year || null;
+    function still() { if (alive && !alive()) { var e = new Error('called off'); e.code = 'HH_CANCELLED'; throw e; } }
+    var ani = m && m.source === 'anilist' && +m.sourceId > 0 ? anilist(+m.sourceId, 'trailer').then(function (media) { return R.anilistTrailer(media); }, function () { return null; }) : Promise.resolve(null);
+    var p = ani.then(function (found) {
+      if (found) return found;
+      still();
+      return key().then(function (k) {
+        if (k === false) throw new Error('tmdb-key.txt not readable now');   // the stick did not answer: asked again next time
+        if (!k) return null;
+        function ask(path, q) { still(); return tmdb(k, path, q); }   // each request only while the page is still open
+        function search() { return ask('/search/' + type, type === 'movie' ? { query: name, year: year || '', language: NAMES_LANG } : { query: name, first_air_date_year: year || '', language: NAMES_LANG }); }
+        var first = m && m.imdbId ? ask('/find/' + m.imdbId, { external_source: 'imdb_id', language: NAMES_LANG }) : search();
+        return first.then(function (ans) {
+          var hit = R.pickTmdb(ans, type, year);
+          return hit || !(m && m.imdbId) ? hit : search().then(function (a2) { return R.pickTmdb(a2, type, year); });   // TMDB may not know the IMDb id
+        }).then(function (hit) {
+          if (!hit) return null;
+          return ask('/' + hit.type + '/' + hit.id + '/videos', { language: NAMES_LANG, include_video_language: VIDEO_LANGS }).then(function (v) { return R.pickTrailer(v && v.results); });
+        });
+      });
+    }).then(null, function (e) {
+      delete stickTrailers[t.key];   // not kept: asked again when the page is opened next
+      if (!e || e.code !== 'HH_CANCELLED') log('warn', 'trailer of ' + t.title + ': ' + (e && e.message));
+      return null;
+    });
+    stickTrailers[t.key] = p;
+    return p;
+  }
+  /** A suggestion by id: from the page, the list or a page opened before. */
+  function find(pid, id) {
+    if (known[id]) return known[id];
+    var it = local(pid).list.items[id]; if (it && it.c) return (known[id] = it.c);
+    var c = ((local(pid).cache || {}).items || []).filter(function (x) { return x.id === id; })[0];
+    return c ? (known[id] = c) : null;
+  }
+
+  /** One TMDB call with the household's key ("Descoperă"). Rejects HH_NO_KEY (no key file), HH_KEY_UNREAD (the stick did
+   *  not answer) or HH_TMDB_KEY (TMDB refused the key). */
+  function tmdbGet(path, query) {
+    return key().then(function (k) {
+      if (!k) { var e = new Error(k === false ? 'the TMDB key could not be read now' : 'no TMDB key'); e.code = k === false ? 'HH_KEY_UNREAD' : 'HH_NO_KEY'; throw e; }
+      return tmdb(k, path, query);
+    });
+  }
+  /** A function telling whether a title is on the stick (the library's title, or null); the index is built once. */
+  function stickCheck() { var lib = Data.lib(), idx = R.stickIndex(lib, metaOf); return function (c) { return R.onStick(c, lib, metaOf, idx); }; }
+
+  window.Recs = {
+    load: load, remember: remember, rememberNow: rememberNow, compute: compute, cached: cached, visible: visible,
+    cancel: function () { gen++; busyFor = null; },
+    list: listOf, inList: inList, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived, englishNames: englishNames,
+    details: detailsOf, find: find, local: local, excluder: excluder, stickTrailer: stickTrailer,
+    tmdbGet: tmdbGet, stickCheck: stickCheck, know: function (c) { if (c && c.id) known[c.id] = c; }
+  };
+})();
+
+// ===== webos/app/js/discover.js
+/* "Descoperă": TMDB's lists of what is new on the streaming services in Romania, in cinemas, coming soon… (core/discover.js
+ * says what to ask and makes the rows). Not personal: the answers are kept on this TV for 12 hours, for every profile
+ * (older ones are still shown when TMDB cannot be reached). Nothing is asked when the app starts or while a video plays;
+ * a category is asked for only when it is opened. */
+(function () {
+  'use strict';
+  var D = window.HH.discover;
+  var TTL = 12 * 3600e3, PROVIDERS_TTL = 7 * 864e5, KEEP_MS = 30 * 864e5, LS = 'hh.disc';
+  var GENRE_KEEP_MS = 2 * 864e5, GENRE_MAX = 120;   // answers for a genre: only in memory (the genre is not kept either), not too many
+  var kept = null, gen = 0, pending = null, genreKey = null;   // the genre chosen: until the app is closed
+  var pages = {};   // "Încarcă mai multe": {chip#genre: {row name: pages}}, until the app is closed (like the genre)
+  function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
+  function lang() { return 'en-US'; }   // titles keep their English names; a title's page has the text in the TV's language
+  function ui() { return window.LANG === 'en' ? 'en' : 'ro'; }   // the English text of the cards is kept only for an English TV
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  /** The answers kept on this TV: {lang, ans: {call id: {at, v}}, prov: {at, list}} (another language starts afresh). */
+  function store() {
+    if (!kept) { kept = Data.lsGet(LS, null); if (!kept || kept.lang !== lang() || kept.ui !== ui() || !kept.ans) kept = fresh0(); }
+    return kept;
+  }
+  function fresh0() { return { lang: lang(), ui: ui(), ans: {}, prov: null }; }
+  /** Writes the answers down; prune: also drops those not asked again for a month (only after TMDB answered, so that
+   *  without internet the old ones are still there to show). The answers for a genre stay in memory only: the TV's
+   *  storage is small and shared with the library and the progress, and the genre itself is forgotten at closing. */
+  function save(prune) {
+    var s = store(), now = Date.now(), out = { lang: s.lang, ui: s.ui, prov: s.prov, ans: {} };
+    if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > (id.indexOf('#') > 0 || paged(id) ? GENRE_KEEP_MS : KEEP_MS)) delete s.ans[id]; });
+    var shown = {};   // the further pages of the genre chosen now are not dropped: the grids showing them would shrink
+    Object.keys(pages).forEach(function (k) {
+      var chip = k.split('#')[0]; if (k !== chip + '#' + (genreKey || '')) return;
+      D.plan(chip, ctx(chip)).forEach(function (r) { if (paged(r.id)) shown[r.id] = true; });
+    });
+    Object.keys(s.ans).filter(function (id) { return (id.indexOf('#') > 0 || paged(id)) && !shown[id]; }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
+      .slice(GENRE_MAX).forEach(function (id) { delete s.ans[id]; });
+    Object.keys(s.ans).forEach(function (id) { if (id.indexOf('#') < 0 && !paged(id)) out.ans[id] = s.ans[id]; });   // further pages: in memory only too
+    Data.lsSet(LS, out);
+  }
+  function troubled(p) { return !!(p.noKey || p.badKey || p.keyUnread || p.offline); }
+  function fresh(a) { return !!a && Date.now() - a.at < TTL; }
+  function providerIds() { var s = store(); return D.providerIds(s.prov && s.prov.list); }
+  function ctx(chip) { return { today: today(), lang: lang(), ids: providerIds(), genre: genreKey, more: chip ? pages[chip + '#' + (genreKey || '')] || null : null }; }
+  function paged(id) { return id.indexOf('~p') > 0; }
+  function cancelled() { var e = new Error('cancelled'); e.code = 'HH_CANCELLED'; return e; }
+
+  /** The page of a category (for the genre chosen) from answers kept before: {rows, items, stale}, or null when an answer
+   *  is missing. c: the context the page was asked with (default: now's). */
+  function cached(chip, c) {
+    c = c || ctx(chip); var s = store(), res = {}, stale = false, calls = D.plan(chip, c);
+    for (var i = 0; i < calls.length; i++) { var a = s.ans[calls[i].id]; if (!a) return null; if (!fresh(a)) stale = true; res[calls[i].id] = a.v; }
+    D.followUps(chip, res, c).forEach(function (f) { var a = s.ans[f.id]; if (a) { res[f.id] = a.v; if (!fresh(a)) stale = true; } else stale = true; });
+    var out = D.rows(chip, res, c); out.stale = stale; return out;
+  }
+  /** TMDB's provider list for Romania, once a week (a service renamed on TMDB keeps its chip working). */
+  function providers(g) {
+    var s = store();
+    if (s.prov && Date.now() - s.prov.at < PROVIDERS_TTL) return Promise.resolve();
+    return Recs.tmdbGet('/watch/providers/movie', { watch_region: D.REGION, language: lang() }).then(function (d) {
+      if (g !== gen) return;
+      s.prov = { at: Date.now(), list: D.keepProviders(d && d.results) };
+    }, function (e) {
+      if (s.prov) s.prov.at = Date.now() - PROVIDERS_TTL + 3600e3;   // the list known before, asked again in an hour
+      log('warn', 'discover: provider list not read (' + e.message + ')');
+    });
+  }
+  /** Asks the calls not answered lately, three at a time; stops when a video starts or another category is opened, and
+   *  after a key problem or two calls that did not get through (no internet: no point waiting for every call). */
+  function ask(calls, g, problems) {
+    var s = store(), i = 0, ids = providerIds(), en = ui() === 'en';
+    function worker() {
+      if (i >= calls.length || problems.noKey || problems.badKey || problems.keyUnread || problems.fails >= 2) return Promise.resolve();
+      if (g !== gen || Player.isOpen()) return Promise.reject(cancelled());
+      var r = calls[i++];
+      return Recs.tmdbGet(r.path, r.query).then(function (data) {
+        var v = r.details ? D.parseDetails(data, ids) : D.parse(r, data);
+        if (!en && !r.details) v.forEach(function (x) { delete x.c.overview; });   // a Romanian TV shows the text from the title's own page
+        s.ans[r.id] = { at: Date.now(), v: v };
+      }, function (e) {
+        if (e.code === 'HH_TMDB_KEY') problems.badKey = true; else if (e.code === 'HH_NO_KEY') problems.noKey = true;
+        else if (e.code === 'HH_KEY_UNREAD') problems.keyUnread = true;
+        else { problems.offline = true; problems.fails = (problems.fails || 0) + 1; log('warn', 'discover: ' + r.id + ' ' + e.message); }
+      }).then(worker);
+    }
+    var ws = []; for (var j = 0; j < Math.min(3, calls.length); j++) ws.push(worker());
+    return Promise.all(ws);
+  }
+  /** Asks TMDB what a category is missing (or kept for more than 12 hours) and resolves its page:
+   *  {rows, items, problems: {noKey, badKey, keyUnread, offline}}. Rejects HH_CANCELLED when called off. */
+  function load(chip) {
+    var c = ctx(chip), what = chip + '#' + (c.genre || '') + '#' + JSON.stringify(c.more || {});
+    if (pending && pending.what === what && pending.g === gen) return pending.p;   // the same category opened again while it loads
+    var g = ++gen, problems = {}, s = store();
+    var p = providers(g).then(function () {
+      var genreAsked = c.genre, moreAsked = c.more; c = ctx(); c.genre = genreAsked; c.more = moreAsked;   // the provider list may be new; the genre and pages stay those asked for
+      return ask(D.plan(chip, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems).then(function () {
+        var res = {}; D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
+        return ask(D.followUps(chip, res, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems);
+      });
+    }).then(function () {
+      save(!troubled(problems));
+      if (g !== gen) throw cancelled();   // another category or genre was asked for meanwhile
+      var out = cached(chip, c) || partial(chip, c); out.problems = problems; return out;
+    }, function (e) { save(false); throw e; });
+    pending = { what: what, g: g, p: p };
+    var done = function () { if (pending && pending.p === p) pending = null; };
+    p.then(done, done);
+    return p;
+  }
+  /** What could be answered (some calls failed): the rows of those that came. */
+  function partial(chip, c) {
+    var s = store(), res = {};
+    D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
+    D.followUps(chip, res, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
+    return D.rows(chip, res, c);
+  }
+
+  window.Disc = {
+    cached: cached, load: load, providerIds: providerIds,
+    cancel: function () { gen++; },
+    /** Drops the answers kept (every category is asked again when opened). */
+    forget: function () { gen++; kept = fresh0(); save(false); },
+    chip: function () { var k = Data.lsGet('hh.disc.chip', 'new'); return D.CHIPS.indexOf(k) >= 0 ? k : 'new'; },
+    /** The genre the pages keep to (null: all); another one stops what was being asked. */
+    genre: function () { return genreKey; },
+    setGenre: function (k) { k = D.genre(k) ? k : null; if (k !== genreKey) { genreKey = k; gen++; } },
+    setChip: function (k) { if (D.CHIPS.indexOf(k) >= 0) Data.lsSet('hh.disc.chip', k); },
+    /** How many pages of a row are shown (1 at first). */
+    pagesOf: function (chip, row) { var m = pages[chip + '#' + (genreKey || '')]; return (m && m[row]) || 1; },
+    /** "Încarcă mai multe": one more page of a row's lists; resolves the category's page like load(). false: none left to ask. */
+    more: function (chip, row) {
+      var k = chip + '#' + (genreKey || ''), m = pages[k] = pages[k] || {}, n = (m[row] || 1) + 1;
+      if (!D.ROW_CALLS[row] || n > D.MAX_PAGES) return false;
+      m[row] = n;
+      function back() { if (m[row] === n) m[row] = n - 1; }   // not answered (no internet, called off): that page is not counted
+      return load(chip).then(function (out) { if (troubled(out.problems || {})) back(); return out; }, function (e) { back(); throw e; });
+    }
+  };
+})();
+
+// ===== tools/ios-js/after.js
+/* What the iOS screens (SwiftUI) ask of the TV's code: one call per screen action, plain data back. The texts are
+ * made here from the TV's own strings and rules (webos/app/js/ui.js recMeta, whyChips, srcLine, subText, whereBox), as
+ * plain text, so the iPhone says exactly what the TV says. */
+var IOS = (function () {
+  'use strict';
+  var R = HH.recs, D = HH.discover, cancelled = {};
+  function T() { return window.T; }
+  function L() { return window.LANG; }
+  function esc(s) { return s; }   // the TV's helpers escape HTML; the iPhone draws plain text
+  function genreText(keys, n) { return (keys || []).map(function (k) { return R.genreLabel(k, L()); }).filter(Boolean).slice(0, n || 2); }
+  function voteText(v) { return L() === 'en' ? v.toFixed(1) : v.toFixed(1).replace('.', ','); }
+  function runtimeText(m) { if (!m) return ''; var h = Math.floor(m / 60); return h ? h + 'h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + 'm' : m + ' ' + T().minutesShort; }
+  /** recMeta as parts: {match, years, vote: {text, src}, rest: [...]}. */
+  function meta(c, d, noPct, nGenres) {
+    var x = d || c, years = x.year ? String(x.year) : '', rest = [];
+    if (x.year && x.type !== 'movie' && (x.running || (x.endYear && x.endYear > x.year))) years = x.year + '–' + (x.running ? (L() === 'en' ? 'present' : 'prezent') : x.endYear);
+    ((d && d.genreNames && d.genreNames.length ? d.genreNames : genreText((d && d.genres) || c.genres, 3))).slice(0, nGenres || 3).forEach(function (g) { rest.push(g); });
+    if (d && x.type === 'movie' && d.runtime) rest.push(runtimeText(d.runtime));
+    if (d && x.type !== 'movie' && d.seasonCount) rest.push(d.seasonCount === 1 ? T().seasonOne : T().seasonsN.replace('{n}', d.seasonCount));
+    if (d && x.type === 'anime' && d.episodes) rest.push(d.episodes + T().episodesN);
+    if (d && x.type !== 'movie' && (d.ended || d.running)) rest.push(d.ended ? T().endedL : T().runningL);
+    return { match: c.pct && !noPct ? T().matchPct.replace('{n}', c.pct) : null, years: years || null,
+      vote: typeof x.vote === 'number' && x.vote > 0 ? { text: voteText(x.vote), src: c.src === 'anilist' ? 'AniList' : 'TMDB' } : null, rest: rest };
+  }
+  function why(c) {
+    var out = [];
+    if (c.because && c.because[0]) out.push({ text: T().becauseYouWatched.replace('{name}', c.because[0]), main: true });
+    if (c.because && c.because[1]) out.push({ text: T().alsoWatched.replace('{name}', c.because[1]) });
+    var g = genreText(c.shared, 2); if (g.length) out.push({ text: T().likeYourTaste.replace('{genres}', g.join(', ')) });
+    return out;
+  }
+  function blurb(c, d) { return d ? d.overview || c.overview || '' : L() === 'en' || c.src === 'anilist' ? c.overview || '' : ''; }
+  function recSub(c) { return genreText(c.shared && c.shared.length ? c.shared : c.genres, 2).join(' • ') || String(c.year || ''); }
+  function fromText(f) {
+    if (!f) return '';
+    if (typeof f === 'string') return f;
+    return f.t === 'because' ? T().becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T().likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T().fromDiscover.replace('{name}', f.name) : '';
+  }
+  function whenAdded(at) {
+    var d = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+    return d <= 0 ? T().addedToday : d === 1 ? T().addedYesterday : T().addedDaysAgo.replace('{n}', d);
+  }
+  function provName(k) { return k === 'cin' ? T().dcCinema : (D.provider(k) || {}).name || ''; }
+  function provFull(k) { var r = D.regionOf(k); return provName(k) + (r !== D.REGION && T()['dcIn_' + r] ? ' (' + T()['dcIn_' + r] + ')' : ''); }
+  function provColor(k) { var p = D.provider(k); return p ? p.color : null; }
+  /** "Unde îl vezi" lines: [{label, items: [{name, color}]}] and the next or latest episode. */
+  function where(d) {
+    if (!d) return [];
+    var parts = [], w = d.where, now = Date.now();
+    function items(list) { return list.map(function (x) { var p = x.key && D.provider(x.key), there = x.region && T()['dcIn_' + x.region] ? ' (' + T()['dcIn_' + x.region] + ')' : ''; return { name: x.name + there, color: p ? p.color : '#9aa3b5' }; }); }
+    if (w && w.sub.length) parts.push({ label: T().whereSub, items: items(w.sub) });
+    if (w && w.free && w.free.length) parts.push({ label: T().whereFree, items: items(w.free) });
+    if (w && w.buy.length) parts.push({ label: T().whereBuy, items: items(w.buy) });
+    if (!w && d.whereAsked) parts.push({ label: '', text: T().whereNone });
+    var last = d.lastEp, lastAt = last ? Date.parse(last.date) : NaN;
+    if (d.nextEp && d.nextEp.s && d.nextEp.e) parts.push({ label: T().nextEpisode, text: T().nextEpisodeText.replace('{s}', d.nextEp.s).replace('{e}', d.nextEp.e).replace('{date}', D.dayMonth(d.nextEp.date, L(), true)) });
+    else if (last && last.s && lastAt <= now && now - lastAt < 45 * 864e5) parts.push({ label: T().season + ' ' + last.s, text: T().lastEpisodeText.replace('{date}', D.dayMonth(last.date, L(), true)) });
+    return parts;
+  }
+  function crew(d) {
+    var lines = [];
+    if (!d) return lines;
+    if (d.directors && d.directors.length) lines.push({ label: T().director, text: d.directors.join(', ') });
+    if (d.creators && d.creators.length) lines.push({ label: T().createdBy, text: d.creators.join(', ') });
+    if (d.studios && d.studios.length) lines.push({ label: T().studio, text: d.studios.join(', ') });
+    if (d.cast && d.cast.length) lines.push({ label: T().starring, text: d.cast.join(', ') });
+    if (d.collection) lines.push({ label: T().partOf, text: d.collection });
+    return lines;
+  }
+  function seasons(d) {
+    return ((d && d.seasons) || []).map(function (s) {
+      return { title: T().season + ' ' + s.n, text: [s.year, s.eps + ' ' + T().epsShort, s.vote ? '★ ' + voteText(s.vote) : ''].filter(Boolean).join(' • ') };
+    });
+  }
+  // ---------- Descoperă texts ----------
+  function genreName(g) { return g.name[L() === 'en' ? 1 : 0]; }
+  function rowName(r) { var g = D.genre(Disc.genre()); return (T()['dcRow_' + r.name] || '').replace('{p}', r.p ? provFull(r.p) : '') + (g ? ' · ' + genreName(g) : ''); }
+  function srcLine(c, d, onStick) {
+    if (onStick) return { text: T().dcSrc_stick, stick: true };
+    var s = c.dsrc || {}, p = s.p ? (s.here ? provName(s.p) : provFull(s.p)) : '', date = s.date ? D.dayMonth(s.date, L(), true) : '', text = '', soon = false, last = d && d.lastEp;
+    if (s.t === 'newOn') {
+      text = T().dcSrc_newOn.replace('{p}', p);
+      if (last && last.s && Date.parse(last.date) <= Date.now() && Date.now() - Date.parse(last.date) < 45 * 864e5) text += ' · ' + T().dcSeasonDate.replace('{s}', last.s).replace('{date}', D.dayMonth(last.date, L(), true));
+    } else if (s.t === 'on') text = T().dcSrc_on.replace('{p}', p);
+    else if (s.t === 'popular') text = T().dcSrc_popular;
+    else if (s.t === 'popularNow') text = T().dcSrc_popularNow;
+    else if (s.t === 'cinema') text = T().dcSrc_cinema;
+    else if (s.t === 'cinemaOn') { text = T().dcSrc_cinemaOn.replace('{date}', date); soon = true; }
+    else if (s.t === 'episodeOn') {
+      soon = true;
+      text = (s.e === 1 && s.s ? (p ? T().dcSrc_seasonOn : T().dcSrc_season) : (p ? T().dcSrc_episodeOn : T().dcSrc_episode)).replace('{s}', s.s).replace('{p}', p).replace('{date}', date);
+    } else if (s.t === 'top') text = T().dcSrc_top;
+    else if (s.t === 'gem') text = T().dcSrc_gem;
+    else if (s.t === 'premiere') text = T().dcSrc_premiere.replace('{date}', date);
+    return text ? { text: text, soon: soon, color: s.p ? provColor(s.p) : null } : null;
+  }
+  function discSub(c) {
+    var n = c.note;
+    if (n === 'newSeries') return T().dcNewSeries;
+    if (n === 'newEpisodes') return T().dcNewEpisodes;
+    if (n === 'film') return T().dcFilm + (c.year ? ' · ' + c.year : '');
+    if (n && n.s) return T().season + ' ' + n.s;
+    return genreText(c.genres, 2).join(' • ') || String(c.year || '');
+  }
+  function noteOf(p, has) { p = p || {}; return p.badKey ? T().recsBadKey : p.noKey ? T().dcNoKey : p.keyUnread ? T().dcKeyUnread : p.offline ? (has ? T().dcOfflineOld : T().dcOffline) : ''; }
+  function troubled(p) { return !!(p && (p.noKey || p.badKey || p.keyUnread || p.offline)); }
+
+  /** A suggestion with what the iPhone draws on its card and cover. */
+  function dress(pid, c, stick, disc) {
+    var o = {}; for (var k in c) o[k] = c[k];
+    var st = stick(c);
+    o.ui = { stickKey: st ? st.key : null, inList: Recs.inList(pid, c.id), sub: disc ? discSub(c) : recSub(c), meta: meta(c, null, !!disc, 2), why: disc ? [] : why(c),
+      blurb: blurb(c, null), src: disc ? srcLine(c, null, !!st) : null, prov: c.prov ? { name: provName(c.prov), color: provColor(c.prov) } : null,
+      date: c.date ? D.dayMonth(c.date, L()) : null };
+    return o;
+  }
+  // ---------- Pentru tine ----------
+  function forYouPage(pid, cache, refreshing) {
+    var stick = Recs.stickCheck(), p = (cache && cache.problems) || {};
+    if (!cache) return { loading: true };
+    var vis = Recs.visible(pid, cache), items = {};
+    Object.keys(vis.items).forEach(function (id) { items[id] = dress(pid, vis.items[id], stick, false); });
+    var note = p.badKey ? T().recsBadKey : p.keyUnread ? T().recsKeyUnread : p.offline ? (vis.rows.length ? T().recsOfflineOld : T().recsOffline) : p.noKey ? T().recsNoKey : '';
+    var rows = vis.rows.map(function (r) {
+      return { name: r.type === 'seed' ? T().becauseYouWatched.replace('{name}', r.name) : ({ movie: T().moviesForYou, show: T().showsForYou, anime: T().animeForYou })[r.kind], ids: r.ids };
+    });
+    var empty = !rows.length ? (p.noHistory ? T().recsNoHistory : note || T().recsNone) : null;
+    return { items: items, rows: rows, note: rows.length ? note || null : (note && p.noHistory ? note : null), empty: empty, refreshing: !!refreshing };
+  }
+  // ---------- Descoperă ----------
+  function discPage(pid, st) {
+    if (!st) return null;
+    var stick = Recs.stickCheck(), nope = Recs.local(pid).nope.items || {}, items = {}, rows = [];
+    (st.rows || []).forEach(function (r) {
+      var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length) return;
+      rows.push({ name: r.name, title: rowName(r), ids: ids, canAsk: !!D.ROW_CALLS[r.name], pages: Disc.pagesOf(Disc.chip(), r.name) });
+      ids.forEach(function (id) { if (!items[id]) { items[id] = dress(pid, st.items[id], stick, true); Recs.know(st.items[id]); } });
+    });
+    var g = D.genre(Disc.genre()), chip = Disc.chip();
+    var empty = !g ? T().dcEmpty : !g.tv && chip === 'series' ? T().genFilmsOnlyHere.replace('{g}', genreName(g)) : T().genEmpty.replace('{g}', genreName(g));
+    var note = noteOf(st.problems, rows.length > 0);
+    return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || empty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: D.MAX_PAGES };
+  }
+
+  return {
+    strings: function () { return { ro: RO, en: EN }; },
+    setLang: function (l) { __setLang(l); return true; },
+    arrived: function (pid) { return Recs.arrived(pid); },
+    remember: function (pid, progress) { Recs.remember(pid, progress); return true; },
+    cancel: function () { Recs.cancel(); Disc.cancel(); return true; },
+    listCount: function (pid) { return Recs.listCount(pid); },
+    forYouCached: function (pid, progress) { var st = Recs.cached(pid, progress); return { page: forYouPage(pid, st.cache, st.cache && st.stale), stale: st.stale }; },
+    forYouCompute: function (pid, progress) { return Recs.compute(pid, progress).then(function (c) { return forYouPage(pid, c, false); }); },
+    myList: function (pid) {
+      var stick = Recs.stickCheck();
+      return Recs.list(pid).map(function (x) {
+        Recs.find(pid, x.c.id);
+        var c = dress(pid, x.c, stick, false);
+        c.ui.added = whenAdded(x.at); c.ui.from = fromText(x.from); c.ui.meta = meta(x.c, null, true, 2);
+        return c;
+      });
+    },
+    myListRefresh: function (pid) { return Recs.load(pid).then(function () { return Recs.englishNames(pid); }).then(function () { return true; }, function () { return true; }); },
+    add: function (pid, c, from) { Recs.addToList(pid, c, from || null); return Recs.listCount(pid); },
+    remove: function (pid, id) { Recs.removeFromList(pid, id); return Recs.listCount(pid); },
+    nope: function (pid, c) { Recs.nope(pid, c); return Recs.listCount(pid); },
+    inList: function (pid, id) { return Recs.inList(pid, id); },
+    find: function (pid, id) { return Recs.find(pid, id); },
+    /** from: where an add from this page counts as made ({t: 'because'|'like'|'disc', name}). */
+    fromFor: function (c, parent, via) { return via ? { t: 'disc', name: via } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
+    /** "Mai multe": the details with every text the page shows; similar titles without the ones left out for the profile. */
+    details: function (pid, c) {
+      return Recs.details(c).then(function (d) {
+        var ex = Recs.excluder(pid), stick = Recs.stickCheck(), st = stick(c);
+        var sim = ((d && d.similar) || []).filter(function (s) { return !ex(s) && s.id !== c.id; }).map(function (s) { return dress(pid, s, stick, false); });
+        return { d: d, ui: { meta: meta(c, d, false, 3), metaNoPct: meta(c, d, true, 2), why: why(c), blurb: blurb(c, d), where: where(d), crew: crew(d), seasons: seasons(d),
+          trailer: (d && d.trailer) || null, stickKey: st ? st.key : null, name: (d && d.name) || c.name, src: c.dsrc ? srcLine(c, d, !!st) : null,
+          attrib: d && d.where ? T().whereAttrib : null }, similar: sim };
+      });
+    },
+    /** The trailer of a title on the stick; token: IOS.cancelToken(token) stops it between requests. */
+    stickTrailer: function (titleKey, token) {
+      var t = __lib.titles[titleKey]; if (!t) return null;
+      return Recs.stickTrailer(t, Meta.get(titleKey), function () { return !cancelled[token] && !Player.isOpen(); });
+    },
+    cancelToken: function (token) { cancelled[token] = true; return true; },
+    // Descoperă
+    discSetup: function () {
+      return { chips: D.CHIPS.map(function (k) { var p = D.provider(k); return { key: k, label: p && p.name ? p.name : T()['dc_' + k], color: p && k !== 'cin' ? p.color : null, sep: k === 'series' }; }),
+        genres: D.GENRES.map(function (x) { return { key: x.key, name: genreName(x), filmsOnly: !x.tv }; }),
+        chip: Disc.chip(), genre: Disc.genre(), genreLabel: Disc.genre() ? T().genOn.replace('{g}', genreName(D.genre(Disc.genre()))) : T().genAll };
+    },
+    discCached: function (pid, chip) { Disc.setChip(chip); return discPage(pid, Disc.cached(chip)); },
+    discLoad: function (pid, chip) { Disc.setChip(chip); return Disc.load(chip).then(function (st) { return discPage(pid, st); }); },
+    discMore: function (pid, chip, row) { var p = Disc.more(chip, row); return p ? p.then(function (st) { return discPage(pid, st); }) : false; },
+    setGenre: function (k) { Disc.setGenre(k || null); return Disc.genre(); },
+    dayMonth: function (iso, long) { return D.dayMonth(iso, L(), !!long); }
+  };
+})();

@@ -265,8 +265,9 @@ final class FuzzTests: XCTestCase {
     }
     func testProgressRulesWithAbsurdNumbers() {
         for (p, d) in [(Int64.max, Int64.max), (Int64.min, Int64.max), (Int64.max, 1), (-1, Int64.min), (0, 0)] { _ = ProgressRules.isWatched(p, d) }
-        let odd: [String: Record] = ["a": ["positionMs": 1e300, "hlc": "x"], "b": ["positionMs": "12"], "c": ["positionMs": Int64.min, "watched": "yes"],
-                                     "d": ["positionMs": 6000, "hlc": "001795300000000-0000-tv1"], "e": [:], "f": ["positionMs": Double.nan]]
+        let odd: [String: Record] = ["a": ["itemId": "a", "positionMs": 1e300, "hlc": "x"], "b": ["itemId": "b", "positionMs": "12"],
+                                     "c": ["itemId": "c", "positionMs": Int64.min, "watched": "yes"], "d": ["itemId": "d", "positionMs": 6000, "hlc": "001795300000000-0000-tv1"],
+                                     "e": [:], "f": ["itemId": "f", "positionMs": Double.nan], "g": ["positionMs": 6000]]   // "g": no item id, left out like on the TV
         XCTAssertEqual(ProgressSession.continueWatching(odd).count, 2)
         XCTAssertEqual(ProgressRules.resumePoint(["positionMs": 1e300]), Num.maxSafe)
         XCTAssertEqual(ProgressRules.resumePoint(["positionMs": -7]), 0)

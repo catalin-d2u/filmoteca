@@ -8,6 +8,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node --test core/test/*.test.js
+      - run: node tools/make-ios-js.js --check && node tools/dev/ios-js-check.js   # the TV pages the iOS app runs in JavaScriptCore
       - run: cd webos/service && npm ci --omit=dev || npm install --omit=dev
       - run: cd webos/service && node --test test/*.test.js        # DLNA part runs; SMB part skips without HH_SMB_PORT
       - run: npx -y node@12 webos/service/test/node12-smoke.js       # webOS 23 service runtime

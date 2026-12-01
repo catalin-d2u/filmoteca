@@ -1,0 +1,199 @@
+/* What the iOS screens (SwiftUI) ask of the TV's code: one call per screen action, plain data back. The texts are
+ * made here from the TV's own strings and rules (webos/app/js/ui.js recMeta, whyChips, srcLine, subText, whereBox), as
+ * plain text, so the iPhone says exactly what the TV says. */
+var IOS = (function () {
+  'use strict';
+  var R = HH.recs, D = HH.discover, cancelled = {};
+  function T() { return window.T; }
+  function L() { return window.LANG; }
+  function esc(s) { return s; }   // the TV's helpers escape HTML; the iPhone draws plain text
+  function genreText(keys, n) { return (keys || []).map(function (k) { return R.genreLabel(k, L()); }).filter(Boolean).slice(0, n || 2); }
+  function voteText(v) { return L() === 'en' ? v.toFixed(1) : v.toFixed(1).replace('.', ','); }
+  function runtimeText(m) { if (!m) return ''; var h = Math.floor(m / 60); return h ? h + 'h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + 'm' : m + ' ' + T().minutesShort; }
+  /** recMeta as parts: {match, years, vote: {text, src}, rest: [...]}. */
+  function meta(c, d, noPct, nGenres) {
+    var x = d || c, years = x.year ? String(x.year) : '', rest = [];
+    if (x.year && x.type !== 'movie' && (x.running || (x.endYear && x.endYear > x.year))) years = x.year + '–' + (x.running ? (L() === 'en' ? 'present' : 'prezent') : x.endYear);
+    ((d && d.genreNames && d.genreNames.length ? d.genreNames : genreText((d && d.genres) || c.genres, 3))).slice(0, nGenres || 3).forEach(function (g) { rest.push(g); });
+    if (d && x.type === 'movie' && d.runtime) rest.push(runtimeText(d.runtime));
+    if (d && x.type !== 'movie' && d.seasonCount) rest.push(d.seasonCount === 1 ? T().seasonOne : T().seasonsN.replace('{n}', d.seasonCount));
+    if (d && x.type === 'anime' && d.episodes) rest.push(d.episodes + T().episodesN);
+    if (d && x.type !== 'movie' && (d.ended || d.running)) rest.push(d.ended ? T().endedL : T().runningL);
+    return { match: c.pct && !noPct ? T().matchPct.replace('{n}', c.pct) : null, years: years || null,
+      vote: typeof x.vote === 'number' && x.vote > 0 ? { text: voteText(x.vote), src: c.src === 'anilist' ? 'AniList' : 'TMDB' } : null, rest: rest };
+  }
+  function why(c) {
+    var out = [];
+    if (c.because && c.because[0]) out.push({ text: T().becauseYouWatched.replace('{name}', c.because[0]), main: true });
+    if (c.because && c.because[1]) out.push({ text: T().alsoWatched.replace('{name}', c.because[1]) });
+    var g = genreText(c.shared, 2); if (g.length) out.push({ text: T().likeYourTaste.replace('{genres}', g.join(', ')) });
+    return out;
+  }
+  function blurb(c, d) { return d ? d.overview || c.overview || '' : L() === 'en' || c.src === 'anilist' ? c.overview || '' : ''; }
+  function recSub(c) { return genreText(c.shared && c.shared.length ? c.shared : c.genres, 2).join(' • ') || String(c.year || ''); }
+  function fromText(f) {
+    if (!f) return '';
+    if (typeof f === 'string') return f;
+    return f.t === 'because' ? T().becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T().likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T().fromDiscover.replace('{name}', f.name) : '';
+  }
+  function whenAdded(at) {
+    var d = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+    return d <= 0 ? T().addedToday : d === 1 ? T().addedYesterday : T().addedDaysAgo.replace('{n}', d);
+  }
+  function provName(k) { return k === 'cin' ? T().dcCinema : (D.provider(k) || {}).name || ''; }
+  function provFull(k) { var r = D.regionOf(k); return provName(k) + (r !== D.REGION && T()['dcIn_' + r] ? ' (' + T()['dcIn_' + r] + ')' : ''); }
+  function provColor(k) { var p = D.provider(k); return p ? p.color : null; }
+  /** "Unde îl vezi" lines: [{label, items: [{name, color}]}] and the next or latest episode. */
+  function where(d) {
+    if (!d) return [];
+    var parts = [], w = d.where, now = Date.now();
+    function items(list) { return list.map(function (x) { var p = x.key && D.provider(x.key), there = x.region && T()['dcIn_' + x.region] ? ' (' + T()['dcIn_' + x.region] + ')' : ''; return { name: x.name + there, color: p ? p.color : '#9aa3b5' }; }); }
+    if (w && w.sub.length) parts.push({ label: T().whereSub, items: items(w.sub) });
+    if (w && w.free && w.free.length) parts.push({ label: T().whereFree, items: items(w.free) });
+    if (w && w.buy.length) parts.push({ label: T().whereBuy, items: items(w.buy) });
+    if (!w && d.whereAsked) parts.push({ label: '', text: T().whereNone });
+    var last = d.lastEp, lastAt = last ? Date.parse(last.date) : NaN;
+    if (d.nextEp && d.nextEp.s && d.nextEp.e) parts.push({ label: T().nextEpisode, text: T().nextEpisodeText.replace('{s}', d.nextEp.s).replace('{e}', d.nextEp.e).replace('{date}', D.dayMonth(d.nextEp.date, L(), true)) });
+    else if (last && last.s && lastAt <= now && now - lastAt < 45 * 864e5) parts.push({ label: T().season + ' ' + last.s, text: T().lastEpisodeText.replace('{date}', D.dayMonth(last.date, L(), true)) });
+    return parts;
+  }
+  function crew(d) {
+    var lines = [];
+    if (!d) return lines;
+    if (d.directors && d.directors.length) lines.push({ label: T().director, text: d.directors.join(', ') });
+    if (d.creators && d.creators.length) lines.push({ label: T().createdBy, text: d.creators.join(', ') });
+    if (d.studios && d.studios.length) lines.push({ label: T().studio, text: d.studios.join(', ') });
+    if (d.cast && d.cast.length) lines.push({ label: T().starring, text: d.cast.join(', ') });
+    if (d.collection) lines.push({ label: T().partOf, text: d.collection });
+    return lines;
+  }
+  function seasons(d) {
+    return ((d && d.seasons) || []).map(function (s) {
+      return { title: T().season + ' ' + s.n, text: [s.year, s.eps + ' ' + T().epsShort, s.vote ? '★ ' + voteText(s.vote) : ''].filter(Boolean).join(' • ') };
+    });
+  }
+  // ---------- Descoperă texts ----------
+  function genreName(g) { return g.name[L() === 'en' ? 1 : 0]; }
+  function rowName(r) { var g = D.genre(Disc.genre()); return (T()['dcRow_' + r.name] || '').replace('{p}', r.p ? provFull(r.p) : '') + (g ? ' · ' + genreName(g) : ''); }
+  function srcLine(c, d, onStick) {
+    if (onStick) return { text: T().dcSrc_stick, stick: true };
+    var s = c.dsrc || {}, p = s.p ? (s.here ? provName(s.p) : provFull(s.p)) : '', date = s.date ? D.dayMonth(s.date, L(), true) : '', text = '', soon = false, last = d && d.lastEp;
+    if (s.t === 'newOn') {
+      text = T().dcSrc_newOn.replace('{p}', p);
+      if (last && last.s && Date.parse(last.date) <= Date.now() && Date.now() - Date.parse(last.date) < 45 * 864e5) text += ' · ' + T().dcSeasonDate.replace('{s}', last.s).replace('{date}', D.dayMonth(last.date, L(), true));
+    } else if (s.t === 'on') text = T().dcSrc_on.replace('{p}', p);
+    else if (s.t === 'popular') text = T().dcSrc_popular;
+    else if (s.t === 'popularNow') text = T().dcSrc_popularNow;
+    else if (s.t === 'cinema') text = T().dcSrc_cinema;
+    else if (s.t === 'cinemaOn') { text = T().dcSrc_cinemaOn.replace('{date}', date); soon = true; }
+    else if (s.t === 'episodeOn') {
+      soon = true;
+      text = (s.e === 1 && s.s ? (p ? T().dcSrc_seasonOn : T().dcSrc_season) : (p ? T().dcSrc_episodeOn : T().dcSrc_episode)).replace('{s}', s.s).replace('{p}', p).replace('{date}', date);
+    } else if (s.t === 'top') text = T().dcSrc_top;
+    else if (s.t === 'gem') text = T().dcSrc_gem;
+    else if (s.t === 'premiere') text = T().dcSrc_premiere.replace('{date}', date);
+    return text ? { text: text, soon: soon, color: s.p ? provColor(s.p) : null } : null;
+  }
+  function discSub(c) {
+    var n = c.note;
+    if (n === 'newSeries') return T().dcNewSeries;
+    if (n === 'newEpisodes') return T().dcNewEpisodes;
+    if (n === 'film') return T().dcFilm + (c.year ? ' · ' + c.year : '');
+    if (n && n.s) return T().season + ' ' + n.s;
+    return genreText(c.genres, 2).join(' • ') || String(c.year || '');
+  }
+  function noteOf(p, has) { p = p || {}; return p.badKey ? T().recsBadKey : p.noKey ? T().dcNoKey : p.keyUnread ? T().dcKeyUnread : p.offline ? (has ? T().dcOfflineOld : T().dcOffline) : ''; }
+  function troubled(p) { return !!(p && (p.noKey || p.badKey || p.keyUnread || p.offline)); }
+
+  /** A suggestion with what the iPhone draws on its card and cover. */
+  function dress(pid, c, stick, disc) {
+    var o = {}; for (var k in c) o[k] = c[k];
+    var st = stick(c);
+    o.ui = { stickKey: st ? st.key : null, inList: Recs.inList(pid, c.id), sub: disc ? discSub(c) : recSub(c), meta: meta(c, null, !!disc, 2), why: disc ? [] : why(c),
+      blurb: blurb(c, null), src: disc ? srcLine(c, null, !!st) : null, prov: c.prov ? { name: provName(c.prov), color: provColor(c.prov) } : null,
+      date: c.date ? D.dayMonth(c.date, L()) : null };
+    return o;
+  }
+  // ---------- Pentru tine ----------
+  function forYouPage(pid, cache, refreshing) {
+    var stick = Recs.stickCheck(), p = (cache && cache.problems) || {};
+    if (!cache) return { loading: true };
+    var vis = Recs.visible(pid, cache), items = {};
+    Object.keys(vis.items).forEach(function (id) { items[id] = dress(pid, vis.items[id], stick, false); });
+    var note = p.badKey ? T().recsBadKey : p.keyUnread ? T().recsKeyUnread : p.offline ? (vis.rows.length ? T().recsOfflineOld : T().recsOffline) : p.noKey ? T().recsNoKey : '';
+    var rows = vis.rows.map(function (r) {
+      return { name: r.type === 'seed' ? T().becauseYouWatched.replace('{name}', r.name) : ({ movie: T().moviesForYou, show: T().showsForYou, anime: T().animeForYou })[r.kind], ids: r.ids };
+    });
+    var empty = !rows.length ? (p.noHistory ? T().recsNoHistory : note || T().recsNone) : null;
+    return { items: items, rows: rows, note: rows.length ? note || null : (note && p.noHistory ? note : null), empty: empty, refreshing: !!refreshing };
+  }
+  // ---------- Descoperă ----------
+  function discPage(pid, st) {
+    if (!st) return null;
+    var stick = Recs.stickCheck(), nope = Recs.local(pid).nope.items || {}, items = {}, rows = [];
+    (st.rows || []).forEach(function (r) {
+      var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length) return;
+      rows.push({ name: r.name, title: rowName(r), ids: ids, canAsk: !!D.ROW_CALLS[r.name], pages: Disc.pagesOf(Disc.chip(), r.name) });
+      ids.forEach(function (id) { if (!items[id]) { items[id] = dress(pid, st.items[id], stick, true); Recs.know(st.items[id]); } });
+    });
+    var g = D.genre(Disc.genre()), chip = Disc.chip();
+    var empty = !g ? T().dcEmpty : !g.tv && chip === 'series' ? T().genFilmsOnlyHere.replace('{g}', genreName(g)) : T().genEmpty.replace('{g}', genreName(g));
+    var note = noteOf(st.problems, rows.length > 0);
+    return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || empty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: D.MAX_PAGES };
+  }
+
+  return {
+    strings: function () { return { ro: RO, en: EN }; },
+    setLang: function (l) { __setLang(l); return true; },
+    arrived: function (pid) { return Recs.arrived(pid); },
+    remember: function (pid, progress) { Recs.remember(pid, progress); return true; },
+    cancel: function () { Recs.cancel(); Disc.cancel(); return true; },
+    listCount: function (pid) { return Recs.listCount(pid); },
+    forYouCached: function (pid, progress) { var st = Recs.cached(pid, progress); return { page: forYouPage(pid, st.cache, st.cache && st.stale), stale: st.stale }; },
+    forYouCompute: function (pid, progress) { return Recs.compute(pid, progress).then(function (c) { return forYouPage(pid, c, false); }); },
+    myList: function (pid) {
+      var stick = Recs.stickCheck();
+      return Recs.list(pid).map(function (x) {
+        Recs.find(pid, x.c.id);
+        var c = dress(pid, x.c, stick, false);
+        c.ui.added = whenAdded(x.at); c.ui.from = fromText(x.from); c.ui.meta = meta(x.c, null, true, 2);
+        return c;
+      });
+    },
+    myListRefresh: function (pid) { return Recs.load(pid).then(function () { return Recs.englishNames(pid); }).then(function () { return true; }, function () { return true; }); },
+    add: function (pid, c, from) { Recs.addToList(pid, c, from || null); return Recs.listCount(pid); },
+    remove: function (pid, id) { Recs.removeFromList(pid, id); return Recs.listCount(pid); },
+    nope: function (pid, c) { Recs.nope(pid, c); return Recs.listCount(pid); },
+    inList: function (pid, id) { return Recs.inList(pid, id); },
+    find: function (pid, id) { return Recs.find(pid, id); },
+    /** from: where an add from this page counts as made ({t: 'because'|'like'|'disc', name}). */
+    fromFor: function (c, parent, via) { return via ? { t: 'disc', name: via } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
+    /** "Mai multe": the details with every text the page shows; similar titles without the ones left out for the profile. */
+    details: function (pid, c) {
+      return Recs.details(c).then(function (d) {
+        var ex = Recs.excluder(pid), stick = Recs.stickCheck(), st = stick(c);
+        var sim = ((d && d.similar) || []).filter(function (s) { return !ex(s) && s.id !== c.id; }).map(function (s) { return dress(pid, s, stick, false); });
+        return { d: d, ui: { meta: meta(c, d, false, 3), metaNoPct: meta(c, d, true, 2), why: why(c), blurb: blurb(c, d), where: where(d), crew: crew(d), seasons: seasons(d),
+          trailer: (d && d.trailer) || null, stickKey: st ? st.key : null, name: (d && d.name) || c.name, src: c.dsrc ? srcLine(c, d, !!st) : null,
+          attrib: d && d.where ? T().whereAttrib : null }, similar: sim };
+      });
+    },
+    /** The trailer of a title on the stick; token: IOS.cancelToken(token) stops it between requests. */
+    stickTrailer: function (titleKey, token) {
+      var t = __lib.titles[titleKey]; if (!t) return null;
+      return Recs.stickTrailer(t, Meta.get(titleKey), function () { return !cancelled[token] && !Player.isOpen(); });
+    },
+    cancelToken: function (token) { cancelled[token] = true; return true; },
+    // Descoperă
+    discSetup: function () {
+      return { chips: D.CHIPS.map(function (k) { var p = D.provider(k); return { key: k, label: p && p.name ? p.name : T()['dc_' + k], color: p && k !== 'cin' ? p.color : null, sep: k === 'series' }; }),
+        genres: D.GENRES.map(function (x) { return { key: x.key, name: genreName(x), filmsOnly: !x.tv }; }),
+        chip: Disc.chip(), genre: Disc.genre(), genreLabel: Disc.genre() ? T().genOn.replace('{g}', genreName(D.genre(Disc.genre()))) : T().genAll };
+    },
+    discCached: function (pid, chip) { Disc.setChip(chip); return discPage(pid, Disc.cached(chip)); },
+    discLoad: function (pid, chip) { Disc.setChip(chip); return Disc.load(chip).then(function (st) { return discPage(pid, st); }); },
+    discMore: function (pid, chip, row) { var p = Disc.more(chip, row); return p ? p.then(function (st) { return discPage(pid, st); }) : false; },
+    setGenre: function (k) { Disc.setGenre(k || null); return Disc.genre(); },
+    dayMonth: function (iso, long) { return D.dayMonth(iso, L(), !!long); }
+  };
+})();
