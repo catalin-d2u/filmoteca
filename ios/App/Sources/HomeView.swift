@@ -493,6 +493,14 @@ struct TitleDetailView: View {
         return rest
     }
 
+    /// The episode's title, else "Episodul N" / "Episode N", else the file name.
+    func episodeName(_ e: Entry, _ fromMeta: String?) -> String {
+        if let n = fromMeta ?? e.parsed.episodeTitle { return n }
+        let number: Int? = e.parsed.episodes?.first ?? e.parsed.absolute
+        if let n = number { return L("Episodul \(n)", "Episode \(n)") }
+        return e.fileName
+    }
+
     @ViewBuilder func episodeRow(_ e: Entry) -> some View {
         let ep = meta.episode(e)
         let m = meta.meta(title)
@@ -513,7 +521,7 @@ struct TitleDetailView: View {
                         .frame(width: 150, height: 84)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(ep?.name ?? e.parsed.episodeTitle ?? e.parsed.episodes?.first.map { L("Episodul \($0)", "Episode \($0)") } ?? e.parsed.absolute.map { L("Episodul \($0)", "Episode \($0)") } ?? e.fileName).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(episodeName(e, ep?.name)).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.leading)
                             HStack(spacing: 6) {
                                 Text(Library.episodeLabel(e))
                                 if let rt = ep?.runtime { Text("· \(rt) min") }
