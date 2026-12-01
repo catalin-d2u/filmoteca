@@ -558,7 +558,8 @@ struct PlayerView: View {
         .onChange(of: pc.timeMs) { _, _ in evaluateUpNext() }
         .onChange(of: pc.ended) { _, ended in if ended { upNextDismissed = false; evaluateUpNext() } }
         .onChange(of: pc.current) { _, c in if let c, c.id != entry.id { entry = c; upNextDismissed = false } }
-        .onDisappear { upNextTask?.cancel(); levels.restoreBrightness(); Orientation.restore(); pc.leave() }
+        .onAppear { JSCore.shared.playerOpen = true }   // suggestions work stops while a video plays, as on the TV
+        .onDisappear { JSCore.shared.playerOpen = false; upNextTask?.cancel(); levels.restoreBrightness(); Orientation.restore(); pc.leave() }
     }
 
     /// Screens for the CI screenshots (launch arguments -demoLibrary -demoScreen tracks|upnext).

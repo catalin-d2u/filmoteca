@@ -81,6 +81,7 @@ final class AppModel: ObservableObject {
         await ArtCache.shared.setShare(a)
         store = RecordStore(adapter: a, hlc: HLC(device: deviceId))
         isConnected = true
+        JSCore.shared.attach(store: store)   // Pentru tine, Lista mea, Descoperă: the same records as the TV
         if dlnaLocation.isEmpty, let cfg = try? await store?.get("config", "dlna"), let loc = cfg["location"] as? String { dlnaLocation = loc }
         await flushLeftovers()
     }
@@ -199,6 +200,8 @@ final class AppModel: ObservableObject {
         guard let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
         // records that did not change since the last refresh are not read again (thousands of files on a big library)
         if let all = try? await s.getAll(col, known: progressOf == pid ? progress : [:]) { progress = all; progressOf = pid }
+        // what the profile watched, kept for "Pentru tine" (it waits 20 s and never runs while a video plays, as on the TV)
+        if JSON.data(progress) != nil { _ = try? await JSCore.shared.call("remember", [pid, progress]) }
     }
     func loadCorrections() async -> [String: Correction] {
         guard let s = store, let all = try? await s.getAll("corrections") else { return [:] }

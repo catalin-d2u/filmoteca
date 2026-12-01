@@ -49,7 +49,7 @@ struct RootView: View {
             Group {
                 if !model.isConfigured { SetupView(onDone: { Task { await boot() } }) }
                 else if model.profile == nil { ProfilePickerView() }
-                else { HomeView() }
+                else { MainTabs() }   // Acasă, Pentru tine, Descoperă, Lista mea
             }
             .overlay(alignment: .bottom) { if let e = error { Text(e).font(.footnote).padding(10).background(.red.opacity(0.8), in: Capsule()).padding() } }
         }
@@ -100,6 +100,13 @@ struct SetupView: View {
                 Button(L("Testează conexiunea", "Test the connection")) { Task { await apply(); do { try await model.connect(); test = L("✓ Conectat", "✓ Connected") } catch { test = Redact.redact(error.localizedDescription) } } }
                 if !test.isEmpty { Text(test).font(.footnote) }
                 Button(L("Salvează", "Save")) { Task { await apply(); onDone() } }.bold()
+            }
+            Section(L("Despre", "About")) {
+                Text(L("Descoperă, Pentru tine și Lista mea: liste, imagini și descrieri de la TMDB. Acest produs folosește API-ul TMDB, dar nu este aprobat sau certificat de TMDB. Recomandările anime: AniList.",
+                       "Discover, For you and My list: lists, pictures and descriptions from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Anime suggestions: AniList."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(L("Cheia TMDB se citește din HouseholdPlayer/tmdb-key.txt de pe stick (aceeași ca pe televizor).", "The TMDB key is read from HouseholdPlayer/tmdb-key.txt on the stick (the same as on the TV)."))
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .navigationTitle(L("Configurare", "Settings"))

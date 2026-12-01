@@ -362,6 +362,22 @@ struct TitleDetailView: View {
     /// Episodes whose mark is being saved (a second tap meanwhile does nothing).
     @State private var marking = Set<String>()
     @State private var markError: String? = nil
+    @State private var trailerBusy = false
+    @State private var trailerNote: String? = nil
+    func trailer() {
+        trailerBusy = true; trailerNote = nil
+        Task {
+            await RecsModel.shared.sync(model, meta)
+            do {
+                if let k = try await RecsModel.shared.stickTrailer(title.key) { openTrailer(k) }
+                else { trailerNote = L("Nu am găsit un trailer pentru acest titlu.", "No trailer found for this title.") }
+            } catch {
+                trailerNote = (error as? JSCore.Failure)?.code == "HH_TMDB_KEY" ? L("Trailerul are nevoie de cheia TMDB din tmdb-key.txt de pe stick.", "The trailer needs the TMDB key in tmdb-key.txt on the stick.")
+                    : L("Trailerul nu a putut fi căutat acum.", "The trailer could not be looked up now.")
+            }
+            trailerBusy = false
+        }
+    }
 
     var seasons: [Int: [Entry]] { Dictionary(grouping: title.entries) { $0.parsed.season ?? ($0.parsed.absolute != nil || $0.parsed.episodes != nil ? 1 : 0) } }
     var last: (Entry, Record)? {
@@ -423,6 +439,13 @@ struct TitleDetailView: View {
                     NavigationLink { PlayerView(entry: p.entry, fromStart: true) } label: {
                         Label(L("De la început", "From the beginning"), systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
                     }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
+                    Button { trailer() } label: {   // as on the TV: the official trailer from TMDB (AniList for anime), in YouTube
+                        HStack(spacing: 8) {
+                            if trailerBusy { ProgressView().tint(.white) } else { Image(systemName: "play.rectangle") }
+                            Text("Trailer")
+                        }.frame(maxWidth: .infinity)
+                    }.buttonStyle(SecondaryButtonStyle(fullWidth: true)).disabled(trailerBusy)
+                    if let n = trailerNote { Text(n).font(.footnote).foregroundStyle(.secondary) }
                     let hideable = inRow
                     if title.kind == "movie" || hideable != nil {
                         HStack(spacing: 22) {
