@@ -549,6 +549,7 @@ struct PlayerView: View {
         .preferredColorScheme(.dark)
         .task {
             Orientation.landscapeForPlayback()
+            levels.fallbackVolume = { [weak pc] v in pc?.player.audio?.volume = Int32((v * 100).rounded()) }
             await pc.open(entry, model: model, meta: meta.meta(key: entry.titleKey), fromStart: fromStart)
             scheduleHide()
             await demo()
