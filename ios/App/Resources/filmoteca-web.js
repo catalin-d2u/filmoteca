@@ -924,8 +924,9 @@ function __run(id, fn, argsJson) {
    *  ctx.all: {type: all|movie|tv, sort}. An order other than the most popular asks under an id of its own (X!sort). */
   var ALL_TYPES = ['all', 'movie', 'tv'], ALL_SORTS = ['pop', 'new', 'top', 'az'];
   function allOpts(ctx) {
-    var a = (ctx && ctx.all) || {};
-    return { type: ALL_TYPES.indexOf(a.type) >= 0 ? a.type : 'all', sort: ALL_SORTS.indexOf(a.sort) >= 0 ? a.sort : 'pop' };
+    var a = (ctx && ctx.all) || {}, type = ALL_TYPES.indexOf(a.type) >= 0 ? a.type : 'all', g = genre(ctx && ctx.genre);
+    if (type === 'tv' && g && !g.tv) type = 'movie';   // a genre for films only (horror, romance): its films, not an empty list
+    return { type: type, sort: ALL_SORTS.indexOf(a.sort) >= 0 ? a.sort : 'pop' };
   }
   function allId(p, type, sort) { return cid('all', p, type) + (sort === 'pop' ? '' : '!' + sort); }
   function allOn(p, type, ctx) {
@@ -1918,7 +1919,7 @@ document.documentElement.lang = window.LANG;
     genre: function () { return genreKey; },
     setGenre: function (k) { k = D.genre(k) ? k : null; if (k !== genreKey) { genreKey = k; gen++; } },
     /** "Toate pe X": {type: all|movie|tv, sort: pop|new|top|az}. */
-    all: function () { return { type: allType, sort: allSort }; },
+    all: function () { return D.allOpts({ all: { type: allType, sort: allSort }, genre: genreKey }); },
     /** Another choice for "Toate" starts its list afresh (its further pages too) and stops what was being asked. */
     setAll: function (type, sort) {
       type = D.ALL_TYPES.indexOf(type) >= 0 ? type : allType; sort = D.ALL_SORTS.indexOf(sort) >= 0 ? sort : allSort;

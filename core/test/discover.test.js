@@ -352,6 +352,9 @@ test('"Toate pe X": the whole catalogue of a service, films and/or series, in th
   assert.deepStrictEqual(q('all', 'top').map(function (r) { return [r.query.sort_by, r.query['vote_count.gte']]; }), [['vote_average.desc', 100], ['vote_average.desc', 300]]);
   assert.deepStrictEqual(q('all', 'az').map(function (r) { return r.query.sort_by; }), ['name.asc', 'title.asc']);
   assert.deepStrictEqual(D.allOpts({ all: { type: 'x', sort: 'y' } }), { type: 'all', sort: 'pop' }, 'unknown choices: the defaults');
+  var hor = ctx({ genre: 'horror', all: { type: 'tv', sort: 'pop' } });
+  assert.deepStrictEqual(D.allOpts(hor).type, 'movie', 'series picked, then a genre for films only: its films');
+  assert.deepStrictEqual(D.plan('nf', hor).filter(function (r) { return /^all:/.test(r.id); }).map(function (r) { return r.id; }), ['all:nf@US:movie#horror']);
   q('all', 'az').concat(q('all', 'new'), q('all', 'top')).forEach(function (r) { Object.keys(r.query).forEach(function (f) { assert.ok(D.QUERY_FIELDS.test(f), f); }); });
   // the row: films and series together, in the order chosen, with the count; one type: no film/series note
   var c = ctx(), res = answers('pv', c, {

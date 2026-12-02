@@ -867,6 +867,7 @@
       var before = Disc.all();
       if (!Disc.setAll(type, sort)) return;
       var k = chip, gk = Disc.genre(), want = JSON.stringify(Disc.all());
+      Object.keys(discShown).forEach(function (x) { if (x.indexOf('#allOn#') > 0) delete discShown[x]; });   // its pages start again from the first
       function still() { return onScreen() && chip === k && Disc.genre() === gk && JSON.stringify(Disc.all()) === want; }
       function redraw(st) {
         keepHero = heroId; Nav.forget('discover'); drawBody(st);
@@ -1051,8 +1052,9 @@
     /** What the grid of a list shows: the order seen so far, new titles (a further page) at its end; n: how many. */
     function gridOf(r) {
       var o = Disc.all(), k = tabKey() + '#' + r.name + (r.name === 'allOn' ? '#' + o.type + '#' + o.sort : ''), m = discShown[k] || (discShown[k] = { order: [], n: GRID_STEP, done: false });
-      var order = m.order.filter(function (id) { return r.ids.indexOf(id) >= 0; });
-      r.ids.forEach(function (id) { if (order.indexOf(id) < 0) order.push(id); });
+      var inRow = {}, had = {}; r.ids.forEach(function (id) { inRow[id] = 1; });   // maps: "Toate" can have a couple of thousand
+      var order = m.order.filter(function (id) { if (!inRow[id] || had[id]) return false; had[id] = 1; return true; });
+      r.ids.forEach(function (id) { if (!had[id]) { had[id] = 1; order.push(id); } });
       m.order = order;
       return { list: order, n: Math.min(order.length, m.n), m: m };
     }

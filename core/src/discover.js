@@ -112,8 +112,9 @@
    *  ctx.all: {type: all|movie|tv, sort}. An order other than the most popular asks under an id of its own (X!sort). */
   var ALL_TYPES = ['all', 'movie', 'tv'], ALL_SORTS = ['pop', 'new', 'top', 'az'];
   function allOpts(ctx) {
-    var a = (ctx && ctx.all) || {};
-    return { type: ALL_TYPES.indexOf(a.type) >= 0 ? a.type : 'all', sort: ALL_SORTS.indexOf(a.sort) >= 0 ? a.sort : 'pop' };
+    var a = (ctx && ctx.all) || {}, type = ALL_TYPES.indexOf(a.type) >= 0 ? a.type : 'all', g = genre(ctx && ctx.genre);
+    if (type === 'tv' && g && !g.tv) type = 'movie';   // a genre for films only (horror, romance): its films, not an empty list
+    return { type: type, sort: ALL_SORTS.indexOf(a.sort) >= 0 ? a.sort : 'pop' };
   }
   function allId(p, type, sort) { return cid('all', p, type) + (sort === 'pop' ? '' : '!' + sort); }
   function allOn(p, type, ctx) {

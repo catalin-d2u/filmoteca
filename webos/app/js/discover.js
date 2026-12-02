@@ -130,7 +130,7 @@
     genre: function () { return genreKey; },
     setGenre: function (k) { k = D.genre(k) ? k : null; if (k !== genreKey) { genreKey = k; gen++; } },
     /** "Toate pe X": {type: all|movie|tv, sort: pop|new|top|az}. */
-    all: function () { return { type: allType, sort: allSort }; },
+    all: function () { return D.allOpts({ all: { type: allType, sort: allSort }, genre: genreKey }); },
     /** Another choice for "Toate" starts its list afresh (its further pages too) and stops what was being asked. */
     setAll: function (type, sort) {
       type = D.ALL_TYPES.indexOf(type) >= 0 ? type : allType; sort = D.ALL_SORTS.indexOf(sort) >= 0 ? sort : allSort;
