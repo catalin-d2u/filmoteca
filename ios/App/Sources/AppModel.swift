@@ -42,6 +42,10 @@ final class AppModel: ObservableObject {
         }
         if let data = d.data(forKey: "hh.library"), let files = try? JSONDecoder().decode([MediaFile].self, from: data) { library = Library(files: files) }
         if AppModel.isDemo { loadDemo() }
+        #if DEBUG
+        if SelfTestFlag.on { return }   // the self-test's share is in memory
+        #endif
+        if !AppModel.isDemo { Reach.shared.start() }
     }
 
     /// Launch argument used only by the CI screenshot test: a fake library so the screens can be checked without a router.
@@ -97,6 +101,7 @@ final class AppModel: ObservableObject {
     /// Connects if needed, retrying a few times: on first launch iOS asks for Local Network access,
     /// and the attempt made while that question is on screen fails.
     func ensureConnected() async -> Bool {
+        if Reach.shared.away { if store == nil { status = awayText }; return false }   // the stick is only on the home Wi-Fi
         if store != nil { return true }
         guard isConfigured, !AppModel.isDemo else { return false }
         if let t = connectTask { return await t.value }
@@ -104,6 +109,7 @@ final class AppModel: ObservableObject {
             connecting = true
             defer { connecting = false; connectTask = nil }
             for attempt in 0..<4 {
+                if Reach.shared.away { status = awayText; return false }   // went onto mobile data meanwhile
                 do { try await connect(); status = ""; return true } catch {
                     status = L("Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))", "Cannot connect to the stick: \(Redact.redact(error.localizedDescription))")
                     if attempt < 3 { try? await Task.sleep(for: .seconds(2 + attempt * 2)) }
@@ -114,7 +120,15 @@ final class AppModel: ObservableObject {
         connectTask = t
         return await t.value
     }
+    /// Said on the profile screen on mobile data.
+    var awayText: String { L("Ești pe date mobile: filmele de pe stick merg doar acasă, pe Wi-Fi. Descoperă și Pentru tine merg și acum.",
+                             "You are on mobile data: the stick's videos play only at home, on Wi-Fi. Discover and For you work now too.") }
+    /// The profiles kept on this device, shown at once (before the stick answers, or away from home).
+    func cachedProfiles() {
+        if profiles.isEmpty, let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
+    }
     func loadProfiles() async {
+        cachedProfiles()
         guard await ensureConnected(), let s = store else {
             if profiles.isEmpty, let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
             return
@@ -197,7 +211,7 @@ final class AppModel: ObservableObject {
     /// Demo screenshots: the notice of the last day.
     static var demoExpiry: Date? { ["home", "profiles"].contains(demoScreen ?? "") ? Date().addingTimeInterval(20 * 3600) : nil }
     func refreshProgress() async {
-        guard let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
+        guard !Reach.shared.away, let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
         // records that did not change since the last refresh are not read again (thousands of files on a big library)
         if let all = try? await s.getAll(col, known: progressOf == pid ? progress : [:]) { progress = all; progressOf = pid }
         // what the profile watched, kept for "Pentru tine" (it waits 20 s and never runs while a video plays, as on the TV)

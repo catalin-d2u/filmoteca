@@ -18,7 +18,8 @@ final class JSCore: @unchecked Sendable {
     // read from the JS queue, set from the main actor
     private let lock = NSLock()
     private var _store: RecordStore?, _playerOpen = false
-    private var store: RecordStore? { lock.lock(); defer { lock.unlock() }; return _store }
+    /// The stick's records; none on mobile data (the stick is only on the home network: no waiting for it).
+    private var store: RecordStore? { if Reach.shared.away { return nil }; lock.lock(); defer { lock.unlock() }; return _store }
     var playerOpen: Bool { get { lock.lock(); defer { lock.unlock() }; return _playerOpen } set { lock.lock(); _playerOpen = newValue; lock.unlock() } }
     // the TV's localStorage: a JSON file in Application Support, written a moment after the last change
     private var ls: [String: String] = [:], lsDirty = false

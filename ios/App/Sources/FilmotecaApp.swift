@@ -54,7 +54,13 @@ struct RootView: View {
             .overlay(alignment: .bottom) { if let e = error { Text(e).font(.footnote).padding(10).background(.red.opacity(0.8), in: Capsule()).padding() } }
         }
         .id(model.language)   // a new language draws every screen again
-        .task { await boot() }
+        .task {
+            Reach.shared.onChange = { away in
+                if away { model.status = model.store == nil ? model.awayText : "" }
+                else if model.isConfigured && !model.isConnected { Task { await boot() } }   // back home: the stick again
+            }
+            await boot()
+        }
         .onChange(of: phase) { _, p in
             if p == .background { wasInBackground = true }
             else if p == .active && wasInBackground { wasInBackground = false; Task { await model.resumeFromBackground() } }
@@ -64,7 +70,7 @@ struct RootView: View {
     func boot() async {
         guard model.isConfigured, !AppModel.isDemo else { return }
         await model.loadProfiles()
-        error = model.isConnected ? nil : (model.status.isEmpty ? nil : model.status)
+        error = model.isConnected || Reach.shared.away ? nil : (model.status.isEmpty ? nil : model.status)   // away: said on the profile screen
     }
 }
 

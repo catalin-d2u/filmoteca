@@ -102,7 +102,7 @@ struct ProfilePickerView: View {
     }
 
     @ViewBuilder var connection: some View {
-        if !model.isConnected {
+        if !model.isConnected && !Reach.shared.away {
             if model.connecting {
                 HStack(spacing: 10) { ProgressView(); Text(L("Se conectează la stick…", "Connecting to the stick…")) }.foregroundStyle(ProfileScreen.grey)
             } else {
