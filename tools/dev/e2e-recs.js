@@ -517,7 +517,7 @@ async function main() {
   var av = await allView();
   console.log('   Toate: ' + av.count + ' · ' + av.names.join(', '));
   check(av.tab === 'Toate pe Netflix (SUA)' && av.segs.join('|') === 'Filme și seriale|Filme|Seriale' && av.sel === 'Filme și seriale' && av.sort === 'Ordine: Populare ▾' && av.count === '6.842 titluri' &&
-    av.names.length === 8 && av.names.indexOf('Stranger Things / Serial · 2016') >= 0 && av.names.some(function (n) { return /^Shutter Island \//.test(n); }) && av.names.some(function (n) { return /^Source Code /.test(n); }),
+    av.names.length === 8 && av.names.indexOf('The Matrix / Film · 1999') >= 0 && av.names.indexOf('Stranger Things / Episoade noi') >= 0 && av.names.some(function (n) { return /^Shutter Island \//.test(n); }) && av.names.some(function (n) { return /^Source Code /.test(n); }),
     '"Toate pe Netflix (SUA)": films and series together (titles from "Nou pe" and "Populare acum" too), "Filme și seriale", "Ordine: Populare", "6.842 titluri"');
   await shot('descopera-toate');
   var bT = tmdbLog.length;
@@ -946,7 +946,7 @@ async function main() {
   await page.evaluate(function () { Nav.focus(document.querySelectorAll('.disc .dtab')[1]); });
   await key('Enter', 1, 500);
   var g2 = await page.evaluate(function () { return { sel: document.querySelector('.disc .dtab.sel').textContent, focus: Nav.current() && Nav.current().getAttribute('data-tab'), first: document.querySelector('.disc .dgrid .card .cap').textContent }; });
-  check(g1.tabs.join('|') === 'Nou pe Netflix (SUA)|Populare acum pe Netflix (SUA)' && g1.sel === g1.tabs[0] && g1.n > 0 && g1.perLine <= 7 && g1.btn && g2.sel === g1.tabs[1] && g2.focus === 'popularOn' && g2.first !== g1.first,
+  check(g1.tabs.join('|') === 'Nou pe Netflix (SUA)|Populare acum pe Netflix (SUA)|Toate pe Netflix (SUA)' && g1.sel === g1.tabs[0] && g1.n > 0 && g1.perLine <= 7 && g1.btn && g2.sel === g1.tabs[1] && g2.focus === 'popularOn' && g2.first !== g1.first,
     'Descoperă: the lists are tabs under the cover, the one chosen fills the page 7 a line; OK on another tab shows it (' + JSON.stringify([g1, g2]) + ')');
   var u0 = tmdbUrls.length, n0 = await page.evaluate(function () { return document.querySelectorAll('.disc .dgrid .card').length; });
   await page.evaluate(function () { Nav.focus(document.getElementById('dc-loadmore')); });

@@ -1024,7 +1024,7 @@
       var p = st.problems || {}, nope = Recs.local(pid).nope.items || {};
       st.rows.forEach(function (r) {   // titles turned down on this profile are left out here too
         var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length) return;
-        rowsOf.push({ name: r.name, p: r.p, ids: ids });
+        rowsOf.push({ name: r.name, p: r.p, ids: ids, total: r.total });
         ids.forEach(function (id) { items[id] = st.items[id]; Recs.know(st.items[id]); });
       });
       var note = noteOf(p, rowsOf.length > 0);
