@@ -17,12 +17,30 @@ final class SwipeLevels: ObservableObject {
     private var vertical: Bool? = nil
     private var savedBrightness: CGFloat? = nil
     private var hideTask: Task<Void, Never>? = nil
-    private weak var volumeSlider: UISlider? = nil
+    private weak var volumeView: MPVolumeView? = nil
+    /// Used only if iOS gives no volume slider: changes the player's own loudness instead.
+    var fallbackVolume: ((Double) -> Void)? = nil
+    private var fallbackLevel: Double = 1
 
     /// Height of the drag (in points) that covers the full 0...100 % range.
     static func span(_ height: CGFloat) -> CGFloat { max(200, height * 0.7) }
 
-    func attach(_ slider: UISlider?) { volumeSlider = slider }
+    func attach(_ v: MPVolumeView) { volumeView = v }
+
+    /// The system volume slider inside MPVolumeView. iOS builds it lazily, so look it up each time, not once at start.
+    private var volumeSlider: UISlider? {
+        guard let v = volumeView else { return nil }
+        if let s = Self.findSlider(in: v) { return s }
+        v.setNeedsLayout(); v.layoutIfNeeded()
+        return Self.findSlider(in: v)
+    }
+    private static func findSlider(in view: UIView) -> UISlider? {
+        for sub in view.subviews {
+            if let s = sub as? UISlider { return s }
+            if let s = findSlider(in: sub) { return s }
+        }
+        return nil
+    }
 
     var screen: UIScreen? {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }?.screen
@@ -62,7 +80,7 @@ final class SwipeLevels: ObservableObject {
     private func current(_ k: SwipeKind) -> Double {
         switch k {
         case .brightness: return Double(screen?.brightness ?? 0.5)
-        case .volume: return Double(volumeSlider?.value ?? AVAudioSession.sharedInstance().outputVolume)
+        case .volume: return volumeSlider != nil ? Double(AVAudioSession.sharedInstance().outputVolume) : fallbackLevel
         }
     }
     private func set(_ k: SwipeKind, _ v: Double) {
@@ -72,7 +90,16 @@ final class SwipeLevels: ObservableObject {
             if savedBrightness == nil { savedBrightness = s.brightness }
             s.brightness = CGFloat(v)
         case .volume:
-            volumeSlider?.value = Float(v)    // system volume; the hidden MPVolumeView keeps iOS's own HUD away
+            // System volume (same as the side buttons). Only setting .value moves the knob without changing the sound on
+            // recent iOS: the change must be sent as a user action. The hidden MPVolumeView also keeps iOS's own HUD away.
+            if let slider = volumeSlider {
+                slider.setValue(Float(v), animated: false)
+                slider.sendActions(for: .valueChanged)
+                slider.sendActions(for: .touchUpInside)
+            } else {
+                fallbackLevel = v
+                fallbackVolume?(v)
+            }
         }
     }
 
@@ -87,16 +114,17 @@ final class SwipeLevels: ObservableObject {
 /// Invisible system volume control: needed to change the volume and, while it is on screen, iOS shows no volume HUD.
 struct HiddenVolumeView: UIViewRepresentable {
     let levels: SwipeLevels
-    func makeUIView(context: Context) -> MPVolumeView {
-        let v = MPVolumeView(frame: CGRect(x: -200, y: -200, width: 10, height: 10))
-        v.alpha = 0.0001
-        v.isUserInteractionEnabled = false
-        DispatchQueue.main.async { levels.attach(v.subviews.compactMap { $0 as? UISlider }.first) }
-        return v
+    func makeUIView(context: Context) -> UIView {
+        // A real size on screen (not off-screen, not hidden): iOS ignores a volume view it considers not shown.
+        let box = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        box.isUserInteractionEnabled = false
+        let v = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 120, height: 40))
+        v.alpha = 0.01
+        box.addSubview(v)
+        levels.attach(v)
+        return box
     }
-    func updateUIView(_ uiView: MPVolumeView, context: Context) {
-        if let s = uiView.subviews.compactMap({ $0 as? UISlider }).first { levels.attach(s) }
-    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
 /// The bar on the side being swiped: icon, vertical amber bar, percentage.
