@@ -99,6 +99,7 @@ var IOS = (function () {
     if (n === 'newSeries') return T().dcNewSeries;
     if (n === 'newEpisodes') return T().dcNewEpisodes;
     if (n === 'film') return T().dcFilm + (c.year ? ' · ' + c.year : '');
+    if (n === 'series') return T().dcSeries + (c.year ? ' · ' + c.year : '');
     if (n && n.s) return T().season + ' ' + n.s;
     return genreText(c.genres, 2).join(' • ') || String(c.year || '');
   }
@@ -128,12 +129,15 @@ var IOS = (function () {
     return { items: items, rows: rows, note: rows.length ? note || null : (note && p.noHistory ? note : null), empty: empty, refreshing: !!refreshing };
   }
   // ---------- Descoperă ----------
+  function num(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, L() === 'en' ? ',' : '.'); }
   function discPage(pid, st) {
     if (!st) return null;
     var stick = Recs.stickCheck(), nope = Recs.local(pid).nope.items || {}, items = {}, rows = [];
     (st.rows || []).forEach(function (r) {
       var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length) return;
-      rows.push({ name: r.name, title: rowName(r), ids: ids, canAsk: !!D.ROW_CALLS[r.name], pages: Disc.pagesOf(Disc.chip(), r.name) });
+      var row = { name: r.name, title: rowName(r), ids: ids, canAsk: !!D.ROW_CALLS[r.name], pages: Disc.pagesOf(Disc.chip(), r.name), maxPages: D.maxPages(r.name) };
+      if (typeof r.total === 'number') row.count = T()['allCount_' + Disc.all().type].replace('{n}', num(r.total));
+      rows.push(row);
       ids.forEach(function (id) { if (!items[id]) { items[id] = dress(pid, st.items[id], stick, true); Recs.know(st.items[id]); } });
     });
     var g = D.genre(Disc.genre()), chip = Disc.chip();
@@ -192,12 +196,16 @@ var IOS = (function () {
     discSetup: function () {
       return { chips: D.CHIPS.map(function (k) { var p = D.provider(k); return { key: k, label: p && p.name ? p.name : T()['dc_' + k], color: p && k !== 'cin' ? p.color : null, sep: k === 'series' }; }),
         genres: D.GENRES.map(function (x) { return { key: x.key, name: genreName(x), filmsOnly: !x.tv }; }),
-        chip: Disc.chip(), genre: Disc.genre(), genreLabel: Disc.genre() ? T().genOn.replace('{g}', genreName(D.genre(Disc.genre()))) : T().genAll };
+        chip: Disc.chip(), genre: Disc.genre(), genreLabel: Disc.genre() ? T().genOn.replace('{g}', genreName(D.genre(Disc.genre()))) : T().genAll,
+        allTypes: D.ALL_TYPES.map(function (k) { return { key: k, name: T()['allType_' + k] }; }), allSorts: D.ALL_SORTS.map(function (k) { return { key: k, name: T()['allSort_' + k] }; }),
+        allType: Disc.all().type, allSort: Disc.all().sort };
     },
     discCached: function (pid, chip) { Disc.setChip(chip); return discPage(pid, Disc.cached(chip)); },
     discLoad: function (pid, chip) { Disc.setChip(chip); return Disc.load(chip).then(function (st) { return discPage(pid, st); }); },
     discMore: function (pid, chip, row) { var p = Disc.more(chip, row); return p ? p.then(function (st) { return discPage(pid, st); }) : false; },
     setGenre: function (k) { Disc.setGenre(k || null); return Disc.genre(); },
+    /** "Toate pe X": films and/or series (all|movie|tv), the order (pop|new|top|az); null keeps one. */
+    setAll: function (type, sort) { Disc.setAll(type, sort); return Disc.all(); },
     dayMonth: function (iso, long) { return D.dayMonth(iso, L(), !!long); }
   };
 })();

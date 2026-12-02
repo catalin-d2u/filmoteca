@@ -112,9 +112,15 @@ byId('tv', 66732).next = { air_date: day(28), season_number: 5, episode_number: 
 byId('tv', 95396).next = { air_date: day(10), season_number: 3, episode_number: 1 };
 var POP = { 8: { tv: [70523, 63351], movie: [11324] } };   // "Populare acum pe Netflix"
 var UPCOMING = [[335984, 20], [157336, 5], [1124, -6]];   // Blade Runner 2049 in 20 days, Interstellar in 5, The Prestige came out last week
+// "Toate pe Netflix": the whole catalogue (no date or popularity limits); TMDB says how many titles there are
+var ALL = { 8: { tv: [66732, 70523, 63351, 90669, 69740], movie: [11324, 45612, 603] } }, ALL_N = { tv: 2345, movie: 4497 };
+function isAll(q) { return !!q.get('with_watch_providers') && !q.get('air_date.gte') && !q.get('primary_release_date.gte') && !q.get('first_air_date.gte') && !(q.get('vote_count.gte') && q.get('sort_by') === 'popularity.desc'); }
 function discover(type, q) {
   var ids = [];
-  if (q.get('air_date.gte') && q.get('air_date.gte') > day(0)) ids = type === 'tv' ? [66732, 95396, 42009] : [];
+  if (isAll(q)) {
+    q.get('with_watch_providers').split('|').forEach(function (p) { if ((REGION_OF[p] || 'RO') === q.get('watch_region')) ((ALL[p] || {})[type] || []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); }); });
+    if (/^(name|title)\.asc$/.test(q.get('sort_by'))) ids.sort(function (a, b) { var x = (byId(type, a).title || byId(type, a).name), y = (byId(type, b).title || byId(type, b).name); return x < y ? -1 : 1; });
+  } else if (q.get('air_date.gte') && q.get('air_date.gte') > day(0)) ids = type === 'tv' ? [66732, 95396, 42009] : [];
   else if (q.get('with_watch_providers')) q.get('with_watch_providers').split('|').forEach(function (p) {
     if ((REGION_OF[p] || 'RO') !== q.get('watch_region')) return;   // a service answers only in its own country
     (((q.get('vote_count.gte') ? POP : ON)[p] || {})[type] || []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
@@ -155,7 +161,7 @@ var tmdbServer = http.createServer(function (req, res) {
   if ((m = /^\/discover\/(movie|tv)$/.exec(p))) {   // "Încarcă mai multe": page 2 has other titles (made from the same, ids moved), page 3 none
     var pg = +(q.get('page') || 1), list = discover(m[1], q);
     if (pg === 2) list = list.map(function (x) { var y = Object.assign({}, x, { id: x.id + 500000 }); if (y.title) y.title += ' II'; if (y.name) y.name += ' II'; return y; });
-    return send(200, { page: pg, results: pg > 2 ? [] : list });
+    return send(200, Object.assign({ page: pg, results: pg > 2 ? [] : list }, isAll(q) && q.get('with_watch_providers') === '8' ? { total_results: ALL_N[m[1]] } : {}));
   }
   if ((m = /^\/trending\/(movie|tv)\/week$/.exec(p))) return send(200, { results: (m[1] === 'movie' ? MOVIES : SHOWS).slice(0, 8).map(function (x) { return result(x, en); }) });
   if ((m = /^\/(movie|tv)\/top_rated$/.exec(p))) return send(200, { results: (m[1] === 'movie' ? MOVIES : SHOWS).slice(4, 12).map(function (x) { return result(x, en); }) });
@@ -493,9 +499,57 @@ async function main() {
   var nf = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .dtab'), function (e) { return e.textContent; }), sel: document.querySelector('.dchip.sel').textContent }; });
   var nfAsked = tmdbLog.slice(b1).filter(function (x) { return /^\/discover/.test(x); }).length;
   var nfCalls = tmdbUrls.filter(function (u) { return /with_watch_providers=8(&|$)/.test(u); });
-  check(nf.rows.join('|') === 'Nou pe Netflix (SUA)|Populare acum pe Netflix (SUA)' && nf.sel === 'Netflix' && nfAsked === 2 && nfCalls.length >= 4 && nfCalls.every(function (u) { return /watch_region=US/.test(u); }),
-    'Netflix (the focus rested on it): "Nou pe Netflix (SUA)", "Populare acum pe Netflix (SUA)", every Netflix call in the US catalogue (' + nfAsked + ' new requests, the rest kept)');
+  check(nf.rows.join('|') === 'Nou pe Netflix (SUA)|Populare acum pe Netflix (SUA)|Toate pe Netflix (SUA)' && nf.sel === 'Netflix' && nfAsked === 4 && nfCalls.length >= 4 && nfCalls.every(function (u) { return /watch_region=US/.test(u); }),
+    'Netflix (the focus rested on it): "Nou pe Netflix (SUA)", "Populare acum pe Netflix (SUA)", "Toate pe Netflix (SUA)", every Netflix call in the US catalogue (' + nfAsked + ' new requests, the rest kept)');
   await shot('descopera-netflix');
+  // "Toate pe Netflix" (2026-12-02, variant B): the whole catalogue, films and series together, most popular first, how
+  // many there are; "Seriale" from the answers kept; "Ordine" → A–Z asks again, kept in memory only; the focus stays
+  await page.evaluate(function () { document.querySelector('#dc-body [data-tab="allOn"]').click(); });
+  await sleep(400);
+  function allView() {
+    return page.evaluate(function () {
+      function txt(sel) { return Array.prototype.map.call(document.querySelectorAll(sel), function (e) { return e.textContent; }); }
+      return { tab: (document.querySelector('#dc-body .dtab.sel') || {}).textContent, segs: txt('#dc-body .dseg'), sel: txt('#dc-body .dseg.sel').join(), sort: txt('#dc-body .dsort').join(),
+        count: txt('#dc-body .dcount').join(), names: Array.prototype.map.call(document.querySelectorAll('.disc .dgrid .card'), function (c) { return c.querySelector('.cap').textContent + ' / ' + c.querySelector('.cap2').textContent; }),
+        focus: Nav.current() && Nav.current().getAttribute('data-id'), wait: !!document.querySelector('#dc-body .dwait') };
+    });
+  }
+  var av = await allView();
+  console.log('   Toate: ' + av.count + ' · ' + av.names.join(', '));
+  check(av.tab === 'Toate pe Netflix (SUA)' && av.segs.join('|') === 'Filme și seriale|Filme|Seriale' && av.sel === 'Filme și seriale' && av.sort === 'Ordine: Populare ▾' && av.count === '6.842 titluri' &&
+    av.names.length === 8 && av.names.indexOf('Stranger Things / Serial · 2016') >= 0 && av.names.some(function (n) { return /^Shutter Island \//.test(n); }) && av.names.some(function (n) { return /^Source Code /.test(n); }),
+    '"Toate pe Netflix (SUA)": films and series together (titles from "Nou pe" and "Populare acum" too), "Filme și seriale", "Ordine: Populare", "6.842 titluri"');
+  await shot('descopera-toate');
+  var bT = tmdbLog.length;
+  await page.evaluate(function () { var b = document.querySelector('#dc-body [data-id="da-tv"]'); Nav.focus(b); b.click(); });
+  await sleep(400);
+  av = await allView();
+  check(av.sel === 'Seriale' && av.count === '2.345 seriale' && av.names.length === 5 && av.names.every(function (n) { return !/^(Source Code|The Matrix|Shutter Island) /.test(n); }) && av.focus === 'da-tv' && tmdbLog.length === bT,
+    '"Seriale": only the series, "2.345 seriale", from the answers kept (' + (tmdbLog.length - bT) + ' new requests), the focus stays on the button');
+  await page.evaluate(function () { var b = document.querySelector('#dc-body [data-id="da-sort"]'); Nav.focus(b); b.click(); });
+  await sleep(300);
+  var sp = await page.evaluate(function () { return { pills: Array.prototype.map.call(document.querySelectorAll('#dc-gpanel [data-allsort]'), function (e) { return e.textContent; }), focus: Nav.current() && Nav.current().getAttribute('data-allsort') }; });
+  check(sp.pills.join('|') === 'Populare|Cele mai noi|Nota cea mai mare|Alfabetic (A–Z)' && sp.focus === 'pop', '"Ordine" opens the four orders, the one in use in focus');
+  await shot('descopera-toate-ordine');
+  await page.evaluate(function () { document.querySelector('#dc-gpanel [data-allsort="az"]').click(); });
+  await page.waitForFunction(function () { var s = document.querySelector('#dc-body .dsort'); return s && /Alfabetic/.test(s.textContent) && !document.querySelector('#dc-body .dwait'); }, null, { timeout: 15000 });
+  await sleep(300);
+  av = await allView();
+  var azUrl = tmdbUrls.filter(function (u) { return /sort_by=name\.asc/.test(u); });
+  var keptIds = await page.evaluate(function () { return Object.keys((Data.lsGet('hh.disc', {}) || {}).ans || {}).filter(function (k) { return /^all:/.test(k); }); });
+  check((av.sort === 'Ordine: Alfabetic (A–Z) ▾' && av.names.map(function (n) { return n.split(' / ')[0]; }).join('|') === '1899|Dark|Narcos|Ozark|Stranger Things' &&
+    azUrl.length === 1 && /watch_region=US/.test(azUrl[0]) && av.focus === 'da-sort' && keptIds.indexOf('all:nf@US:tv') >= 0 && keptIds.every(function (k) { return k.indexOf('!') < 0; })),
+    '"Alfabetic (A–Z)": asked again (name.asc), the series by name, the focus back on "Ordine"; only the most popular order is kept on the TV (' + keptIds.join(', ') + ')');
+  await page.evaluate(function () { document.querySelector('#dc-body [data-id="da-all"]').click(); });
+  await page.waitForFunction(function () { var s = document.querySelector('#dc-body .dseg.sel'); return s && s.textContent === 'Filme și seriale' && !document.querySelector('#dc-body .dwait'); }, null, { timeout: 15000 });
+  await page.evaluate(function () { document.querySelector('#dc-body [data-id="da-sort"]').click(); });
+  await sleep(200);
+  await page.evaluate(function () { document.querySelector('#dc-gpanel [data-allsort="pop"]').click(); });
+  await sleep(400);
+  await page.evaluate(function () { document.querySelector('#dc-body [data-tab="newOn"]').click(); });
+  await sleep(300);
+  av = await allView();
+  check(av.tab === 'Nou pe Netflix (SUA)' && av.segs.length === 0, 'back to "Nou pe": no filters there');
   // Apple TV+: from the US catalogue (TMDB has nothing for it in Romania), and it says so
   var bA = tmdbUrls.length;
   await page.evaluate(function () { Nav.focus(document.querySelector('[data-chip="at"]')); });
@@ -505,7 +559,7 @@ async function main() {
   var ap = await page.evaluate(function () { return { rows: Array.prototype.map.call(document.querySelectorAll('.disc .dtab'), function (e) { return e.textContent; }), cards: __discAll().map(function (c) { return c.querySelector('.cap').textContent; }), src: (document.querySelector('#dc-hero .src') || {}).textContent || '' }; });
   var apple = tmdbUrls.filter(function (u) { return /with_watch_providers=350\b/.test(u); });
   console.log('   Apple TV+: ' + ap.rows.join(' | ') + ' · ' + ap.cards.join(', ') + ' · ' + ap.src);
-  check(ap.rows[0] === 'Nou pe Apple TV+ (SUA)' && ap.cards.indexOf('Severance') >= 0 && /\(SUA\)/.test(ap.src) && apple.length >= 2 && apple.every(function (u) { return /watch_region=US/.test(u); }) && tmdbUrls.length - bA <= 3,
+  check(ap.rows[0] === 'Nou pe Apple TV+ (SUA)' && ap.cards.indexOf('Severance') >= 0 && /\(SUA\)/.test(ap.src) && apple.length >= 2 && apple.every(function (u) { return /watch_region=US/.test(u); }) && tmdbUrls.length - bA <= 5,
     'Apple TV+: "Nou pe Apple TV+ (SUA)" with Severance, every Apple TV+ call in the US catalogue (' + (tmdbUrls.length - bA) + ' new requests, the big picture\'s details included)');
   await shot('descopera-apple-tv-sua');
   // "Seriale noi", right after SkyShowtime: new series on our services, new episodes, new series anywhere

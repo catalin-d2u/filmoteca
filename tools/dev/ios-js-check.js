@@ -121,6 +121,12 @@ function call(fn) {
     var after = nf2.rows.filter(function (r) { return r.name === more.name; })[0];
     check(after && after.ids.length > before, '"Încarcă mai multe": ' + before + ' → ' + (after && after.ids.length));
   } else check(false, 'a row that can load more');
+  var allRow = nf.rows.filter(function (r) { return r.name === 'allOn'; })[0];
+  check(!!allRow && allRow.title === 'Toate pe Netflix (SUA)' && allRow.maxPages === 50 && setup.allTypes.length === 3 && setup.allSorts.map(function (o) { return o.key; }).join() === 'pop,new,top,az' && setup.allType === 'all',
+    '"Toate pe Netflix (SUA)": a row with 50 pages, the types and orders to pick (' + (allRow && allRow.ids.length) + ' titles)');
+  var o = await call('setAll', 'tv', 'az'), nfAz = await call('discLoad', 'demo', 'nf'), azRow = nfAz && nfAz.rows.filter(function (r) { return r.name === 'allOn'; })[0];
+  check(o.type === 'tv' && o.sort === 'az' && !!azRow && azRow.ids.every(function (id) { return /^tmt/.test(id); }), '"Toate": only series, A–Z');
+  await call('setAll', 'all', 'pop');
   await call('setGenre', 'drama');
   var g = await call('discLoad', 'demo', 'nf');
   check(g && (g.rows.length === 0 || g.rows.every(function (r) { return / · Dram/.test(r.title); })), 'a genre picked: the rows say so');

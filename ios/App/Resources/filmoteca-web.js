@@ -919,6 +919,23 @@ function __run(id, fn, argsJson) {
   function premieresOn(p, ctx) {
     return req(cid('prem', p, 'tv'), '/discover/tv', 'tv', onService(p, ctx, { 'first_air_date.gte': addDays(ctx.today, -PREMIERE_DAYS), 'first_air_date.lte': ctx.today, without_genres: NOT_SHOWS }), ctx.lang);
   }
+  /** "Toate pe X" (2026-12-02): the whole catalogue of one service, films and series, with no vote or date limits,
+   *  in the order chosen (pop: most popular, new: newest out, top: best rated with enough votes, az: by name).
+   *  ctx.all: {type: all|movie|tv, sort}. An order other than the most popular asks under an id of its own (X!sort). */
+  var ALL_TYPES = ['all', 'movie', 'tv'], ALL_SORTS = ['pop', 'new', 'top', 'az'];
+  function allOpts(ctx) {
+    var a = (ctx && ctx.all) || {};
+    return { type: ALL_TYPES.indexOf(a.type) >= 0 ? a.type : 'all', sort: ALL_SORTS.indexOf(a.sort) >= 0 ? a.sort : 'pop' };
+  }
+  function allId(p, type, sort) { return cid('all', p, type) + (sort === 'pop' ? '' : '!' + sort); }
+  function allOn(p, type, ctx) {
+    var sort = allOpts(ctx).sort, x = {}, movie = type === 'movie';
+    if (sort === 'new') { x.sort_by = movie ? 'primary_release_date.desc' : 'first_air_date.desc'; x[movie ? 'primary_release_date.lte' : 'first_air_date.lte'] = ctx.today; }
+    else if (sort === 'top') { x.sort_by = 'vote_average.desc'; x['vote_count.gte'] = movie ? 300 : 100; }
+    else if (sort === 'az') x.sort_by = movie ? 'title.asc' : 'name.asc';
+    return req(allId(p, type, sort), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
+  }
+  function allTypes(ctx) { var t = allOpts(ctx).type; return t === 'all' ? ['tv', 'movie'] : [t]; }
   function popularOn(p, type, ctx) {
     var x = type === 'movie' ? { 'vote_count.gte': 50 } : { 'vote_count.gte': 20, without_genres: NOT_SHOWS };
     return req(cid('pop', p, type), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
@@ -944,16 +961,18 @@ function __run(id, fn, argsJson) {
   function plan(chip, ctx) { return withPages(withGenre(plain0(chip, ctx), genre(ctx.genre), ctx), ctx.more); }
   /** "Încarcă mai multe" (2026-11-29): the next pages of the lists a row is made of. more: {row name: pages shown}. Page n of
    *  call X is asked as X~pn with TMDB's page=n; rows() reads X and its pages as one list. */
-  var ROW_CALLS = { newShows: /^new:.*:tv/, newMovies: /^new:.*:movie/, newOn: /^new:/, popularOn: /^pop:/, premieresOn: /^prem:[^:]+:tv/,
+  var ROW_CALLS = { newShows: /^new:.*:tv/, newMovies: /^new:.*:movie/, newOn: /^new:/, popularOn: /^pop:/, allOn: /^all:/, premieresOn: /^prem:[^:]+:tv/,
     returning: /^new:.*:tv/, premieres: /^prem:tv/, trendMovies: /^trend:movie/, popMovies: /^trend:movie/, trendShows: /^trend:tv/, popShows: /^trend:tv/,
     inCinema: /^cin:now/, cinemaSoon: /^cin:soon/, soon: /^(cin:soon|soon2:)/, topMovies: /^top:movie/, topShows: /^top:tv/,
     gemsMovies: /^gems:movie/, gemsShows: /^gems:tv/ };
-  var MAX_PAGES = 10;
+  var MAX_PAGES = 10, MAX_PAGES_ALL = 50;   // "Toate": up to 1000 films and 1000 series (TMDB itself stops at 500 pages)
+  /** How many pages a row may be asked for. */
+  function maxPages(row) { return row === 'allOn' ? MAX_PAGES_ALL : MAX_PAGES; }
   function withPages(calls, more) {
     if (!more) return calls;
     var out = calls.slice();
     Object.keys(more).forEach(function (row) {
-      var re = ROW_CALLS[row], n = Math.min(MAX_PAGES, more[row] | 0); if (!re || n < 2) return;
+      var re = ROW_CALLS[row], n = Math.min(maxPages(row), more[row] | 0); if (!re || n < 2) return;
       calls.forEach(function (r) {
         if (r.details || !re.test(r.id)) return;
         for (var pg = 2; pg <= n; pg++) {
@@ -968,7 +987,7 @@ function __run(id, fn, argsJson) {
   /** A call's answer with the further pages asked for it ("Încarcă mai multe"), in page order. */
   function paged(res, id) {
     var all = res[id] || [];
-    for (var pg = 2; pg <= MAX_PAGES; pg++) if (res[id + '~p' + pg]) all = all.concat(res[id + '~p' + pg]);   // a page missing: the others still count
+    for (var pg = 2; pg <= MAX_PAGES_ALL; pg++) if (res[id + '~p' + pg]) all = all.concat(res[id + '~p' + pg]);   // a page missing: the others still count
     return all;
   }
   /** With a genre every call asks for it, under an id of its own (id#genre). The lists that have no genre of their own
@@ -999,7 +1018,8 @@ function __run(id, fn, argsJson) {
   }
   function plain0(chip, ctx) {
     if (chip === 'new') { var all = []; PROVIDERS.forEach(function (p) { all.push(newOn(p.key, 'tv', ctx), newOn(p.key, 'movie', ctx)); }); return all; }
-    if (BY_KEY[chip]) return [newOn(chip, 'tv', ctx), newOn(chip, 'movie', ctx), popularOn(chip, 'tv', ctx), popularOn(chip, 'movie', ctx)];
+    if (BY_KEY[chip]) return [newOn(chip, 'tv', ctx), newOn(chip, 'movie', ctx), popularOn(chip, 'tv', ctx), popularOn(chip, 'movie', ctx)]
+      .concat(allTypes(ctx).map(function (t) { return allOn(chip, t, ctx); }));
     if (chip === 'pop') return [req('trend:movie', '/trending/movie/week', 'movie', {}, ctx.lang), req('trend:tv', '/trending/tv/week', 'tv', {}, ctx.lang)];
     if (chip === 'cin') return [cinemaNow(ctx), cinemaSoon(ctx)];
     if (chip === 'series') {
@@ -1066,13 +1086,24 @@ function __run(id, fn, argsJson) {
    * about it), prov (its service, or "cin"), date (a coming date, for the badge) and note (newSeries|newEpisodes|film|{s}).
    * A title shows once on a page. res: {call id: parsed answer}.
    */
+  function byName(x) { return String(x.e.c.name || '').toLowerCase(); }
+  /** The order of "Toate" when films and series are shown together (each list comes from TMDB in that order already). */
+  var ALL_ORDER = {
+    pop: function (a, b) { return b.e.pop - a.e.pop; },
+    'new': function (a, b) { var x = a.e.rel || '', y = b.e.rel || ''; return x < y ? 1 : x > y ? -1 : b.e.pop - a.e.pop; },
+    top: function (a, b) { return ((b.e.c.vote || 0) - (a.e.c.vote || 0)) || ((b.e.c.votes || 0) - (a.e.c.votes || 0)); },
+    az: function (a, b) { var x = byName(a), y = byName(b); return x < y ? -1 : x > y ? 1 : 0; }
+  };
   function rows(chip, res, ctx) {
     var items = {}, out = [], G = genre(ctx.genre);
     function at(id) { return paged(res, gid(id, G)); }   // the answer asked for the genre chosen, if any, with its further pages
-    function add(name, p, list) {
+    /** again: a title already in another list of the page is listed here too ("Toate pe X" has everything; the title
+     *  keeps what the first list said about it) */
+    function add(name, p, list, again) {
       var ids = [];
       list.forEach(function (x) {
-        if (!x || !x.e || items[x.e.c.id] || (G && !fits(x.e.c, G))) return;
+        if (!x || !x.e || (G && !fits(x.e.c, G))) return;
+        if (items[x.e.c.id]) { if (again && ids.indexOf(x.e.c.id) < 0) ids.push(x.e.c.id); return; }
         var c = copy(x.e.c); c.dsrc = x.src;
         if (x.src.p) c.prov = x.src.p;
         if (x.src.date && (x.src.t === 'cinemaOn' || x.src.t === 'episodeOn')) c.date = x.src.date;   // the badge is for coming dates
@@ -1106,6 +1137,17 @@ function __run(id, fn, argsJson) {
     } else if (BY_KEY[chip]) {
       add('newOn', chip, merged([[cid('new', chip, 'tv'), chip, 'tv'], [cid('new', chip, 'movie'), chip, 'movie']], function (p) { return { t: 'newOn', p: p }; }));
       add('popularOn', chip, merged([[cid('pop', chip, 'tv'), chip], [cid('pop', chip, 'movie'), chip]], function (p) { return { t: 'on', p: p }; }));
+      var ao = allOpts(ctx), both = ao.type === 'all', total = 0, known = false, seenAll = {}, every = [];
+      allTypes(ctx).forEach(function (t) {
+        var id = allId(chip, t, ao.sort), n = res['n:' + gid(id, G)];
+        if (typeof n === 'number') { total += n; known = true; }
+        at(id).forEach(function (e) {
+          if (seenAll[e.c.id]) return; seenAll[e.c.id] = 1;
+          every.push({ e: e, src: { t: 'on', p: chip }, note: both ? (t === 'movie' ? 'film' : 'series') : null });
+        });
+      });
+      add('allOn', chip, every.sort(ALL_ORDER[ao.sort]), true);
+      out.forEach(function (r) { if (r.name === 'allOn' && known) r.total = total; });
     } else if (chip === 'series') {
       // first shown lately on our services; then older series with new episodes; then new series anywhere else
       var newOnOurs = function (p) { return { t: 'newOn', p: p }; };
@@ -1180,7 +1222,7 @@ function __run(id, fn, argsJson) {
   }
 
   var api = { CHIPS: CHIPS, PROVIDERS: PROVIDERS, GENRES: GENRES, genre: genre, QUERY_FIELDS: QUERY_FIELDS, REGION: REGION, provider: provider, providerIds: providerIds, keepProviders: keepProviders,
-    plan: plan, ROW_CALLS: ROW_CALLS, MAX_PAGES: MAX_PAGES, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
+    plan: plan, ROW_CALLS: ROW_CALLS, MAX_PAGES: MAX_PAGES, maxPages: maxPages, ALL_TYPES: ALL_TYPES, ALL_SORTS: ALL_SORTS, allOpts: allOpts, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.discover = api; }
 })(this);
 
@@ -1219,6 +1261,9 @@ var RO = {
   dcSrc_episodeOn: 'Episod nou pe {p}, pe {date}', dcSrc_episode: 'Episod nou pe {date}', dcSrc_seasonOn: 'Sezonul {s} pe {p}, din {date}', dcSrc_season: 'Sezonul {s}, din {date}',
   dcSrc_top: 'Printre cele mai apreciate pe TMDB', dcSrc_gem: 'Mai puțin știut, dar foarte apreciat', dcSrc_stick: 'Îl ai deja pe stick', dcSeasonDate: 'sezonul {s}, {date}',
   dcNewSeries: 'Serial nou', dcNewEpisodes: 'Episoade noi', dcFilm: 'Film', dcCinema: 'În cinema',
+  dcSeries: 'Serial', dcRow_allOn: 'Toate pe {p}', allType_all: 'Filme și seriale', allType_movie: 'Filme', allType_tv: 'Seriale',
+  allOrder: 'Ordine: {o}', allSort_pop: 'Populare', allSort_new: 'Cele mai noi', allSort_top: 'Nota cea mai mare', allSort_az: 'Alfabetic (A–Z)',
+  allSortTitle: 'Ordinea titlurilor', allSortSub: 'OK alege, Înapoi închide.', allCount_all: '{n} titluri', allCount_movie: '{n} filme', allCount_tv: '{n} seriale',
   onStickBadge: '✓ pe stick', onStickTag: '✓ e pe stick', openOnStick: 'Deschide', fromDiscover: 'Descoperă · {name}',
   dcLoading: 'Caut ce e nou…', dcEmpty: 'Nu am găsit nimic aici acum.', dcNoKey: 'Pentru „Descoperă” e nevoie de cheia TMDB. Pune-o în fișierul tmdb-key.txt din folderul HouseholdPlayer de pe stick.',
   dcKeyUnread: 'Stick-ul nu a răspuns când am citit cheia TMDB. Încerc din nou când revii aici.',
@@ -1301,6 +1346,9 @@ var EN = {
   dcSrc_episodeOn: 'New episode on {p}, {date}', dcSrc_episode: 'New episode on {date}', dcSrc_seasonOn: 'Season {s} on {p}, from {date}', dcSrc_season: 'Season {s}, from {date}',
   dcSrc_top: 'Among the top rated on TMDB', dcSrc_gem: 'Lesser-known, highly rated', dcSrc_stick: 'Already on the stick', dcSeasonDate: 'season {s}, {date}',
   dcNewSeries: 'New series', dcNewEpisodes: 'New episodes', dcFilm: 'Film', dcCinema: 'In cinemas',
+  dcSeries: 'Series', dcRow_allOn: 'All on {p}', allType_all: 'Films and series', allType_movie: 'Films', allType_tv: 'Series',
+  allOrder: 'Order: {o}', allSort_pop: 'Popular', allSort_new: 'Newest', allSort_top: 'Highest rated', allSort_az: 'A–Z',
+  allSortTitle: 'Order of the titles', allSortSub: 'OK picks, Back closes.', allCount_all: '{n} titles', allCount_movie: '{n} films', allCount_tv: '{n} series',
   onStickBadge: '✓ on the stick', onStickTag: '✓ on the stick', openOnStick: 'Open', fromDiscover: 'Discover · {name}',
   dcLoading: 'Looking for what is new…', dcEmpty: 'Nothing here right now.', dcNoKey: 'Discover needs the TMDB key. Put it in tmdb-key.txt in the HouseholdPlayer folder on the stick.',
   dcKeyUnread: 'The stick did not answer when the TMDB key was read. I will try again when you come back here.',
@@ -1749,6 +1797,7 @@ document.documentElement.lang = window.LANG;
   var GENRE_KEEP_MS = 2 * 864e5, GENRE_MAX = 120;   // answers for a genre: only in memory (the genre is not kept either), not too many
   var kept = null, gen = 0, pending = null, genreKey = null;   // the genre chosen: until the app is closed
   var pages = {};   // "Încarcă mai multe": {chip#genre: {row name: pages}}, until the app is closed (like the genre)
+  var allType = 'all', allSort = 'pop';   // "Toate pe X": films and/or series, the order; until the app is closed (like the genre)
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
   function lang() { return 'en-US'; }   // titles keep their English names; a title's page has the text in the TV's language
   function ui() { return window.LANG === 'en' ? 'en' : 'ro'; }   // the English text of the cards is kept only for an English TV
@@ -1765,30 +1814,34 @@ document.documentElement.lang = window.LANG;
    *  storage is small and shared with the library and the progress, and the genre itself is forgotten at closing. */
   function save(prune) {
     var s = store(), now = Date.now(), out = { lang: s.lang, ui: s.ui, prov: s.prov, ans: {} };
-    if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > (id.indexOf('#') > 0 || paged(id) ? GENRE_KEEP_MS : KEEP_MS)) delete s.ans[id]; });
+    if (prune) Object.keys(s.ans).forEach(function (id) { if (now - s.ans[id].at > (inMemory(id) ? GENRE_KEEP_MS : KEEP_MS)) delete s.ans[id]; });
     var shown = {};   // the further pages of the genre chosen now are not dropped: the grids showing them would shrink
     Object.keys(pages).forEach(function (k) {
       var chip = k.split('#')[0]; if (k !== chip + '#' + (genreKey || '')) return;
       D.plan(chip, ctx(chip)).forEach(function (r) { if (paged(r.id)) shown[r.id] = true; });
     });
-    Object.keys(s.ans).filter(function (id) { return (id.indexOf('#') > 0 || paged(id)) && !shown[id]; }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
+    Object.keys(s.ans).filter(function (id) { return inMemory(id) && !shown[id]; }).sort(function (a, b) { return s.ans[b].at - s.ans[a].at; })
       .slice(GENRE_MAX).forEach(function (id) { delete s.ans[id]; });
-    Object.keys(s.ans).forEach(function (id) { if (id.indexOf('#') < 0 && !paged(id)) out.ans[id] = s.ans[id]; });   // further pages: in memory only too
+    Object.keys(s.ans).forEach(function (id) { if (!inMemory(id)) out.ans[id] = s.ans[id]; });   // further pages, "Toate" in another order: in memory only too
     Data.lsSet(LS, out);
   }
   function troubled(p) { return !!(p.noKey || p.badKey || p.keyUnread || p.offline); }
   function fresh(a) { return !!a && Date.now() - a.at < TTL; }
   function providerIds() { var s = store(); return D.providerIds(s.prov && s.prov.list); }
-  function ctx(chip) { return { today: today(), lang: lang(), ids: providerIds(), genre: genreKey, more: chip ? pages[chip + '#' + (genreKey || '')] || null : null }; }
+  function ctx(chip) { return { today: today(), lang: lang(), ids: providerIds(), genre: genreKey, all: { type: allType, sort: allSort }, more: chip ? pages[chip + '#' + (genreKey || '')] || null : null }; }
   function paged(id) { return id.indexOf('~p') > 0; }
+  /** Answers kept in memory only: for a genre, further pages, "Toate" in an order other than the most popular. */
+  function inMemory(id) { return id.indexOf('#') > 0 || paged(id) || id.indexOf('!') > 0; }
+  /** A kept answer into the answers rows() reads; "n:id": how many titles TMDB has in that list ("Toate pe X"). */
+  function put(res, id, a) { res[id] = a.v; if (typeof a.n === 'number') res['n:' + id] = a.n; }
   function cancelled() { var e = new Error('cancelled'); e.code = 'HH_CANCELLED'; return e; }
 
   /** The page of a category (for the genre chosen) from answers kept before: {rows, items, stale}, or null when an answer
    *  is missing. c: the context the page was asked with (default: now's). */
   function cached(chip, c) {
     c = c || ctx(chip); var s = store(), res = {}, stale = false, calls = D.plan(chip, c);
-    for (var i = 0; i < calls.length; i++) { var a = s.ans[calls[i].id]; if (!a) return null; if (!fresh(a)) stale = true; res[calls[i].id] = a.v; }
-    D.followUps(chip, res, c).forEach(function (f) { var a = s.ans[f.id]; if (a) { res[f.id] = a.v; if (!fresh(a)) stale = true; } else stale = true; });
+    for (var i = 0; i < calls.length; i++) { var a = s.ans[calls[i].id]; if (!a) return null; if (!fresh(a)) stale = true; put(res, calls[i].id, a); }
+    D.followUps(chip, res, c).forEach(function (f) { var a = s.ans[f.id]; if (a) { put(res, f.id, a); if (!fresh(a)) stale = true; } else stale = true; });
     var out = D.rows(chip, res, c); out.stale = stale; return out;
   }
   /** TMDB's provider list for Romania, once a week (a service renamed on TMDB keeps its chip working). */
@@ -1815,6 +1868,7 @@ document.documentElement.lang = window.LANG;
         var v = r.details ? D.parseDetails(data, ids) : D.parse(r, data);
         if (!en && !r.details) v.forEach(function (x) { delete x.c.overview; });   // a Romanian TV shows the text from the title's own page
         s.ans[r.id] = { at: Date.now(), v: v };
+        if (!r.details && data && typeof data.total_results === 'number') s.ans[r.id].n = data.total_results;
       }, function (e) {
         if (e.code === 'HH_TMDB_KEY') problems.badKey = true; else if (e.code === 'HH_NO_KEY') problems.noKey = true;
         else if (e.code === 'HH_KEY_UNREAD') problems.keyUnread = true;
@@ -1827,13 +1881,13 @@ document.documentElement.lang = window.LANG;
   /** Asks TMDB what a category is missing (or kept for more than 12 hours) and resolves its page:
    *  {rows, items, problems: {noKey, badKey, keyUnread, offline}}. Rejects HH_CANCELLED when called off. */
   function load(chip) {
-    var c = ctx(chip), what = chip + '#' + (c.genre || '') + '#' + JSON.stringify(c.more || {});
+    var c = ctx(chip), what = chip + '#' + (c.genre || '') + '#' + JSON.stringify(c.more || {}) + '#' + c.all.type + c.all.sort;
     if (pending && pending.what === what && pending.g === gen) return pending.p;   // the same category opened again while it loads
     var g = ++gen, problems = {}, s = store();
     var p = providers(g).then(function () {
-      var genreAsked = c.genre, moreAsked = c.more; c = ctx(); c.genre = genreAsked; c.more = moreAsked;   // the provider list may be new; the genre and pages stay those asked for
+      var genreAsked = c.genre, moreAsked = c.more, allAsked = c.all; c = ctx(); c.genre = genreAsked; c.more = moreAsked; c.all = allAsked;   // the provider list may be new; the genre, pages and order stay those asked for
       return ask(D.plan(chip, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems).then(function () {
-        var res = {}; D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
+        var res = {}; D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) put(res, r.id, s.ans[r.id]); });
         return ask(D.followUps(chip, res, c).filter(function (r) { return !fresh(s.ans[r.id]); }), g, problems);
       });
     }).then(function () {
@@ -1849,8 +1903,8 @@ document.documentElement.lang = window.LANG;
   /** What could be answered (some calls failed): the rows of those that came. */
   function partial(chip, c) {
     var s = store(), res = {};
-    D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
-    D.followUps(chip, res, c).forEach(function (r) { if (s.ans[r.id]) res[r.id] = s.ans[r.id].v; });
+    D.plan(chip, c).forEach(function (r) { if (s.ans[r.id]) put(res, r.id, s.ans[r.id]); });
+    D.followUps(chip, res, c).forEach(function (r) { if (s.ans[r.id]) put(res, r.id, s.ans[r.id]); });
     return D.rows(chip, res, c);
   }
 
@@ -1863,13 +1917,23 @@ document.documentElement.lang = window.LANG;
     /** The genre the pages keep to (null: all); another one stops what was being asked. */
     genre: function () { return genreKey; },
     setGenre: function (k) { k = D.genre(k) ? k : null; if (k !== genreKey) { genreKey = k; gen++; } },
+    /** "Toate pe X": {type: all|movie|tv, sort: pop|new|top|az}. */
+    all: function () { return { type: allType, sort: allSort }; },
+    /** Another choice for "Toate" starts its list afresh (its further pages too) and stops what was being asked. */
+    setAll: function (type, sort) {
+      type = D.ALL_TYPES.indexOf(type) >= 0 ? type : allType; sort = D.ALL_SORTS.indexOf(sort) >= 0 ? sort : allSort;
+      if (type === allType && sort === allSort) return false;
+      allType = type; allSort = sort; gen++;
+      Object.keys(pages).forEach(function (k) { delete pages[k].allOn; });
+      return true;
+    },
     setChip: function (k) { if (D.CHIPS.indexOf(k) >= 0) Data.lsSet('hh.disc.chip', k); },
     /** How many pages of a row are shown (1 at first). */
     pagesOf: function (chip, row) { var m = pages[chip + '#' + (genreKey || '')]; return (m && m[row]) || 1; },
     /** "Încarcă mai multe": one more page of a row's lists; resolves the category's page like load(). false: none left to ask. */
     more: function (chip, row) {
       var k = chip + '#' + (genreKey || ''), m = pages[k] = pages[k] || {}, n = (m[row] || 1) + 1;
-      if (!D.ROW_CALLS[row] || n > D.MAX_PAGES) return false;
+      if (!D.ROW_CALLS[row] || n > D.maxPages(row)) return false;
       m[row] = n;
       function back() { if (m[row] === n) m[row] = n - 1; }   // not answered (no internet, called off): that page is not counted
       return load(chip).then(function (out) { if (troubled(out.problems || {})) back(); return out; }, function (e) { back(); throw e; });
@@ -1979,6 +2043,7 @@ var IOS = (function () {
     if (n === 'newSeries') return T().dcNewSeries;
     if (n === 'newEpisodes') return T().dcNewEpisodes;
     if (n === 'film') return T().dcFilm + (c.year ? ' · ' + c.year : '');
+    if (n === 'series') return T().dcSeries + (c.year ? ' · ' + c.year : '');
     if (n && n.s) return T().season + ' ' + n.s;
     return genreText(c.genres, 2).join(' • ') || String(c.year || '');
   }
@@ -2008,12 +2073,15 @@ var IOS = (function () {
     return { items: items, rows: rows, note: rows.length ? note || null : (note && p.noHistory ? note : null), empty: empty, refreshing: !!refreshing };
   }
   // ---------- Descoperă ----------
+  function num(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, L() === 'en' ? ',' : '.'); }
   function discPage(pid, st) {
     if (!st) return null;
     var stick = Recs.stickCheck(), nope = Recs.local(pid).nope.items || {}, items = {}, rows = [];
     (st.rows || []).forEach(function (r) {
       var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length) return;
-      rows.push({ name: r.name, title: rowName(r), ids: ids, canAsk: !!D.ROW_CALLS[r.name], pages: Disc.pagesOf(Disc.chip(), r.name) });
+      var row = { name: r.name, title: rowName(r), ids: ids, canAsk: !!D.ROW_CALLS[r.name], pages: Disc.pagesOf(Disc.chip(), r.name), maxPages: D.maxPages(r.name) };
+      if (typeof r.total === 'number') row.count = T()['allCount_' + Disc.all().type].replace('{n}', num(r.total));
+      rows.push(row);
       ids.forEach(function (id) { if (!items[id]) { items[id] = dress(pid, st.items[id], stick, true); Recs.know(st.items[id]); } });
     });
     var g = D.genre(Disc.genre()), chip = Disc.chip();
@@ -2072,12 +2140,16 @@ var IOS = (function () {
     discSetup: function () {
       return { chips: D.CHIPS.map(function (k) { var p = D.provider(k); return { key: k, label: p && p.name ? p.name : T()['dc_' + k], color: p && k !== 'cin' ? p.color : null, sep: k === 'series' }; }),
         genres: D.GENRES.map(function (x) { return { key: x.key, name: genreName(x), filmsOnly: !x.tv }; }),
-        chip: Disc.chip(), genre: Disc.genre(), genreLabel: Disc.genre() ? T().genOn.replace('{g}', genreName(D.genre(Disc.genre()))) : T().genAll };
+        chip: Disc.chip(), genre: Disc.genre(), genreLabel: Disc.genre() ? T().genOn.replace('{g}', genreName(D.genre(Disc.genre()))) : T().genAll,
+        allTypes: D.ALL_TYPES.map(function (k) { return { key: k, name: T()['allType_' + k] }; }), allSorts: D.ALL_SORTS.map(function (k) { return { key: k, name: T()['allSort_' + k] }; }),
+        allType: Disc.all().type, allSort: Disc.all().sort };
     },
     discCached: function (pid, chip) { Disc.setChip(chip); return discPage(pid, Disc.cached(chip)); },
     discLoad: function (pid, chip) { Disc.setChip(chip); return Disc.load(chip).then(function (st) { return discPage(pid, st); }); },
     discMore: function (pid, chip, row) { var p = Disc.more(chip, row); return p ? p.then(function (st) { return discPage(pid, st); }) : false; },
     setGenre: function (k) { Disc.setGenre(k || null); return Disc.genre(); },
+    /** "Toate pe X": films and/or series (all|movie|tv), the order (pop|new|top|az); null keeps one. */
+    setAll: function (type, sort) { Disc.setAll(type, sort); return Disc.all(); },
     dayMonth: function (iso, long) { return D.dayMonth(iso, L(), !!long); }
   };
 })();

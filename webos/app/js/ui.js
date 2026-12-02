@@ -836,6 +836,60 @@
       Nav.setLayer(panel); Nav.focus(panel.querySelector('[data-gen=""]'), { noScroll: true });
       discPanel = closeGenres;
     }
+    /** "Toate pe X": films and series, only films or only series, the order, and how many titles TMDB has. */
+    function num(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, LANG === 'en' ? ',' : '.'); }
+    function allBar(r) {
+      var o = Disc.all(), html = D.ALL_TYPES.map(function (t) {
+        return '<span class="dchip dseg' + (t === o.type ? ' sel' : '') + '" data-f data-id="da-' + t + '" data-alltype="' + t + '">' + esc(T['allType_' + t]) + '</span>';
+      }).join('') + '<span class="dchip dsort" data-f data-id="da-sort" data-act="allsort">' + esc(T.allOrder.replace('{o}', T['allSort_' + o.sort])) + ' ▾</span>';
+      if (typeof r.total === 'number') html += '<span class="dcount">' + esc(T['allCount_' + o.type].replace('{n}', num(r.total))) + '</span>';
+      return '<div class="row dtabs dall" data-vis="240"><div class="row-track">' + html + '</div></div>';
+    }
+    function openSorts() {
+      var home = screenEl.querySelector('.home.disc'), cur = Disc.all().sort; if (!home || document.getElementById('dc-gpanel')) return;
+      var pills = D.ALL_SORTS.map(function (k) { return '<span class="gpill' + (k === cur ? ' sel' : '') + '" data-f data-allsort="' + k + '" data-id="as-' + k + '">' + esc(T['allSort_' + k]) + '</span>'; }).join('');
+      home.insertAdjacentHTML('beforeend', '<div class="gback" id="dc-gback"></div><div class="gpanel" id="dc-gpanel"><h3>' + esc(T.allSortTitle) + '</h3><div class="sub">' + esc(T.allSortSub) + '</div><div class="gl">' + pills + '</div></div>');
+      var panel = document.getElementById('dc-gpanel');
+      Nav.setLayer(panel); Nav.focus(panel.querySelector('[data-allsort="' + cur + '"]'), { noScroll: true });
+      discPanel = closeSorts;
+    }
+    function closeSorts() {
+      var panel = document.getElementById('dc-gpanel'), shade = document.getElementById('dc-gback');
+      discPanel = null; if (!panel) return false;
+      panel.parentNode.removeChild(panel); if (shade) shade.parentNode.removeChild(shade);
+      Nav.setLayer(null);
+      var btn = document.querySelector('#dc-body [data-id="da-sort"]'); if (btn) Nav.focus(btn, { noScroll: true });
+      return true;
+    }
+    /** Another choice for "Toate": drawn at once from the answers kept, else the grid waits (dimmed) for TMDB; when
+     *  TMDB cannot be reached the choice before comes back. focusId: the button pressed, which keeps the focus. */
+    function pickAll(type, sort, focusId) {
+      var before = Disc.all();
+      if (!Disc.setAll(type, sort)) return;
+      var k = chip, gk = Disc.genre(), want = JSON.stringify(Disc.all());
+      function still() { return onScreen() && chip === k && Disc.genre() === gk && JSON.stringify(Disc.all()) === want; }
+      function redraw(st) {
+        keepHero = heroId; Nav.forget('discover'); drawBody(st);
+        var f = document.querySelector('#dc-body [data-id="' + focusId + '"]'); if (f) Nav.focus(f, { noScroll: true });
+      }
+      var kept = Disc.cached(k);
+      if (kept) { redraw(kept); if (!kept.stale) return; }
+      else {
+        Array.prototype.forEach.call(screenEl.querySelectorAll('#dc-body .dseg'), function (el) { el.classList.toggle('sel', el.getAttribute('data-alltype') === Disc.all().type); });
+        var sb = document.querySelector('#dc-body [data-id="da-sort"]'); if (sb) sb.textContent = T.allOrder.replace('{o}', T['allSort_' + Disc.all().sort]) + ' ▾';
+        Array.prototype.forEach.call(screenEl.querySelectorAll('#dc-body .dgrid, #dc-body .dmore'), function (el) { el.classList.add('dwait'); });
+      }
+      Disc.load(k).then(function (st) {
+        if (!still()) return;
+        if (troubled(st) && !kept) { Disc.setAll(before.type, before.sort); redraw(Disc.cached(k) || state); toast(noteOf(st.problems, true) || T.dcOffline); return; }
+        if (kept && JSON.stringify([kept.rows, kept.items]) === JSON.stringify([st.rows, st.items])) { state = st; return; }
+        redraw(st);
+      }, function (e) {
+        if (e && e.code === 'HH_CANCELLED' || !still()) return;
+        if (!kept) { Disc.setAll(before.type, before.sort); redraw(Disc.cached(k) || state); }
+        toast(T.dcOffline);
+      });
+    }
     function closeGenres() {
       var panel = document.getElementById('dc-gpanel'), shade = document.getElementById('dc-gback');
       discPanel = null; if (!panel) return false;
@@ -884,6 +938,7 @@
       if (n === 'newSeries') return T.dcNewSeries;
       if (n === 'newEpisodes') return T.dcNewEpisodes;
       if (n === 'film') return T.dcFilm + (c.year ? ' · ' + c.year : '');
+      if (n === 'series') return T.dcSeries + (c.year ? ' · ' + c.year : '');
       if (n && n.s) return T.season + ' ' + n.s;
       return genreText(c.genres, 2).join(' • ') || String(c.year || '');
     }
@@ -982,6 +1037,7 @@
       body += '<div class="row dtabs" data-entry data-vis="170"><div class="row-track">' + rowsOf.map(function (x) {
         var on = x === r; return '<span class="dchip dtab' + (on ? ' sel' : '') + '" data-f' + (on ? ' data-first' : '') + ' data-id="dt-' + esc(x.name) + '" data-tab="' + esc(x.name) + '">' + esc(rowName(x)) + '</span>';
       }).join('') + '</div></div>';
+      if (r.name === 'allOn') body += allBar(r);
       for (var i = 0; i < g.n; i += GRID_COLS) {
         body += '<div class="row-block dgrid" ' + (i ? 'data-vis="250" data-snap' : 'data-vis="250"') + '><div class="row"><div class="row-track">' +
           g.list.slice(i, i + GRID_COLS).map(function (id) { return card(items[id], 'g'); }).join('') + '</div></div></div>';
@@ -994,14 +1050,14 @@
     function tabRow() { var name = discTab[tabKey()]; return rowsOf.filter(function (x) { return x.name === name; })[0] || rowsOf[0]; }
     /** What the grid of a list shows: the order seen so far, new titles (a further page) at its end; n: how many. */
     function gridOf(r) {
-      var k = tabKey() + '#' + r.name, m = discShown[k] || (discShown[k] = { order: [], n: GRID_STEP, done: false });
+      var o = Disc.all(), k = tabKey() + '#' + r.name + (r.name === 'allOn' ? '#' + o.type + '#' + o.sort : ''), m = discShown[k] || (discShown[k] = { order: [], n: GRID_STEP, done: false });
       var order = m.order.filter(function (id) { return r.ids.indexOf(id) >= 0; });
       r.ids.forEach(function (id) { if (order.indexOf(id) < 0) order.push(id); });
       m.order = order;
       return { list: order, n: Math.min(order.length, m.n), m: m };
     }
     /** More of this list can be asked from TMDB (its next page), unless the last one brought nothing new. */
-    function canAsk(r) { return !!D.ROW_CALLS[r.name] && Disc.pagesOf(chip, r.name) < D.MAX_PAGES && !gridOf(r).m.done; }
+    function canAsk(r) { return !!D.ROW_CALLS[r.name] && Disc.pagesOf(chip, r.name) < D.maxPages(r.name) && !gridOf(r).m.done; }
     var keepHero = null;
     /** "Încarcă mai multe": 3 more lines, from the titles already known or, when they run out, from TMDB's next page. */
     function loadMore(btn) {
@@ -1055,10 +1111,13 @@
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); stripAt(y); };
       bindTopbar('discover');
       homeEl.onclick = function (ev) {
-        if (ev.target.id === 'dc-gback') { closeGenres(); return; }
-        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-chip], [data-gen], [data-tab]'); if (!el) return;
+        if (ev.target.id === 'dc-gback') { if (discPanel) discPanel(); return; }
+        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-chip], [data-gen], [data-tab], [data-alltype], [data-allsort]'); if (!el) return;
         if (el.hasAttribute('data-gen')) { pickGenre(el.getAttribute('data-gen')); return; }
+        if (el.hasAttribute('data-allsort')) { closeSorts(); pickAll(null, el.getAttribute('data-allsort'), 'da-sort'); return; }
+        if (el.hasAttribute('data-alltype')) { pickAll(el.getAttribute('data-alltype'), null, el.getAttribute('data-id')); return; }
         if (el.dataset.act === 'genre') { openGenres(); return; }
+        if (el.dataset.act === 'allsort') { openSorts(); return; }
         if (el.dataset.act === 'loadmore') { loadMore(el); return; }
         if (el.hasAttribute('data-tab')) { pickTab(el.getAttribute('data-tab')); return; }
         if (el.hasAttribute('data-chip')) { select(el.dataset.chip); return; }

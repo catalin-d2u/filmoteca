@@ -456,3 +456,10 @@ body.pointer [data-f] { cursor: pointer; }
 .about li { font-size: 24px; line-height: 1.45; color: #dfe3ea; padding: 6px 0 6px 26px; position: relative; }
 .about li:before { content: ""; position: absolute; left: 4px; top: 19px; width: 8px; height: 8px; border-radius: 50%; background: #7d8598; }
 .about li b { color: #fff; }
+/* "Toate pe X" (0.3.27): films / series, the order, how many titles */
+.home.disc .dall .row-track { gap: 10px; padding: 14px 96px 2px; flex-wrap: nowrap; align-items: center; }
+.dchip.dseg { font-size: 22px; padding: 7px 20px; background: rgba(255,255,255,.07); }
+.dchip.dseg.sel { background: rgba(255,255,255,.26); color: #fff; }
+.dchip.dsort { font-size: 22px; padding: 7px 20px; margin-left: 12px; }
+.dcount { margin-left: auto; color: var(--muted); font-size: 22px; white-space: nowrap; }
+.dwait { opacity: .35; }

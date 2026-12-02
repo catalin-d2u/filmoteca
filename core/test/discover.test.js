@@ -60,7 +60,7 @@ test('"new on" a service: films of the last half year and series with episodes i
 
 test('Apple TV+ (not sold in Romania, so TMDB has nothing for it here): asked in the US catalogue, under its own ids', function () {
   var reqs = D.plan('at', ctx());
-  assert.deepStrictEqual(reqs.map(function (r) { return r.id; }), ['new:at@US:tv', 'new:at@US:movie', 'pop:at@US:tv', 'pop:at@US:movie'], 'not the answers kept from Romania');
+  assert.deepStrictEqual(reqs.map(function (r) { return r.id; }), ['new:at@US:tv', 'new:at@US:movie', 'pop:at@US:tv', 'pop:at@US:movie', 'all:at@US:tv', 'all:at@US:movie'], 'not the answers kept from Romania');
   reqs.forEach(function (r) { assert.strictEqual(r.query.watch_region, 'US'); assert.strictEqual(r.query.with_watch_providers, '350'); });
   assert.deepStrictEqual(D.providerIds([{ provider_id: 777, provider_name: 'Apple TV+' }]).at, [350], 'the Romanian list says nothing about it');
   assert.strictEqual(D.plan('pv', ctx())[0].query.watch_region, 'RO');
@@ -224,7 +224,7 @@ test('dates on the badges, in the TV\'s language', function () {
 
 test('Netflix: the US catalogue (the household knows the Romanian one); "Unde îl vezi" still says when it is on Netflix here', function () {
   var reqs = D.plan('nf', ctx({ ids: D.providerIds([{ provider_id: 1796, provider_name: 'Netflix' }]) }));
-  assert.deepStrictEqual(reqs.map(function (r) { return r.id; }), ['new:nf@US:tv', 'new:nf@US:movie', 'pop:nf@US:tv', 'pop:nf@US:movie'], 'not the answers kept from Romania');
+  assert.deepStrictEqual(reqs.map(function (r) { return r.id; }), ['new:nf@US:tv', 'new:nf@US:movie', 'pop:nf@US:tv', 'pop:nf@US:movie', 'all:nf@US:tv', 'all:nf@US:movie'], 'not the answers kept from Romania');
   reqs.forEach(function (r) { assert.strictEqual(r.query.watch_region, 'US'); assert.strictEqual(r.query.with_watch_providers, '8', 'not the ids of Romania\'s list'); });
   assert.strictEqual(D.regionOf('nf'), 'US');
   D.plan('new', ctx()).concat(D.plan('series', ctx())).forEach(function (r) { if (/^(new|prem):nf/.test(r.id)) assert.strictEqual(r.query.watch_region, 'US', r.id); });
@@ -251,7 +251,7 @@ test('a genre: the /discover calls ask for it under ids of their own; "Populare"
   assert.strictEqual(D.genre('nope'), null);
   var c = ctx({ genre: 'mys' });
   var nf = D.plan('nf', c);
-  assert.deepStrictEqual(nf.map(function (r) { return r.id; }), ['new:nf@US:tv#mys', 'new:nf@US:movie#mys', 'pop:nf@US:tv#mys', 'pop:nf@US:movie#mys']);
+  assert.deepStrictEqual(nf.map(function (r) { return r.id; }), ['new:nf@US:tv#mys', 'new:nf@US:movie#mys', 'pop:nf@US:tv#mys', 'pop:nf@US:movie#mys', 'all:nf@US:tv#mys', 'all:nf@US:movie#mys']);
   nf.forEach(function (r) { assert.strictEqual(r.query.with_genres, '9648'); assert.strictEqual(r.query.watch_region, 'US'); });
   assert.ok(!D.plan('nf', ctx()).some(function (r) { return r.query.with_genres; }), 'no genre: as before');
   var act = D.plan('new', ctx({ genre: 'act' }));
@@ -284,7 +284,7 @@ test('a genre: the /discover calls ask for it under ids of their own; "Populare"
 test('a genre for films only (horror, romance): no series calls; "Seriale noi" has nothing to ask', function () {
   var c = ctx({ genre: 'horror' });
   assert.ok(D.plan('nf', c).every(function (r) { return r.type === 'movie' && r.query.with_genres === '27'; }));
-  assert.strictEqual(D.plan('nf', c).length, 2);
+  assert.strictEqual(D.plan('nf', c).length, 3, 'new, popular and all: films only');
   assert.strictEqual(D.plan('series', c).length, 0);
   assert.deepStrictEqual(D.plan('soon', c).map(function (r) { return r.id; }), ['cin:soon#horror', 'cin:now#horror']);
   assert.deepStrictEqual(D.rows('series', {}, c).rows, []);
@@ -333,4 +333,46 @@ test('"Încarcă mai multe": the next pages of only that row\'s calls, read as o
   var row = list.filter(function (r) { return r.name === 'topMovies'; })[0];
   assert.ok(row, 'topMovies row');
   assert.strictEqual(row.ids.length, 2, 'page 1 and page 2 in one row: ' + row.ids);
+});
+
+test('"Toate pe X": the whole catalogue of a service, films and/or series, in the order chosen, with how many titles TMDB has', function () {
+  // the calls: no vote or date limits for the most popular, one id per order (kept apart), the type picks the calls
+  var all = D.plan('pv', ctx()).filter(function (r) { return /^all:/.test(r.id); });
+  assert.deepStrictEqual(all.map(function (r) { return r.id; }), ['all:pv:tv', 'all:pv:movie']);
+  all.forEach(function (r) {
+    assert.strictEqual(r.path, '/discover/' + r.type); assert.strictEqual(r.query.sort_by, 'popularity.desc');
+    assert.strictEqual(r.query.watch_region, 'RO'); assert.strictEqual(r.query.with_watch_providers, '119'); assert.strictEqual(r.query.with_watch_monetization_types, 'flatrate');
+    assert.ok(!r.query['vote_count.gte'] && !r.query.without_genres && !r.query['air_date.gte'], 'everything on the service');
+  });
+  function q(type, sort) { return D.plan('nf', ctx({ all: { type: type, sort: sort } })).filter(function (r) { return /^all:/.test(r.id); }); }
+  assert.deepStrictEqual(q('movie', 'pop').map(function (r) { return r.id; }), ['all:nf@US:movie']);
+  assert.deepStrictEqual(q('tv', 'new').map(function (r) { return r.id; }), ['all:nf@US:tv!new']);
+  var nw = q('all', 'new');
+  assert.deepStrictEqual(nw.map(function (r) { return [r.query.sort_by, r.query['first_air_date.lte'] || r.query['primary_release_date.lte']]; }), [['first_air_date.desc', TODAY], ['primary_release_date.desc', TODAY]], 'nothing not out yet');
+  assert.deepStrictEqual(q('all', 'top').map(function (r) { return [r.query.sort_by, r.query['vote_count.gte']]; }), [['vote_average.desc', 100], ['vote_average.desc', 300]]);
+  assert.deepStrictEqual(q('all', 'az').map(function (r) { return r.query.sort_by; }), ['name.asc', 'title.asc']);
+  assert.deepStrictEqual(D.allOpts({ all: { type: 'x', sort: 'y' } }), { type: 'all', sort: 'pop' }, 'unknown choices: the defaults');
+  q('all', 'az').concat(q('all', 'new'), q('all', 'top')).forEach(function (r) { Object.keys(r.query).forEach(function (f) { assert.ok(D.QUERY_FIELDS.test(f), f); }); });
+  // the row: films and series together, in the order chosen, with the count; one type: no film/series note
+  var c = ctx(), res = answers('pv', c, {
+    'all:pv:tv': [show(1, 'Bosch', '2014-02-06', 40), show(2, 'Andor', '2022-09-21', 90)],
+    'all:pv:movie': [movie(3, 'Cinderella', '2021-09-03', 60), movie(2, 'Same id other type', '2020-01-01', 10)]
+  });
+  res['n:all:pv:tv'] = 1200; res['n:all:pv:movie'] = 3400;
+  res['pop:pv:tv'] = D.parse({ type: 'tv' }, { results: [show(1, 'Bosch', '2014-02-06', 40)] });
+  var row = D.rows('pv', res, c).rows.filter(function (r) { return r.name === 'allOn'; })[0], items = D.rows('pv', res, c).items;
+  assert.deepStrictEqual(row.ids, ['tmt2', 'tmm3', 'tmt1', 'tmm2'], 'most popular first; a title in "Populare acum" too is listed here as well');
+  assert.deepStrictEqual(D.rows('pv', res, c).rows.filter(function (r) { return r.name === 'popularOn'; })[0].ids, ['tmt1']);
+  assert.strictEqual(row.total, 4600); assert.strictEqual(row.p, 'pv');
+  assert.strictEqual(items.tmt2.note, 'series'); assert.strictEqual(items.tmm3.note, 'film'); assert.deepStrictEqual(items.tmm3.dsrc, { t: 'on', p: 'pv' });
+  function order(sort) { var cc = ctx({ all: { type: 'all', sort: sort } }), r2 = {}; Object.keys(res).forEach(function (k) { r2[k.replace(/^(n:)?(all:pv:(tv|movie))$/, function (m0, n, id) { return (n || '') + id + (sort === 'pop' ? '' : '!' + sort); })] = res[k]; }); return D.rows('pv', r2, cc).rows.filter(function (r) { return r.name === 'allOn'; })[0].ids; }
+  assert.deepStrictEqual(order('new'), ['tmt2', 'tmm3', 'tmm2', 'tmt1']);
+  assert.deepStrictEqual(order('az'), ['tmt2', 'tmt1', 'tmm3', 'tmm2']);
+  var one = ctx({ all: { type: 'tv', sort: 'pop' } }), r1 = D.rows('pv', { 'all:pv:tv': res['all:pv:tv'], 'n:all:pv:tv': 1200 }, one);
+  assert.strictEqual(r1.rows[0].name, 'allOn'); assert.strictEqual(r1.rows[0].total, 1200); assert.strictEqual(r1.items.tmt2.note, null);
+  assert.strictEqual(D.rows('pv', { 'all:pv:tv': res['all:pv:tv'] }, one).rows[0].total, undefined, 'no count known: none shown');
+  // further pages: up to 50 for "Toate", 10 for the other lists
+  assert.strictEqual(D.maxPages('allOn'), 50); assert.strictEqual(D.maxPages('popularOn'), 10);
+  var paged = D.plan('pv', ctx({ more: { allOn: 60 } })).filter(function (r) { return /^all:pv:tv/.test(r.id); });
+  assert.strictEqual(paged.length, 50); assert.strictEqual(paged[49].query.page, 50);
 });

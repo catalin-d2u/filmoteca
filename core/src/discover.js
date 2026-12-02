@@ -107,6 +107,23 @@
   function premieresOn(p, ctx) {
     return req(cid('prem', p, 'tv'), '/discover/tv', 'tv', onService(p, ctx, { 'first_air_date.gte': addDays(ctx.today, -PREMIERE_DAYS), 'first_air_date.lte': ctx.today, without_genres: NOT_SHOWS }), ctx.lang);
   }
+  /** "Toate pe X" (2026-12-02): the whole catalogue of one service, films and series, with no vote or date limits,
+   *  in the order chosen (pop: most popular, new: newest out, top: best rated with enough votes, az: by name).
+   *  ctx.all: {type: all|movie|tv, sort}. An order other than the most popular asks under an id of its own (X!sort). */
+  var ALL_TYPES = ['all', 'movie', 'tv'], ALL_SORTS = ['pop', 'new', 'top', 'az'];
+  function allOpts(ctx) {
+    var a = (ctx && ctx.all) || {};
+    return { type: ALL_TYPES.indexOf(a.type) >= 0 ? a.type : 'all', sort: ALL_SORTS.indexOf(a.sort) >= 0 ? a.sort : 'pop' };
+  }
+  function allId(p, type, sort) { return cid('all', p, type) + (sort === 'pop' ? '' : '!' + sort); }
+  function allOn(p, type, ctx) {
+    var sort = allOpts(ctx).sort, x = {}, movie = type === 'movie';
+    if (sort === 'new') { x.sort_by = movie ? 'primary_release_date.desc' : 'first_air_date.desc'; x[movie ? 'primary_release_date.lte' : 'first_air_date.lte'] = ctx.today; }
+    else if (sort === 'top') { x.sort_by = 'vote_average.desc'; x['vote_count.gte'] = movie ? 300 : 100; }
+    else if (sort === 'az') x.sort_by = movie ? 'title.asc' : 'name.asc';
+    return req(allId(p, type, sort), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
+  }
+  function allTypes(ctx) { var t = allOpts(ctx).type; return t === 'all' ? ['tv', 'movie'] : [t]; }
   function popularOn(p, type, ctx) {
     var x = type === 'movie' ? { 'vote_count.gte': 50 } : { 'vote_count.gte': 20, without_genres: NOT_SHOWS };
     return req(cid('pop', p, type), '/discover/' + type, type, onService(p, ctx, x), ctx.lang);
@@ -132,16 +149,18 @@
   function plan(chip, ctx) { return withPages(withGenre(plain0(chip, ctx), genre(ctx.genre), ctx), ctx.more); }
   /** "Încarcă mai multe" (2026-11-29): the next pages of the lists a row is made of. more: {row name: pages shown}. Page n of
    *  call X is asked as X~pn with TMDB's page=n; rows() reads X and its pages as one list. */
-  var ROW_CALLS = { newShows: /^new:.*:tv/, newMovies: /^new:.*:movie/, newOn: /^new:/, popularOn: /^pop:/, premieresOn: /^prem:[^:]+:tv/,
+  var ROW_CALLS = { newShows: /^new:.*:tv/, newMovies: /^new:.*:movie/, newOn: /^new:/, popularOn: /^pop:/, allOn: /^all:/, premieresOn: /^prem:[^:]+:tv/,
     returning: /^new:.*:tv/, premieres: /^prem:tv/, trendMovies: /^trend:movie/, popMovies: /^trend:movie/, trendShows: /^trend:tv/, popShows: /^trend:tv/,
     inCinema: /^cin:now/, cinemaSoon: /^cin:soon/, soon: /^(cin:soon|soon2:)/, topMovies: /^top:movie/, topShows: /^top:tv/,
     gemsMovies: /^gems:movie/, gemsShows: /^gems:tv/ };
-  var MAX_PAGES = 10;
+  var MAX_PAGES = 10, MAX_PAGES_ALL = 50;   // "Toate": up to 1000 films and 1000 series (TMDB itself stops at 500 pages)
+  /** How many pages a row may be asked for. */
+  function maxPages(row) { return row === 'allOn' ? MAX_PAGES_ALL : MAX_PAGES; }
   function withPages(calls, more) {
     if (!more) return calls;
     var out = calls.slice();
     Object.keys(more).forEach(function (row) {
-      var re = ROW_CALLS[row], n = Math.min(MAX_PAGES, more[row] | 0); if (!re || n < 2) return;
+      var re = ROW_CALLS[row], n = Math.min(maxPages(row), more[row] | 0); if (!re || n < 2) return;
       calls.forEach(function (r) {
         if (r.details || !re.test(r.id)) return;
         for (var pg = 2; pg <= n; pg++) {
@@ -156,7 +175,7 @@
   /** A call's answer with the further pages asked for it ("Încarcă mai multe"), in page order. */
   function paged(res, id) {
     var all = res[id] || [];
-    for (var pg = 2; pg <= MAX_PAGES; pg++) if (res[id + '~p' + pg]) all = all.concat(res[id + '~p' + pg]);   // a page missing: the others still count
+    for (var pg = 2; pg <= MAX_PAGES_ALL; pg++) if (res[id + '~p' + pg]) all = all.concat(res[id + '~p' + pg]);   // a page missing: the others still count
     return all;
   }
   /** With a genre every call asks for it, under an id of its own (id#genre). The lists that have no genre of their own
@@ -187,7 +206,8 @@
   }
   function plain0(chip, ctx) {
     if (chip === 'new') { var all = []; PROVIDERS.forEach(function (p) { all.push(newOn(p.key, 'tv', ctx), newOn(p.key, 'movie', ctx)); }); return all; }
-    if (BY_KEY[chip]) return [newOn(chip, 'tv', ctx), newOn(chip, 'movie', ctx), popularOn(chip, 'tv', ctx), popularOn(chip, 'movie', ctx)];
+    if (BY_KEY[chip]) return [newOn(chip, 'tv', ctx), newOn(chip, 'movie', ctx), popularOn(chip, 'tv', ctx), popularOn(chip, 'movie', ctx)]
+      .concat(allTypes(ctx).map(function (t) { return allOn(chip, t, ctx); }));
     if (chip === 'pop') return [req('trend:movie', '/trending/movie/week', 'movie', {}, ctx.lang), req('trend:tv', '/trending/tv/week', 'tv', {}, ctx.lang)];
     if (chip === 'cin') return [cinemaNow(ctx), cinemaSoon(ctx)];
     if (chip === 'series') {
@@ -254,13 +274,24 @@
    * about it), prov (its service, or "cin"), date (a coming date, for the badge) and note (newSeries|newEpisodes|film|{s}).
    * A title shows once on a page. res: {call id: parsed answer}.
    */
+  function byName(x) { return String(x.e.c.name || '').toLowerCase(); }
+  /** The order of "Toate" when films and series are shown together (each list comes from TMDB in that order already). */
+  var ALL_ORDER = {
+    pop: function (a, b) { return b.e.pop - a.e.pop; },
+    'new': function (a, b) { var x = a.e.rel || '', y = b.e.rel || ''; return x < y ? 1 : x > y ? -1 : b.e.pop - a.e.pop; },
+    top: function (a, b) { return ((b.e.c.vote || 0) - (a.e.c.vote || 0)) || ((b.e.c.votes || 0) - (a.e.c.votes || 0)); },
+    az: function (a, b) { var x = byName(a), y = byName(b); return x < y ? -1 : x > y ? 1 : 0; }
+  };
   function rows(chip, res, ctx) {
     var items = {}, out = [], G = genre(ctx.genre);
     function at(id) { return paged(res, gid(id, G)); }   // the answer asked for the genre chosen, if any, with its further pages
-    function add(name, p, list) {
+    /** again: a title already in another list of the page is listed here too ("Toate pe X" has everything; the title
+     *  keeps what the first list said about it) */
+    function add(name, p, list, again) {
       var ids = [];
       list.forEach(function (x) {
-        if (!x || !x.e || items[x.e.c.id] || (G && !fits(x.e.c, G))) return;
+        if (!x || !x.e || (G && !fits(x.e.c, G))) return;
+        if (items[x.e.c.id]) { if (again && ids.indexOf(x.e.c.id) < 0) ids.push(x.e.c.id); return; }
         var c = copy(x.e.c); c.dsrc = x.src;
         if (x.src.p) c.prov = x.src.p;
         if (x.src.date && (x.src.t === 'cinemaOn' || x.src.t === 'episodeOn')) c.date = x.src.date;   // the badge is for coming dates
@@ -294,6 +325,17 @@
     } else if (BY_KEY[chip]) {
       add('newOn', chip, merged([[cid('new', chip, 'tv'), chip, 'tv'], [cid('new', chip, 'movie'), chip, 'movie']], function (p) { return { t: 'newOn', p: p }; }));
       add('popularOn', chip, merged([[cid('pop', chip, 'tv'), chip], [cid('pop', chip, 'movie'), chip]], function (p) { return { t: 'on', p: p }; }));
+      var ao = allOpts(ctx), both = ao.type === 'all', total = 0, known = false, seenAll = {}, every = [];
+      allTypes(ctx).forEach(function (t) {
+        var id = allId(chip, t, ao.sort), n = res['n:' + gid(id, G)];
+        if (typeof n === 'number') { total += n; known = true; }
+        at(id).forEach(function (e) {
+          if (seenAll[e.c.id]) return; seenAll[e.c.id] = 1;
+          every.push({ e: e, src: { t: 'on', p: chip }, note: both ? (t === 'movie' ? 'film' : 'series') : null });
+        });
+      });
+      add('allOn', chip, every.sort(ALL_ORDER[ao.sort]), true);
+      out.forEach(function (r) { if (r.name === 'allOn' && known) r.total = total; });
     } else if (chip === 'series') {
       // first shown lately on our services; then older series with new episodes; then new series anywhere else
       var newOnOurs = function (p) { return { t: 'newOn', p: p }; };
@@ -368,6 +410,6 @@
   }
 
   var api = { CHIPS: CHIPS, PROVIDERS: PROVIDERS, GENRES: GENRES, genre: genre, QUERY_FIELDS: QUERY_FIELDS, REGION: REGION, provider: provider, providerIds: providerIds, keepProviders: keepProviders,
-    plan: plan, ROW_CALLS: ROW_CALLS, MAX_PAGES: MAX_PAGES, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
+    plan: plan, ROW_CALLS: ROW_CALLS, MAX_PAGES: MAX_PAGES, maxPages: maxPages, ALL_TYPES: ALL_TYPES, ALL_SORTS: ALL_SORTS, allOpts: allOpts, followUps: followUps, parse: parse, parseDetails: parseDetails, rows: rows, where: where, dayMonth: dayMonth, addDays: addDays, regionOf: regionOf };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.discover = api; }
 })(this);

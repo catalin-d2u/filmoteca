@@ -60,7 +60,9 @@ struct SrcLine {
 struct RecRow: Identifiable {
     var id: String { key }
     let key: String, title: String, ids: [String]
-    var canAsk = false, pages = 1
+    var canAsk = false, pages = 1, maxPages = 10
+    /// "Toate pe X": how many titles TMDB has in it ("6.842 titluri"), else nil.
+    var count: String? = nil
 }
 struct RecPage {
     var items: [String: Sugg] = [:], rows: [RecRow] = []
@@ -71,7 +73,8 @@ struct RecPage {
         for (k, v) in o["items"] as? [String: Any] ?? [:] { if let r = v as? [String: Any] { items[k] = Sugg(raw: r) } }
         rows = (o["rows"] as? [[String: Any]] ?? []).enumerated().map { i, r in
             RecRow(key: r["name"] as? String ?? "\(i)", title: r["title"] as? String ?? r["name"] as? String ?? "", ids: (r["ids"] as? [String] ?? []).filter { items[$0] != nil },
-                   canAsk: r["canAsk"] as? Bool == true, pages: (r["pages"] as? NSNumber)?.intValue ?? 1)
+                   canAsk: r["canAsk"] as? Bool == true, pages: (r["pages"] as? NSNumber)?.intValue ?? 1,
+                   maxPages: (r["maxPages"] as? NSNumber)?.intValue ?? (o["maxPages"] as? NSNumber)?.intValue ?? 10, count: r["count"] as? String)
         }
         note = (o["note"] as? String).flatMap { $0.isEmpty ? nil : $0 }; empty = (o["empty"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         refreshing = o["refreshing"] as? Bool == true; stale = o["stale"] as? Bool == true; troubled = o["troubled"] as? Bool == true
@@ -120,6 +123,11 @@ final class RecsModel: ObservableObject {
     @Published private(set) var genre: String?
     @Published private(set) var genreLabel = ""
     @Published var chip = "new"
+    /// "Toate pe X": films and/or series, the order (labels from the TV's texts).
+    @Published private(set) var allTypes: [(key: String, name: String)] = []
+    @Published private(set) var allSorts: [(key: String, name: String)] = []
+    @Published private(set) var allType = "all"
+    @Published private(set) var allSort = "pop"
     @Published var disc: RecPage?
     @Published private(set) var discBusy = false
     @Published private(set) var moreBusy: String?
@@ -212,7 +220,7 @@ final class RecsModel: ObservableObject {
         func drop(_ p: inout RecPage?) {
             guard var x = p else { return }
             x.items[c.id] = nil
-            x.rows = x.rows.map { RecRow(key: $0.key, title: $0.title, ids: $0.ids.filter { $0 != c.id }, canAsk: $0.canAsk, pages: $0.pages) }.filter { !$0.ids.isEmpty }
+            x.rows = x.rows.map { RecRow(key: $0.key, title: $0.title, ids: $0.ids.filter { $0 != c.id }, canAsk: $0.canAsk, pages: $0.pages, maxPages: $0.maxPages, count: $0.count) }.filter { !$0.ids.isEmpty }
             p = x
         }
         withAnimation { drop(&forYou); drop(&disc); list.removeAll { $0.id == c.id } }
@@ -247,14 +255,18 @@ final class RecsModel: ObservableObject {
         genres = (o["genres"] as? [[String: Any]] ?? []).map { ($0["key"] as? String ?? "", $0["name"] as? String ?? "", $0["filmsOnly"] as? Bool == true) }
         genre = o["genre"] as? String; genreLabel = o["genreLabel"] as? String ?? ""
         if let c = o["chip"] as? String, !c.isEmpty, disc == nil { chip = c }
+        allTypes = (o["allTypes"] as? [[String: Any]] ?? []).map { ($0["key"] as? String ?? "", $0["name"] as? String ?? "") }
+        allSorts = (o["allSorts"] as? [[String: Any]] ?? []).map { ($0["key"] as? String ?? "", $0["name"] as? String ?? "") }
+        allType = o["allType"] as? String ?? "all"; allSort = o["allSort"] as? String ?? "pop"
     }
-    func openDiscover(_ model: AppModel, chip k: String? = nil, force: Bool = false) async {
+    /// keep: the page on screen stays while the new one is asked for ("Toate": another order or type).
+    func openDiscover(_ model: AppModel, chip k: String? = nil, force: Bool = false, keep: Bool = false) async {
         if let k { chip = k }
         let pid = Self.pid(model), want = chip
         discGen += 1; let gen = discGen
         func current() -> Bool { gen == discGen && Self.pid(model) == pid }
         let cached = RecPage(try? await js.call("discCached", [pid, want]))
-        if current() { disc = cached }
+        if current(), cached != nil || !keep { disc = cached }
         guard current(), force || cached == nil || cached!.stale || cached!.troubled else { if gen == discGen { discBusy = false }; return }
         discBusy = true
         defer { if gen == discGen { discBusy = false } }   // the newest call decides the spinner
@@ -265,6 +277,13 @@ final class RecsModel: ObservableObject {
         _ = try? await js.call("setGenre", [orNull(k)])
         await setupDiscover()
         await openDiscover(model, force: true)
+    }
+    /// "Toate pe X": another type (all|movie|tv) or order (pop|new|top|az); nil keeps that one.
+    func setAll(type: String? = nil, sort: String? = nil, _ model: AppModel) async {
+        if let o = try? await js.call("setAll", [orNull(type), orNull(sort)]) as? [String: Any] {
+            allType = o["type"] as? String ?? allType; allSort = o["sort"] as? String ?? allSort
+        }
+        await openDiscover(model, keep: true)
     }
     func loadMore(_ row: String, _ model: AppModel) async {
         guard moreBusy == nil else { return }

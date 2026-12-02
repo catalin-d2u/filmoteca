@@ -473,6 +473,7 @@ struct DiscoverView: View {
                                 .background(GeometryReader { g in Color.clear.preference(key: CoverBottom.self, value: g.frame(in: .named("disc")).maxY) })
                         }
                         if p.rows.count > 1 { rowTabs(p) }
+                        if let row, row.key == "allOn" { allBar(row) }
                         if let row {
                             LazyVGrid(columns: cols, spacing: 14) {
                                 ForEach(row.ids, id: \.self) { id in
@@ -485,7 +486,7 @@ struct DiscoverView: View {
                                 }
                             }
                             .padding(.horizontal, 18)
-                            if row.canAsk && row.pages < p.maxPages {
+                            if row.canAsk && row.pages < row.maxPages {
                                 Button { Task { await recs.loadMore(row.key, model) } } label: {
                                     HStack(spacing: 8) { if recs.moreBusy == row.key { ProgressView().tint(.white) }; Text(recs.t("loadMore")) }.frame(maxWidth: .infinity)
                                 }
@@ -561,6 +562,41 @@ struct DiscoverView: View {
                 }
             }
             .padding(.horizontal, 18)
+        }
+    }
+
+    /// "Toate pe X": films and series / films / series, the order, and how many titles there are.
+    func allBar(_ row: RecRow) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 2) {
+                        ForEach(recs.allTypes, id: \.key) { t in
+                            Button { Task { await recs.setAll(type: t.key, model) } } label: {
+                                Text(t.name).font(.footnote.weight(.semibold)).lineLimit(1)
+                                    .foregroundStyle(recs.allType == t.key ? .white : .white.opacity(0.7))
+                                    .padding(.horizontal, 11).frame(height: 30)
+                                    .background(recs.allType == t.key ? Color.white.opacity(0.25) : .clear, in: Capsule())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3).background(Color.white.opacity(0.08), in: Capsule())
+                    Menu {
+                        ForEach(recs.allSorts, id: \.key) { o in
+                            Button { Task { await recs.setAll(sort: o.key, model) } } label: {
+                                if recs.allSort == o.key { Label(o.name, systemImage: "checkmark") } else { Text(o.name) }
+                            }
+                        }
+                    } label: {
+                        Text(recs.t("allOrder").replacingOccurrences(of: "{o}", with: recs.allSorts.first { $0.key == recs.allSort }?.name ?? "") + " ▾")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                            .padding(.horizontal, 12).frame(height: 36).background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    if recs.discBusy { ProgressView().tint(.white).scaleEffect(0.8) }
+                }
+                .padding(.horizontal, 18)
+            }
+            if let n = row.count { Text(n).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18) }
         }
     }
 
