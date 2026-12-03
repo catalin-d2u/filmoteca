@@ -59,7 +59,9 @@ struct RootView: View {
                 let wasAway = model.away
                 model.reachChanged(away)
                 if away { error = nil }
-                else if wasAway && model.isConfigured && !model.isConnected { Task { await boot(); await model.refreshProgress() } }   // back home: the stick again
+                else if wasAway && model.isConfigured {   // back home: the stick again (a session from before the trip is renewed first)
+                    Task { if model.isConnected { await model.resumeFromBackground() } else { await boot(); await model.refreshProgress() } }
+                }
             }
             await boot()
         }

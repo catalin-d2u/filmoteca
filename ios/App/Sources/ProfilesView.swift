@@ -46,7 +46,7 @@ struct ProfilePickerView: View {
                             if !managing {
                                 Button { creating = true } label: { AddProfileTile(size: l.tile) }
                                     .buttonStyle(ProfileButtonStyle())
-                                    .disabled(!model.isConnected).opacity(model.isConnected ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
+                                    .disabled(!model.isConnected || model.away).opacity(model.isConnected && !model.away ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
                             }
                         }
                         .padding(.top, wide ? 44 : 30)
@@ -58,7 +58,7 @@ struct ProfilePickerView: View {
                             if managing {
                                 Button(L("Gata", "Done")) { managing = false }.buttonStyle(OutlineButtonStyle(solid: true))
                             } else {
-                                if model.isConnected && !model.profiles.isEmpty {
+                                if model.isConnected && !model.away && !model.profiles.isEmpty {
                                     Button(L("Gestionează profilurile", "Manage profiles")) { managing = true }.buttonStyle(OutlineButtonStyle())
                                 }
                                 NavigationLink { DiagnosticsView() } label: { Text(L("Diagnostic", "Diagnostics")) }
@@ -128,6 +128,7 @@ extension ProfilePickerView {
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.awayText)
                 if model.profiles.isEmpty { Text(model.noCachedProfilesText).foregroundStyle(.white.opacity(0.7)) }
+                else { Text(L("Profilurile noi se adaugă doar acasă.", "New profiles can be added only at home.")).foregroundStyle(.white.opacity(0.7)) }
             }
             .font(.footnote).foregroundStyle(.white.opacity(0.9)).multilineTextAlignment(.leading)
         }

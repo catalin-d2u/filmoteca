@@ -207,7 +207,7 @@ final class AppModel: ObservableObject {
     func select(_ p: Record) async { profile = p; await refreshProgress() }
     /// "Marchează ca văzut / nevăzut" and "Scoate din Continuă" ("hide"): one save of the episode's record, at the spot it has.
     func mark(_ e: Entry, _ event: String) async throws {
-        guard let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline(L("Neconectat", "Not connected")) }
+        guard !away, let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline(away ? L("Merge doar acasă, pe Wi-Fi", "Works only at home, on Wi-Fi") : L("Neconectat", "Not connected")) }
         let r = progress[e.id]
         let sess = try ProgressSession(store: s, profileId: pid, itemId: e.id, durationMs: ProgressRules.int64(r?["durationMs"]))
         _ = try await sess.start()
@@ -222,7 +222,7 @@ final class AppModel: ObservableObject {
     var scannedAt: Date? { defaults.object(forKey: "hh.scannedAt") as? Date }
     private var autoFailedAt = Date.distantPast
     func autoScanDue(now: Date = Date()) -> Bool {
-        guard !AppModel.isDemo, !scanning, store != nil, now.timeIntervalSince(autoFailedAt) > Self.autoRetryAfter else { return false }
+        guard !AppModel.isDemo, !scanning, !away, store != nil, now.timeIntervalSince(autoFailedAt) > Self.autoRetryAfter else { return false }
         return now.timeIntervalSince(scannedAt ?? .distantPast) > Self.autoScanAfter
     }
     /// The quiet scan: how many new files it found, nil when it did not run or failed.
@@ -268,6 +268,7 @@ final class AppModel: ObservableObject {
     // MARK: scan (SMB walk + fingerprint; reuses the shared index so known files need no reads)
     func scan(progress report: @escaping (String) -> Void) async throws {
         guard !scanning else { return }
+        guard !away else { throw CoreError.offline(L("Biblioteca se scanează doar acasă, pe Wi-Fi", "The library is scanned only at home, on Wi-Fi")) }
         guard let a = adapter, let s = store else { throw CoreError.offline(L("Neconectat", "Not connected")) }
         scanning = true
         defer { scanning = false }

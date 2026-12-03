@@ -271,7 +271,7 @@ final class SelfTest: ObservableObject {
         await m.select(m.profiles[0])
         guard m.profile?["name"] as? String == "Cătălin" else { return "a kept profile could not be picked" }
         // on Wi-Fi the attempt starts; leaving the Wi-Fi meanwhile ends the wait at once (the attempt alone would take 12 s)
-        Reach.shared.simulate(away: false); m.reachChanged(false)
+        Reach.shared.simulate(away: false)
         let m2 = AppModel()
         t0 = Date()
         let waiting = Task { await m2.ensureConnected() }

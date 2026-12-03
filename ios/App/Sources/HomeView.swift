@@ -170,7 +170,6 @@ struct HomeView: View {
             .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 18)
     }
 
-    /// The signature's last day: when the app stops starting, and how to renew it.
     /// Away from home: the library is the one kept on this device; its videos play only on the home Wi-Fi.
     var awayBanner: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -187,6 +186,7 @@ struct HomeView: View {
         .padding(.horizontal, 18).padding(.top, 8)
     }
 
+    /// The signature's last day: when the app stops starting, and how to renew it.
     func expiryBanner(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "clock.badge.exclamationmark").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
