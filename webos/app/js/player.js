@@ -610,7 +610,7 @@
   }
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
   function showUpNext(nx) {
-    if (autoChain >= STILL_AFTER) return showStill(nx);
+    if (autoChain >= STILL_AFTER && session) return showStill(nx);
     hideSkip();
     var card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
     state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null };
@@ -710,6 +710,7 @@
   function close() {
     if (state.userClosed) return state.closingPromise || Promise.resolve();   // Back pressed twice: save once
     state.userClosed = true;
+    autoChain = 0;   // a chain left by an episode that closed by itself must not cut a later viewing short
     var saving = stopSession(), closed = state;   // also while the next episode was being prepared: Back stops that
     clearTimeout(osdTimer); clearTimeout(state.seekTimer); state.userSeekTarget = null;
     stopEmbedded();
@@ -782,9 +783,9 @@
     if (!session || !v || state.closing || !state.firstFrame) return;
     var st = state;
     if (document.hidden) { if (!v.paused) v.pause(); if (!state.completed) session.background(v.currentTime * 1000).catch(onSaveError); }   // a finished episode keeps its mark
-    else session.refresh().then(function (r) { if (state === st && !st.closing && r.changed && v.paused) { state.programmaticSeek = true; v.currentTime = r.resumeMs / 1000; App.toast(T.resumeAt + ' ' + fmt(r.resumeMs / 1000)); } }).catch(function () {});
+    else session.refresh().then(function (r) { if (state === st && !st.closing && r.changed && v.paused && !(st.upnext && st.upnext.still)) { state.programmaticSeek = true; v.currentTime = r.resumeMs / 1000; App.toast(T.resumeAt + ' ' + fmt(r.resumeMs / 1000)); } }).catch(function () {});
   });
-  window.addEventListener('beforeunload', function () { if (session && v) session.background(v.currentTime * 1000).catch(function () {}); });
+  window.addEventListener('beforeunload', function () { if (session && v && !state.completed) session.background(v.currentTime * 1000).catch(function () {}); });
 
   window.Player = { open: open, close: close, onKey: onKey, isOpen: function () { return !$('player').classList.contains('hidden'); }, fmt: fmt, session: function () { return session; },
     startedAt: function () { return (state && state.startWall) || 0; },

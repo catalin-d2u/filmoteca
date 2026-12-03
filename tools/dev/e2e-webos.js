@@ -434,7 +434,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var e2rec = await stillStore.get(core.progress.collectionFor(A.profileId), capIds[1]);
     step('still watching: after 3 auto episodes the credits stop with "Încă te uiți?" (Continuă focused, 10:00 to leave), right + OK leaves and the episode stays watched',
       sq1.shown && sq1.paused && !sq1.card && !sq1.osd && sq1.focus === 'still-go' && /Încă te uiți\?/.test(sq1.text) && /Ies din serial/.test(sq1.text) && /Urmează: S01E03/.test(sq1.text) && /ies singur în/.test(sq1.text) &&
-      sq2.paused && Math.abs(sq2.t - sq1.t) < 0.3 && sq2.left !== sq1.left && /^9:5\d$/.test(sq2.left) && sqR.focus === 'still-out' && e2rec && e2rec.watched === true,
+      sq2.paused && Math.abs(sq2.t - sq1.t) < 0.3 && sq2.left !== sq1.left && /^9:5\d$/.test(sq2.left) && sqR.focus === 'still-out' && e2rec && e2rec.watched === true && e2rec.event === 'complete',
       JSON.stringify({ at: sq1.t, focus: sq1.focus, left: [sq1.left, sq2.left], right: sqR.focus, e2: e2rec && [e2rec.event, e2rec.watched] }));
     await stillOpen(capIds[0], 3);   // nobody answers: the player closes by itself
     var sqA = await stillNow();
@@ -453,7 +453,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var sqC = await stillNow();
     var e3rec = await stillStore.get(core.progress.collectionFor(A.profileId), capIds[2]);
     step('still watching: no answer → the player closes by itself (E01 watched); OK on Continuă starts the next episode (E04) and the question goes away',
-      sqA.shown && sqM.focus === 'still-out' && sqK.focus === 'still-go' && !sqC.shown && sqC.player && e1rec && e1rec.watched === true && e3rec && e3rec.watched === true,
+      sqA.shown && sqM.focus === 'still-out' && sqK.focus === 'still-go' && !sqC.shown && sqC.player && e1rec && e1rec.watched === true && e1rec.event === 'complete' && e3rec && e3rec.watched === true && e3rec.event === 'complete',
       JSON.stringify({ e1: e1rec && [e1rec.event, e1rec.watched], e3: e3rec && [e3rec.event, e3rec.watched], after: { shown: sqC.shown, player: sqC.player }, mouse: sqM.focus, key: sqK.focus }));
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await page.waitForSelector('#player.hidden', { state: 'attached' });
