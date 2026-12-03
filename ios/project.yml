@@ -35,6 +35,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Filmoteca
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"   # without it XcodeGen writes 1.0 and Diagnostic showed "Filmoteca 1.0"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: { UIColorName: LaunchBg, UIImageName: LaunchLogo, UIImageRespectsSafeAreaInsets: false }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
