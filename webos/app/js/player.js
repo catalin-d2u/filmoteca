@@ -6,7 +6,8 @@
   var HH = window.HH;
   var v, osd, menu, overlay, session, entry, profile, opts, state = {};
   var SEEK_STEP = 10, SIZES = [0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2], DELAY_STEP = 500;
-  var autoChain = 0;   // episodes started by the countdown without a key press; after 3 the countdown waits for someone
+  var autoChain = 0;   // episodes started by the countdown without a key press; after STILL_AFTER the app asks "Încă te uiți?"
+  var STILL_AFTER = 3, STILL_EXIT_S = 600;   // nobody answers the question for 10 minutes: the player closes by itself
 
   function $(id) { return document.getElementById(id); }
   function fmt(sec) { sec = Math.max(0, Math.floor(sec || 0)); var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60; return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s; }
@@ -88,7 +89,7 @@
       if (state.programmaticSeek) { state.programmaticSeek = false; return; }
       session.seeked(v.currentTime * 1000).catch(onSaveError);
     };
-    v.onpause = function () { paintToggle(); if (session && !v.ended && !state.closing && !state.nextPending) session.pause(v.currentTime * 1000).catch(onSaveError); };
+    v.onpause = function () { paintToggle(); if (session && !v.ended && !state.closing && !state.nextPending && !state.completed) session.pause(v.currentTime * 1000).catch(onSaveError); };
     v.onplay = paintToggle;
     v.ontimeupdate = function () {
       if (!session || state.closing) return;
@@ -609,19 +610,19 @@
   }
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
   function showUpNext(nx) {
+    if (autoChain >= STILL_AFTER) return showStill(nx);
     hideSkip();
-    var wait = autoChain < 3, card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
-    state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null, auto: wait };
+    var card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
+    state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null };
     // the card takes the remote, like on Netflix: with the controls open, OK used to press whatever button of the bar
     // was focused (often "Următorul", so the card's own OK then skipped one more episode)
     if (!menu.classList.contains('hidden') || !osd.classList.contains('hidden')) quietOsd();
     card.innerHTML = (img ? '<div class="still">' + Meta.img(img) + '</div>' : '') + '<div class="body"><div class="k">' + T.next + '</div>' +
       '<div class="t">' + esc(HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div>' +
       '<span class="btn play focus" id="upnext-go"><span class="fill"></span><span class="lbl">' + Icon.x('play') + ' ' + T.playNow + '</span></span>' +
-      (wait ? '<div class="cd">' + T.startsIn + ' <b id="upnext-left">' + HH.skips.COUNTDOWN_S + '</b> s</div>' : '') + '</div>';
+      '<div class="cd">' + T.startsIn + ' <b id="upnext-left">' + HH.skips.COUNTDOWN_S + '</b> s</div></div>';
     card.classList.remove('hidden');
     $('upnext-go').onclick = function () { upNextGo(false); };
-    if (!wait) return;
     var fill = card.querySelector('.fill'), N = HH.skips.COUNTDOWN_S;
     function grow(left) { fill.style.width = (100 * (N - left + 1) / N) + '%'; }   // the bar fills during the coming second
     fill.style.transition = 'width 1s linear';
@@ -636,6 +637,53 @@
   function hideUpNext() {
     var u = state.upnext; if (u && u.timer) clearInterval(u.timer);
     state.upnext = null; var c = $('upnext'); if (c) { c.classList.add('hidden'); c.innerHTML = ''; }
+    c = $('still'); if (c) { c.classList.add('hidden'); c.innerHTML = ''; }
+  }
+  function mmss(s) { s = Math.max(0, s); return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60); }
+  /** "Încă te uiți?" (like Netflix): after STILL_AFTER episodes started by the countdown with no key pressed, the picture
+   *  stops at the credits and the app asks instead of starting one more episode. The credits count as watched, as with the
+   *  countdown. Continuă starts the next episode; "Ies din serial", Back, or 10 minutes with no answer close the player. */
+  function showStill(nx) {
+    hideSkip();
+    if (!menu.classList.contains('hidden') || !osd.classList.contains('hidden')) quietOsd();
+    if (!state.completed) { state.completed = true; state.completing = session.complete().catch(onSaveError); }
+    v.pause();   // after the mark: a pause saved now would take the episode's "watched" away
+    var box = $('still');   // the paused picture stays behind it, darkened
+    state.upnext = { nx: nx, still: true, left: STILL_EXIT_S, timer: null, focus: 0 };
+    box.innerHTML = '<div class="q">' +
+      '<div class="k">' + esc($('osd-title').textContent) + '</div><h1>' + T.stillQ + '</h1>' +
+      '<p>' + esc(T.stillWhy.replace('{n}', STILL_AFTER)) + '</p>' +
+      '<div class="row"><span class="q-btn go focus" id="still-go">' + Icon.x('play') + ' ' + T.stillGo + '</span>' +
+      '<span class="q-btn out" id="still-out">' + Icon.x('back') + ' ' + T.stillExit + '</span></div>' +
+      '<div class="nx">' + esc(T.upNextShort + ' ' + HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div>' +
+      '<div class="auto">' + T.stillAuto + ' <b id="still-left">' + mmss(STILL_EXIT_S) + '</b><div class="bar"><i id="still-bar"></i></div></div></div>';
+    box.classList.remove('hidden');
+    $('still-go').onclick = function () { stillPick(0); };
+    $('still-out').onclick = function () { stillPick(1); };
+    var u = state.upnext;
+    // the Magic Remote's pointer follows only a real move: a pointer left still where the screen opens (the viewer is asleep)
+    // must not take the focus to "Ies din serial" by itself
+    box.onmousemove = function (e) {
+      var at = e.screenX + ',' + e.screenY; if (u.pt === undefined) u.pt = at; else if (at !== u.pt) u.moved = true;
+      var b = u.moved && document.body.classList.contains('pointer') && e.target.closest && e.target.closest('.q-btn');
+      if (b) stillFocus(b.id === 'still-out' ? 1 : 0);
+    };
+    u.timer = setInterval(function () {
+      if (state.upnext !== u) return clearInterval(u.timer);
+      u.left--; var el = $('still-left'), bar = $('still-bar');
+      if (el) el.textContent = mmss(u.left);
+      if (bar) bar.style.width = (100 * (STILL_EXIT_S - u.left) / STILL_EXIT_S) + '%';
+      if (u.left <= 0) stillPick(1);
+    }, 1000);
+  }
+  function stillFocus(i) {
+    var u = state.upnext; if (!u || !u.still) return;
+    u.focus = i; $('still-go').classList.toggle('focus', i === 0); $('still-out').classList.toggle('focus', i === 1);
+  }
+  function stillPick(i) {
+    var u = state.upnext; if (!u || !u.still || state.closing) return;
+    autoChain = 0;   // somebody answered (or nobody did and the player closes): count again from zero
+    if (i === 0) upNextGo(false); else { hideUpNext(); close(); }
   }
   function upNextGo(auto) {
     var u = state.upnext, st = state; if (!u || state.closing) return;
@@ -644,14 +692,14 @@
     // and the next tick showed it again (a second OK then counted as a new press). Now the picture stops and waits.
     st.nextPending = true;
     var nx = u.nx; hideUpNext(); hideSkip(); v.pause();
-    var done = state.completed ? Promise.resolve() : (state.completed = true, session.complete().catch(function () {}));   // credits count as watched
+    var done = state.completed ? (state.completing || Promise.resolve()) : (state.completed = true, session.complete().catch(function () {}));   // credits count as watched
     done.then(function () { if (state === st && !st.userClosed) playNext(nx); });
   }
   function stopSession() {
     if (state.closing) return state.stopPromise || Promise.resolve();
     state.closing = true;
     var pos = v && !isNaN(v.currentTime) ? v.currentTime * 1000 : 0;
-    var p = session && state.firstFrame && !v.ended && !state.completed ? session.stop(pos).catch(function () {}) : Promise.resolve();
+    var p = session && state.firstFrame && !v.ended && !state.completed ? session.stop(pos).catch(function () {}) : (state.completing || Promise.resolve());
     hideSkip(); hideUpNext();
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
     state.stopPromise = p;
@@ -679,6 +727,13 @@
     if (state.closing) { if (!state.userClosed && (e.keyCode === Nav.KEY.BACK || e.keyCode === Nav.KEY.ESC || e.keyCode === Nav.KEY.BACKSPACE || e.keyCode === Nav.KEY.STOP)) close(); return true; }
     var k = e.keyCode, K = Nav.KEY, osdOpen = !osd.classList.contains('hidden'), menuOpen = !menu.classList.contains('hidden');
     autoChain = 0;   // someone is watching
+    if (state.upnext && state.upnext.still && !state.nextPending) {   // "Încă te uiți?" holds the remote
+      if (k === K.LEFT || k === K.RIGHT) stillFocus(k === K.LEFT ? 0 : 1);
+      else if (k === K.OK) stillPick(state.upnext.focus);
+      else if (k === K.PLAY || k === K.PLAYPAUSE) stillPick(0);
+      else if (k === K.BACK || k === K.ESC || k === K.BACKSPACE || k === K.STOP) stillPick(1);
+      return true;
+    }
     if (state.nextPending || state.loading) { if (k === K.BACK || k === K.ESC || k === K.BACKSPACE || k === K.STOP) close(); return true; }   // the next episode is starting / the stick is answering
     if (k !== K.BACK && k !== K.ESC && k !== K.BACKSPACE) state.osdAuto = false;
     if (state.upnext && !menuOpen && !osdOpen) {
@@ -713,26 +768,26 @@
   // Magic Remote pointer: moving it brings up the controls (and keeps them up); a click on the picture shows or hides them.
   var lastMove = 0;
   $('player').addEventListener('mousemove', function () {
-    if (!state || state.closing || state.nextPending || state.loading || $('player').classList.contains('hidden') || !document.body.classList.contains('pointer')) return;
+    if (!state || state.closing || state.nextPending || state.loading || (state.upnext && state.upnext.still) || $('player').classList.contains('hidden') || !document.body.classList.contains('pointer')) return;
     var now = Date.now(); if (now - lastMove < 250) return; lastMove = now;
     if (!menu.classList.contains('hidden')) return;
     if (osd.classList.contains('hidden')) showOsd(true); else { state.osdAuto = false; clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 5000); }   // pointing at the bar: it is the viewer's now
   });
   $('player').addEventListener('click', function (e) {
-    if (!e.detail || !state || state.closing || state.nextPending || state.loading || e.target.closest('[data-f], .panel, .upnext, .skipbtn, #player-menu')) return;
+    if (!e.detail || !state || state.closing || state.nextPending || state.loading || e.target.closest('[data-f], .panel, .upnext, .stillq, .skipbtn, #player-menu')) return;
     if (osd.classList.contains('hidden')) showOsd(true); else hideOsd();
   });
   // Flush on background/suspend; refresh when visible again.
   document.addEventListener('visibilitychange', function () {
     if (!session || !v || state.closing || !state.firstFrame) return;
     var st = state;
-    if (document.hidden) { if (!v.paused) v.pause(); session.background(v.currentTime * 1000).catch(onSaveError); }
+    if (document.hidden) { if (!v.paused) v.pause(); if (!state.completed) session.background(v.currentTime * 1000).catch(onSaveError); }   // a finished episode keeps its mark
     else session.refresh().then(function (r) { if (state === st && !st.closing && r.changed && v.paused) { state.programmaticSeek = true; v.currentTime = r.resumeMs / 1000; App.toast(T.resumeAt + ' ' + fmt(r.resumeMs / 1000)); } }).catch(function () {});
   });
   window.addEventListener('beforeunload', function () { if (session && v) session.background(v.currentTime * 1000).catch(function () {}); });
 
   window.Player = { open: open, close: close, onKey: onKey, isOpen: function () { return !$('player').classList.contains('hidden'); }, fmt: fmt, session: function () { return session; },
     startedAt: function () { return (state && state.startWall) || 0; },
-    preview: { skip: showSkip, upNext: showUpNext, hide: function () { hideSkip(); hideUpNext(); } },   // for the demo screenshots (tools/dev/tv-demo.js)
+    preview: { skip: showSkip, upNext: showUpNext, still: function (n, exitS) { autoChain = n; if (exitS) STILL_EXIT_S = exitS; }, hide: function () { hideSkip(); hideUpNext(); } },   // for the demo screenshots (tools/dev/tv-demo.js)
     embedded: function () { var j = state && state.embedActive; return j && { lines: j.cues.length, ranges: j.ranges.map(function (r) { return [r[0], r[1]]; }), resumeAt: j.resumeAt, atEnd: j.atEnd, running: j.running }; } };   // browser test
 })();

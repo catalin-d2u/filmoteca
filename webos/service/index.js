@@ -8,7 +8,7 @@ var httpx = require('./lib/http');
 var zlib = require('zlib');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.27';
+var VERSION = '0.3.28';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {

@@ -409,6 +409,54 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var movedTo = await page.evaluate(function () { return Nav.current() && Nav.current().dataset.id; });
     step('remote: after leaving an episode the focus is back on it and the arrows still move it',
       backOn === 'e-' + capIds[1] && movedTo && movedTo !== backOn, 'back on ' + backOn + ', up → ' + movedTo);
+    // ---- "Încă te uiți?": after 3 episodes started by the countdown with no key pressed, the picture stops at the credits and asks ----
+    var stillStore = new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('stillchk'));
+    async function stillOpen(id, exitS) {
+      await page.evaluate(function (k) { App.go('detail', { key: k }); }, capKey);
+      await page.waitForSelector('[data-ep="' + id + '"]');
+      await page.click('[data-ep="' + id + '"]');
+      await page.waitForFunction(function () { var v = document.getElementById('video'); return !document.getElementById('player').classList.contains('hidden') && v.readyState >= 2 && v.currentTime > 0.3 && !v.paused; }, null, { timeout: 20000 });
+      await page.evaluate(function (x) { Player.preview.still(3, x); document.getElementById('video').currentTime = 117; }, exitS || 600);
+      await page.waitForSelector('#still:not(.hidden)', { timeout: 15000 });
+    }
+    function stillNow() { return page.evaluate(function () { var v = document.getElementById('video'), q = document.getElementById('still'), f = q.querySelector('.q-btn.focus'); return { shown: !q.classList.contains('hidden'), paused: v.paused, t: v.currentTime, text: q.textContent, focus: f && f.id, left: (document.getElementById('still-left') || {}).textContent, card: !document.getElementById('upnext').classList.contains('hidden'), osd: !document.getElementById('osd').classList.contains('hidden'), player: !document.getElementById('player').classList.contains('hidden') }; }); }
+    await stillOpen(capIds[1]);
+    var sq1 = await stillNow();
+    await page.screenshot({ path: path.join(shots, '11b-still-watching.png') });
+    await sleep(2300);
+    var sq2 = await stillNow();
+    await page.keyboard.press('ArrowRight');
+    var sqR = await stillNow();
+    await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');   // "Ies din serial"
+    await page.waitForSelector('#player.hidden', { state: 'attached', timeout: 10000 });
+    await sleep(1500);
+    var e2rec = await stillStore.get(core.progress.collectionFor(A.profileId), capIds[1]);
+    step('still watching: after 3 auto episodes the credits stop with "Încă te uiți?" (Continuă focused, 10:00 to leave), right + OK leaves and the episode stays watched',
+      sq1.shown && sq1.paused && !sq1.card && !sq1.osd && sq1.focus === 'still-go' && /Încă te uiți\?/.test(sq1.text) && /Ies din serial/.test(sq1.text) && /Urmează: S01E03/.test(sq1.text) && /ies singur în/.test(sq1.text) &&
+      sq2.paused && Math.abs(sq2.t - sq1.t) < 0.3 && sq2.left !== sq1.left && /^9:5\d$/.test(sq2.left) && sqR.focus === 'still-out' && e2rec && e2rec.watched === true,
+      JSON.stringify({ at: sq1.t, focus: sq1.focus, left: [sq1.left, sq2.left], right: sqR.focus, e2: e2rec && [e2rec.event, e2rec.watched] }));
+    await stillOpen(capIds[0], 3);   // nobody answers: the player closes by itself
+    var sqA = await stillNow();
+    await page.waitForSelector('#player.hidden', { state: 'attached', timeout: 10000 });
+    await sleep(1500);
+    var e1rec = await stillStore.get(core.progress.collectionFor(A.profileId), capIds[0]);
+    await page.evaluate(function () { Player.preview.still(0, 600); });
+    await stillOpen(capIds[2]);   // the pointer of the click on E03 is still on screen: it must not move the focus
+    await page.mouse.move(700, 640);  // a real move onto "Ies din serial" does…
+    await page.mouse.move(720, 645);
+    var sqM = await stillNow();
+    await page.keyboard.press('ArrowLeft');   // …and the remote's arrow brings it back to Continuă
+    var sqK = await stillNow();
+    await page.keyboard.press('Enter');   // Continuă
+    await page.waitForFunction(function () { var v = document.getElementById('video'); return /S01E04/.test(document.getElementById('osd-sub').textContent) && v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
+    var sqC = await stillNow();
+    var e3rec = await stillStore.get(core.progress.collectionFor(A.profileId), capIds[2]);
+    step('still watching: no answer → the player closes by itself (E01 watched); OK on Continuă starts the next episode (E04) and the question goes away',
+      sqA.shown && sqM.focus === 'still-out' && sqK.focus === 'still-go' && !sqC.shown && sqC.player && e1rec && e1rec.watched === true && e3rec && e3rec.watched === true,
+      JSON.stringify({ e1: e1rec && [e1rec.event, e1rec.watched], e3: e3rec && [e3rec.event, e3rec.watched], after: { shown: sqC.shown, player: sqC.player }, mouse: sqM.focus, key: sqK.focus }));
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await page.waitForSelector('#player.hidden', { state: 'attached' });
     // ---- subtitles inside the MKV: the TV does not hand them to apps, so the service reads them from the file ----
     var embKey = await page.evaluate(function () { var t = Data.lib().shows.filter(function (s) { return s.title === 'Incorporate'; })[0]; return t && t.key; });
     assert.ok(embKey, 'Incorporate show in library');
