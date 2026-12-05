@@ -82,6 +82,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     // "Statisticile tale": the time really played (steps of the picture's clock up to 3 s; a jump or a stall adds nothing),
     // handed to the TV's code (webos/app/js/stats.js) every 15 s, and when the picture pauses, ends or closes
     private var statPos: Int64?, statMs: Int64 = 0, statItem: (pid: String, id: String)?, statSentAt = Date()
+    private var statChain: Task<Void, Never>?   // reports run one after the other, in the order they were made
     private func statStep() {
         guard player.isPlaying, !closing, let e = entry, let pid = model?.profile?["profileId"] as? String else { statPos = nil; return }
         if statItem?.id != e.id || statItem?.pid != pid { sendStats(); statItem = (pid, e.id); statPos = nil }
@@ -89,10 +90,17 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         statPos = timeMs
         if statMs > 0 && Date().timeIntervalSince(statSentAt) > 15 { sendStats() }
     }
+    /// One more episode or film for the file playing now (what was played of another file is reported first).
+    private func statsDone() {
+        if statItem?.id == entry?.id { sendStats(done: true, flush: true) }
+        else if let e = entry, let pid = model?.profile?["profileId"] as? String { sendStats(); statItem = (pid, e.id); sendStats(done: true, flush: true) }
+    }
     private func sendStats(done: Bool = false, flush: Bool = false) {
         let ms = statMs, it = statItem; statMs = 0; statSentAt = Date(); statPos = nil
         guard let it else { return }
-        Task {
+        let prev = statChain
+        statChain = Task {
+            await prev?.value
             if ms > 0 { _ = try? await JSCore.shared.call("statsPlayed", [it.pid, it.id, ms]) }
             if done { _ = try? await JSCore.shared.call("statsDone", [it.pid, it.id]) }
             if flush { _ = try? await JSCore.shared.call("statsFlush") }
@@ -441,8 +449,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func markCompleted() async {
         guard !completed else { return }
         completed = true
-        if statItem?.id == entry?.id { sendStats(done: true, flush: true) }
-        else if let e = entry, let pid = model?.profile?["profileId"] as? String { sendStats(); statItem = (pid, e.id); sendStats(done: true, flush: true) }
+        statsDone()
         _ = try? await session?.complete()
     }
 
@@ -462,10 +469,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// player was already closed.
     private func shutDown() -> (pos: Int64, session: ProgressSession?, save: Bool)? {
         guard !closing else { return nil }
-        sendStats(flush: true)
+        let pos = Int64(player.time.intValue)
+        // stopped in the last seconds (the file counts as watched): one more episode or film in the statistics too
+        if sampled, !completed, !ended, ProgressRules.isWatched(pos, lengthMs) { statsDone() } else { sendStats(flush: true) }
         closing = true; generation &+= 1
         sizeTask?.cancel(); resumeToken &+= 1
-        let pos = Int64(player.time.intValue)
         player.stop()
         isPlaying = false
         let s = session; session = nil

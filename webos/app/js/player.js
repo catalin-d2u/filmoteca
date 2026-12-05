@@ -697,8 +697,11 @@
   }
   function stopSession() {
     if (state.closing) return state.stopPromise || Promise.resolve();
-    state.closing = true; Stats.gap(); Stats.flush();
+    state.closing = true;
     var pos = v && !isNaN(v.currentTime) ? v.currentTime * 1000 : 0;
+    // stopped in the last seconds (the file counts as watched): one more episode or film in the statistics too
+    if (session && state.firstFrame && v && !v.ended && !state.completed && entry && v.duration > 0 && HH.progress.isWatched(pos, v.duration * 1000)) Stats.done(profile.profileId, entry);
+    Stats.gap(); Stats.flush();
     var p = session && state.firstFrame && !v.ended && !state.completed ? session.stop(pos).catch(function () {}) : (state.completing || Promise.resolve());
     hideSkip(); hideUpNext();
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }

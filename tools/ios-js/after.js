@@ -162,6 +162,7 @@ var IOS = (function () {
     var sinceIn = since && HH.stats.monthOf(since) === res.month, monthStart = Date.parse(res.month + '-01T00:00:00'), sd = since ? new Date(since) : null;
     out.note = tab === 'all' ? (sd ? T().statsSinceAll.replace('{date}', Stats.dayText(HH.stats.monthOf(since) + '-' + pad2(sd.getDate())) + ' ' + sd.getFullYear()) : '')
       : sinceIn ? T().statsSince.replace('{date}', Stats.dayText(res.month + '-' + pad2(sd.getDate()))) : (since && since > monthStart ? '' : Stats.monthName(res.month, true));
+    if (r.estimated) out.note = (out.note ? out.note + ' · ' : '') + T().statsEstimate;
     if (r.empty) { out.empty = tab === 'all' ? T().statsNothing : T().statsNothingMonth.replace('{month}', mName.toLowerCase()); return out; }
     var top = r.top[0], max = top ? top.ms || 1 : 1;
     out.nr1 = top ? { key: top.key, kicker: tab === 'all' ? T().statsNr1All : T().statsNr1.replace('{month}', mName.toLowerCase()), name: top.name, line: topLine(top) } : null;
@@ -173,7 +174,7 @@ var IOS = (function () {
     out.genreNone = T().statsNoGenre;
     var hmax = Math.max.apply(null, r.hours) || 1;
     out.hour = { range: HH.stats.hourRange(r.bestHour), bars: r.hours.map(function (x) { return x / hmax; }), hi: r.bestHour < 0 ? [] : [r.bestHour, (r.bestHour + 1) % 24] };
-    out.binge = r.binge ? { big: countText(r.binge.n, T().statsEp1, T().statsEps), line: T().statsBingeDay.replace('{day}', Stats.dayText(r.binge.date)) + ' · ' + SD(r.binge.ms) } : null;
+    out.binge = r.binge ? { big: Stats.bingeText(r.binge, T()), line: T().statsBingeDay.replace('{day}', Stats.dayText(r.binge.date)) + ' · ' + SD(r.binge.ms) } : null;
     out.weekday = r.weekday >= 0 ? T().statsWeekday + T().statsDays[r.weekday] : '';
     return out;
   }
@@ -186,7 +187,7 @@ var IOS = (function () {
     if (top) tiles.push({ id: 'top', tab: tab, kicker: L0.empty ? T().statsNr1All : T().statsNr1.replace('{month}', mName.toLowerCase()), big: top.name, sub: top.eps ? countText(top.eps, T().statsEp1, T().statsEps) : SD(top.ms), art: top.key });
     if (src.genres.length) tiles.push({ id: 'genre', tab: tab, kicker: T().statsGenre, big: src.genres[0].name, sub: T().statsOfTime.replace('{n}', src.genres[0].pct) });
     if (src.bestHour >= 0) tiles.push({ id: 'hour', tab: tab, kicker: T().statsHour, big: HH.stats.hourRange(src.bestHour).replace(/:00/g, ''), sub: src.weekday >= 0 ? T().statsMostly.replace('{day}', T().statsDays[src.weekday]) : '' });
-    if (src.binge && src.binge.n > 1) tiles.push({ id: 'binge', tab: tab, kicker: T().statsBinge, big: countText(src.binge.n, T().statsEp1, T().statsEps), sub: Stats.dayText(src.binge.date) });
+    if (src.binge && src.binge.n > 1) tiles.push({ id: 'binge', tab: tab, kicker: T().statsBinge, big: Stats.bingeText(src.binge, T()), sub: Stats.dayText(src.binge.date) });
     return { row: T().statsRow, tabs: [{ key: 'month', label: mName }, { key: 'all', label: T().statsAll }], tiles: tiles,
       labels: { top: T().statsTop, genre: T().statsGenre, hour: T().statsHour, binge: T().statsBinge, title: T().statsTitle },
       panels: { month: statsPanel(res, 'month'), all: statsPanel(res, 'all') } };

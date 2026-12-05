@@ -540,6 +540,8 @@ body.pointer [data-f] { cursor: pointer; }
 .st-binge { grid-area: f; }
 .st-binge b { display: block; font-size: 44px; font-weight: 900; margin: 20px 0 6px; white-space: nowrap; }
 .st-binge span { font-size: 23px; color: #c8cdd8; }
+.st-binge b.mix { font-size: 38px; white-space: normal; line-height: 1.15; margin-top: 12px; }
+.card.stl b.mix { font-size: 30px; white-space: normal; line-height: 1.1; }
 .st-binge .dz { margin-top: 34px; font-size: 24px; color: var(--muted); }
 .st-binge .dz b { display: inline; font-size: 24px; color: var(--accent); margin: 0; }
 .st-nr1 .ph, .card.stl.img .ph, .t5 .po .ph { color: transparent; }   /* the name is written next to it already */

@@ -101,6 +101,13 @@
     return window.LANG === 'en' ? name + ' ' + (+p[2]) : (+p[2]) + ' ' + name.toLowerCase();
   }
 
-  window.Stats = { played: played, gap: gap, done: done, flush: flush, forProfile: forProfile, cached: cached, fresh: fresh, monthName: monthName, dayText: dayText,
+  /** "4 episoade", "2 filme" or "2 episoade + 1 film" for the busiest day (T = the strings of the language). */
+  function bingeText(b, T) {
+    function c(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+    var f = b.films || 0, ep = b.n - f;
+    return !f ? c(ep, T.statsEp1, T.statsEps) : !ep ? c(f, T.statsMovie1, T.statsMovies) : c(ep, T.statsEp1, T.statsEps) + ' + ' + c(f, T.statsMovie1, T.statsMovies);
+  }
+
+  window.Stats = { bingeText: bingeText, played: played, gap: gap, done: done, flush: flush, forProfile: forProfile, cached: cached, fresh: fresh, monthName: monthName, dayText: dayText,
     playedMs: playedMs, doneId: doneId, pending: function () { return L() ? L().pending() : 0; } };
 })();

@@ -11,6 +11,9 @@
  *  2. Before a device logged anything, its progress records give an estimate: a finished file counts whole, a started
  *     one up to where it was left, at the time of its last save.
  * Times of day and days are the device's local time.
+ * Known undercounts (never double counts): replaying a file after the update overwrites its progress record, so its
+ * estimate from before goes away; "mark watched" on a device that already logs counts nothing; a "hide" written by
+ * another device moves or removes an estimate.
  */
 (function (g) {
   'use strict';
@@ -39,14 +42,16 @@
     var st = (deps.load && deps.load()) || null;
     this.seq = st && typeof st.seq === 'number' ? st.seq : 0;
     this.batches = st && Array.isArray(st.batches) ? st.batches.filter(function (b) { return b && b.pid && isMonth(b.month) && b.items; }) : [];
-    this.batches.forEach(function (b) { delete b.sending; if (!Array.isArray(b.hours)) b.hours = []; if (!b.days) b.days = {}; });
+    this.batches.forEach(function (b) { if (b.sending) b.tried = true; delete b.sending; if (!Array.isArray(b.hours)) b.hours = []; if (!b.days) b.days = {}; });
     this.flushing = null;
   }
   Log.prototype.now = function () { return this.d.now ? this.d.now() : Date.now(); };
-  /** The open batch of a profile and month (one per profile and month until it is written). */
+  /** The open batch of a profile and month (one per profile and month until it is written). A batch that was sent once is
+   *  never added to again: if the stick took it but the answer was lost, the next try is skipped as already applied, and
+   *  anything added to it in between would be lost with it. */
   Log.prototype._batch = function (pid, at) {
     var month = monthOf(at), b = null;
-    for (var i = 0; i < this.batches.length; i++) if (this.batches[i].pid === pid && this.batches[i].month === month && !this.batches[i].sending) b = this.batches[i];
+    for (var i = 0; i < this.batches.length; i++) if (this.batches[i].pid === pid && this.batches[i].month === month && !this.batches[i].sending && !this.batches[i].tried) b = this.batches[i];
     if (!b) { b = { id: ++this.seq, pid: pid, month: month, items: {}, hours: [], days: {} }; this.batches.push(b); }
     return b;
   };
@@ -74,6 +79,7 @@
     var b = this._batch(pid, at), day = pad2(new Date(at).getDate());
     itemOf(b, info).n++;
     var dd = b.days[day] || (b.days[day] = { ms: 0, n: 0 }); dd.n++;
+    if (info.kind === 'movie') dd.f = (dd.f || 0) + 1;
   };
   Log.prototype.pending = function () { return this.batches.length; };
   Log.prototype._save = function () { if (this.d.save) this.d.save({ seq: this.seq, batches: this.batches }); };
@@ -81,12 +87,12 @@
    *  rest stays for the next time. */
   Log.prototype.flush = function () {
     var self = this;
+    this._save();   // first, so what was added during a slow write is kept even if the app is closed before it ends
     if (this.flushing) return this.flushing;
-    this._save();
     var list = this.batches.slice(), written = 0;
     this.flushing = list.reduce(function (p, b) {
       return p.then(function () {
-        b.sending = true;
+        b.sending = true; b.tried = true; self._save();
         return self._write(b).then(function () { written++; self.batches.splice(self.batches.indexOf(b), 1); self._save(); },
           function (e) { delete b.sending; throw e; });
       });
@@ -114,7 +120,7 @@
       }
     }
     function addDays(src) {
-      for (k in src) { if (!/^\d{2}$/.test(k)) continue; var s = src[k] || {}, o = rec.days[k] || (rec.days[k] = { ms: 0, n: 0 }); o.ms += num(s.ms); o.n += num(s.n); }
+      for (k in src) { if (!/^\d{2}$/.test(k)) continue; var s = src[k] || {}, o = rec.days[k] || (rec.days[k] = { ms: 0, n: 0 }); o.ms += num(s.ms); o.n += num(s.n); if (num(s.f)) o.f = num(o.f) + num(s.f); }
     }
     if (old) { addItems(old.items); addDays(old.days); }
     addItems(b.items); addDays(b.days);
@@ -127,7 +133,8 @@
    *         nameOf(titleKey) → display name, genresOf(titleKey) → [genre labels], kindOf(titleKey) → movie|show|anime }
    * Answers { period, totalMs, episodes, movies, titles, seasons, top: [{key, name, kind, ms, eps}], genres: [{name, pct}],
    *           hours: [24], bestHour (start of the best 2-hour window or -1), weekday (0 Sunday … 6, or -1),
-   *           binge: {date: "YYYY-MM-DD", n, ms} | null, since (ms of the first data, or 0), empty }
+   *           binge: {date: "YYYY-MM-DD", n, films (of n), ms} | null, since (ms of the first data, or 0),
+ *           estimated (part of it comes from progress saved before the log), empty }
    */
   function compute(opts) {
     var period = opts.period || 'all', lib = opts.lib || { byItem: {}, titles: {} };
@@ -140,14 +147,14 @@
       if (num(r.since) && (!since[r.device] || r.since < since[r.device])) since[r.device] = r.since;
     });
     function inPeriod(month) { return period === 'all' || month === period; }
-    var titles = {}, hours = [], days = {}, first = 0, k;
+    var titles = {}, hours = [], days = {}, first = 0, estimated = false, k;
     for (var h = 0; h < 24; h++) hours.push(0);
     function titleOf(tk, name, kind) {
       return titles[tk] || (titles[tk] = { key: tk, name: name || '', kind: kind || 'movie', ms: 0, eps: 0, movies: 0 });
     }
     function note(at) { if (at && (!first || at < first)) first = at; }
     function count(t, kind, n) { if (kind === 'movie') t.movies += n; else t.eps += n; }
-    function dayAdd(date, ms, n) { var x = days[date] || (days[date] = { ms: 0, n: 0 }); x.ms += ms; x.n += n; }
+    function dayAdd(date, ms, n, f) { var x = days[date] || (days[date] = { ms: 0, n: 0, f: 0 }); x.ms += ms; x.n += n; x.f += f || 0; }
     // 1. the log
     recs.forEach(function (r) {
       note(num(r.since) || Date.parse(r.month + '-01T00:00:00'));
@@ -158,7 +165,7 @@
         t.ms += num(it.ms); count(t, kind, num(it.n));
       }
       for (h = 0; h < 24; h++) hours[h] += num(r.hours && r.hours[h]);
-      for (k in r.days) if (/^\d{2}$/.test(k)) dayAdd(r.month + '-' + k, num(r.days[k].ms), num(r.days[k].n));
+      for (k in r.days) if (/^\d{2}$/.test(k)) { var x = r.days[k] || {}; dayAdd(r.month + '-' + k, num(x.ms), num(x.n), num(x.f)); }
     });
     // 2. progress saved before the device that saved it kept a log
     Object.keys(progress).forEach(function (id) {
@@ -169,10 +176,10 @@
       note(p.wall);
       if (!inPeriod(monthOf(p.wall))) return;
       var t = titleOf(e.titleKey, '', e.kind), d = new Date(p.wall), n = r.watched ? 1 : 0;
-      t.ms += ms; count(t, e.kind, n);
+      t.ms += ms; count(t, e.kind, n); estimated = true;
       // the whole viewing is put at the hour it ended (the only time known)
       hours[d.getHours()] += ms;
-      dayAdd(monthOf(p.wall) + '-' + pad2(d.getDate()), ms, n);
+      dayAdd(monthOf(p.wall) + '-' + pad2(d.getDate()), ms, n, e.kind === 'movie' ? n : 0);
     });
     // names, kinds and genres
     var list = Object.keys(titles).map(function (tk) { return titles[tk]; }).filter(function (t) { return t.ms > 0 || t.eps || t.movies; });
@@ -196,13 +203,13 @@
     Object.keys(days).sort().forEach(function (date) {
       var x = days[date], dt = new Date(date + 'T12:00:00');
       wd[dt.getDay()] += x.ms;
-      if (x.n && (!binge || x.n > binge.n || (x.n === binge.n && x.ms > binge.ms))) binge = { date: date, n: x.n, ms: x.ms };
+      if (x.n && (!binge || x.n > binge.n || (x.n === binge.n && x.ms > binge.ms))) binge = { date: date, n: x.n, films: x.f, ms: x.ms };
     });
     var weekday = -1, wMax = 0; wd.forEach(function (v, i) { if (v > wMax) { wMax = v; weekday = i; } });
     return { period: period, totalMs: Math.round(totalMs), episodes: episodes, movies: movies, titles: list.length,
       seasons: seasonsDone(progress, lib, period),
       top: list.slice(0, 5).map(function (t) { return { key: t.key, name: t.name, kind: t.kind, ms: Math.round(t.ms), eps: t.eps, movies: t.movies }; }),
-      genres: genres, hours: hours.map(Math.round), bestHour: best, weekday: weekday, binge: binge, since: first, empty: !list.length };
+      genres: genres, hours: hours.map(Math.round), bestHour: best, weekday: weekday, binge: binge, since: first, estimated: estimated && !!list.length, empty: !list.length };
   }
   /** Seasons whose every episode on the stick is watched, finished (last one watched) in the period. */
   function seasonsDone(progress, lib, period) {

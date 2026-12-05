@@ -35,7 +35,7 @@ test('stats: the log adds playback per month and the numbers come out of it', fu
     assert.strictEqual(nov.top[0].name, 'Proba');
     assert.deepStrictEqual(nov.genres, [{ name: 'Dramă', pct: 100 }]);
     assert.strictEqual(nov.bestHour, 21);
-    assert.deepStrictEqual(nov.binge, { date: '2026-11-29', n: 2, ms: 40 * 60000 });
+    assert.deepStrictEqual(nov.binge, { date: '2026-11-29', n: 2, films: 0, ms: 40 * 60000 });
     assert.strictEqual(nov.weekday, 0);   // 29 November 2026 is a Sunday
     var all = St.compute({ logs: logs, progress: {}, lib: lib, period: 'all' });
     assert.strictEqual(all.totalMs, 70 * 60000); assert.strictEqual(all.movies, 1); assert.strictEqual(all.titles, 2);
@@ -99,6 +99,7 @@ test('stats: progress from before a device kept a log is an estimate; after it, 
   assert.strictEqual(all.totalMs, 1440000 + 600000 + 1800000);
   assert.strictEqual(all.since, at(2026, 11, 25, 21));
   assert.strictEqual(all.seasons, 1);   // both episodes of season 1 watched, the last one in December
+  assert.strictEqual(all.estimated, true); assert.strictEqual(St.compute({ logs: logs, progress: {}, lib: lib, period: 'all' }).estimated, false);
   assert.strictEqual(St.compute({ logs: logs, progress: progress, lib: lib, period: '2026-11' }).seasons, 0);
 });
 
@@ -116,4 +117,68 @@ test('stats: a step longer than a few seconds adds only the cap (a stalled playe
   var share = new MemShare(), clock = { t: at(2026, 12, 4, 20) }, tv = device(share, 'tv1', at(2026, 12, 1), clock);
   tv.log.add('ana1', info('e1'), 3600000, at(2026, 12, 4, 20));
   assert.strictEqual(tv.log.batches[0].items.e1.ms, St.MAX_STEP_MS);
+});
+
+test('stats: playback added after a lost answer is not lost with the batch that was already on the stick', function () {
+  var share = new MemShare(), clock = { t: at(2026, 12, 5, 21) }, tv = device(share, 'tv1', at(2026, 12, 1), clock);
+  var put = tv.store.put.bind(tv.store), lose = 1;
+  tv.store.put = function () { return put.apply(null, arguments).then(function (r) { if (lose-- > 0) throw new Error('answer lost'); return r; }); };
+  play(tv.log, 'ana1', 'e1', at(2026, 12, 5, 21), 1000);
+  return tv.log.flush().then(function () { assert.fail('the answer was lost'); }, function () {
+    play(tv.log, 'ana1', 'e1', at(2026, 12, 5, 21, 1), 2000); tv.log.done('ana1', info('e1'), at(2026, 12, 5, 21, 2));
+    assert.strictEqual(tv.log.pending(), 2);
+    assert.strictEqual(new St.Log(tv.deps).batches[0].tried, true);   // a restart keeps it closed too
+    return tv.log.flush();
+  }).then(function () { return tv.store.getAll(St.collectionFor('ana1')); }).then(function (logs) {
+    var r = logs['2026-12-tv1'];
+    assert.strictEqual(r.items.e1.ms, 3000); assert.strictEqual(r.items.e1.n, 1); assert.strictEqual(r.days['05'].n, 1);
+  });
+});
+
+test('stats: what is added during a slow write is saved on the device at once', function () {
+  var share = new MemShare(), clock = { t: at(2026, 12, 5, 21) }, tv = device(share, 'tv1', at(2026, 12, 1), clock);
+  play(tv.log, 'ana1', 'e1', at(2026, 12, 5, 21), 1000);
+  var first = tv.log.flush();
+  play(tv.log, 'ana1', 'e2', at(2026, 12, 5, 21, 1), 1000);
+  tv.log.flush();   // while the first write is still going
+  assert.ok(tv.saved().batches.some(function (b) { return b.items.e2; }), 'the new batch is kept on the device');
+  return first;
+});
+
+test('stats: one session over midnight at the end of the month goes into both months', function () {
+  var share = new MemShare(), clock = { t: at(2026, 12, 1, 0, 30) }, tv = device(share, 'tv1', at(2026, 11, 1), clock);
+  play(tv.log, 'ana1', 'm1', at(2026, 11, 30, 23, 50), 20 * 60000); tv.log.done('ana1', info('m1'), at(2026, 12, 1, 0, 10));
+  return tv.log.flush().then(function () { return tv.store.getAll(St.collectionFor('ana1')); }).then(function (logs) {
+    assert.strictEqual(logs['2026-11-tv1'].items.m1.ms, 10 * 60000); assert.strictEqual(logs['2026-12-tv1'].items.m1.ms, 10 * 60000);
+    var dec = St.compute({ logs: logs, lib: lib, period: '2026-12' });
+    assert.strictEqual(dec.movies, 1); assert.deepStrictEqual(dec.binge, { date: '2026-12-01', n: 1, films: 1, ms: 10 * 60000 });
+    assert.strictEqual(St.compute({ logs: logs, lib: lib, period: '2026-11' }).movies, 0);
+  });
+});
+
+test('stats: a device whose own storage was wiped starts a new run and its old batches still count', function () {
+  var share = new MemShare(), clock = { t: at(2026, 12, 3, 20) }, tv = device(share, 'tv1', at(2026, 12, 1), clock);
+  play(tv.log, 'ana1', 'e1', at(2026, 12, 3, 20), 5000);
+  return tv.log.flush().then(function () {
+    var fresh = device(share, 'tv1', at(2026, 12, 4), clock);   // same device id, new start time, batch ids from 1 again
+    play(fresh.log, 'ana1', 'e1', at(2026, 12, 4, 20), 4000);
+    return fresh.log.flush().then(function () { return fresh.store.getAll(St.collectionFor('ana1')); });
+  }).then(function (logs) {
+    var r = logs['2026-12-tv1'];
+    assert.strictEqual(r.items.e1.ms, 9000); assert.strictEqual(r.since, at(2026, 12, 1)); assert.strictEqual(r.run, at(2026, 12, 4));
+  });
+});
+
+test('stats: a season with one episode on the stick is not counted as finished; a broken day record is skipped', function () {
+  var one = core.library.build([{ itemId: 'x1', path: 'Seriale/Solo/Season 1/Solo.S01E01.mkv', size: 1 }], {});
+  var progress = { x1: { itemId: 'x1', watched: true, positionMs: 1, durationMs: 1, hlc: hlcAt(at(2026, 11, 3, 20), 'tv1') } };
+  assert.strictEqual(St.seasonsDone(progress, one, 'all'), 0);
+  var logs = { '2026-12-tv1': { v: 1, month: '2026-12', device: 'tv1', since: 1, run: 1, applied: 1, items: { e1: { ms: 1000, n: 0 } }, hours: [], days: { '02': null } } };
+  assert.strictEqual(St.compute({ logs: logs, lib: lib, period: 'all' }).totalMs, 1000);
+});
+
+test('stats: the busiest day says episodes and films apart', function () {
+  var logs = { '2026-12-tv1': { v: 1, month: '2026-12', device: 'tv1', since: 1, run: 1, applied: 1,
+    items: { e1: { ms: 1000, n: 2 }, m1: { ms: 1000, n: 1 } }, hours: [], days: { '02': { ms: 2000, n: 3, f: 1 } } } };
+  assert.deepStrictEqual(St.compute({ logs: logs, lib: lib, period: 'all' }).binge, { date: '2026-12-02', n: 3, films: 1, ms: 2000 });
 });

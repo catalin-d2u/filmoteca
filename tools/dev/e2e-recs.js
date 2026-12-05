@@ -391,10 +391,11 @@ async function main() {
   await key('ArrowRight', 1, 500);
   var allTab = await page.evaluate(function () {
     var on = document.querySelector('.st-seg .on');
-    return { tab: on && on.getAttribute('data-stab'), time: (document.querySelector('.st-nm b') || {}).textContent, top: Array.prototype.map.call(document.querySelectorAll('.st-top .t5 b'), function (e) { return e.textContent; }) };
+    return { tab: on && on.getAttribute('data-stab'), time: (document.querySelector('.st-nm b') || {}).textContent, note: (document.querySelector('.st-note') || {}).textContent, top: Array.prototype.map.call(document.querySelectorAll('.st-top .t5 b'), function (e) { return e.textContent; }) };
   });
   console.log('   all time: ' + JSON.stringify(allTab));
   check(allTab.tab === 'all' && /h|min/.test(allTab.time || '') && allTab.top.length >= 3 && allTab.top.indexOf('Breaking Bad') >= 0, 'Right shows "Tot timpul" with the top titles (' + allTab.top.join(', ') + ')');
+  check(/estimat/.test(allTab.note || ''), 'what was watched before the log says it is estimated (' + allTab.note + ')');
   await shot('statistici-tot-timpul');
   await key('Escape', 1, 800);
   var backOn = await page.evaluate(function () { var c = Nav.current(); return { scr: !!document.querySelector('.foryou'), id: c && c.getAttribute('data-id') }; });

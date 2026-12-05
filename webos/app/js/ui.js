@@ -704,6 +704,7 @@
    * opens the whole panel on that tab. Numbers: core/src/stats.js; the watch log: js/stats.js. */
   var SD = HH.stats.duration;
   function countText(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function mix(b) { return b.films && b.films < b.n ? ' class="mix"' : ''; }   // "2 episoade + 1 film": smaller, on two lines
   function playedText(r) {
     var bits = [];
     if (r.episodes || !r.movies) bits.push(countText(r.episodes, T.statsEp1, T.statsEps));
@@ -723,7 +724,7 @@
     if (top) tiles.push(tile('img', '<div class="art-box">' + ph(top.name, top.key) + statsArt(top.key) + '</div><div class="ov"><div class="k">' + esc(L.empty ? T.statsNr1All : T.statsNr1.replace('{month}', mName.toLowerCase())) + '</div><b>' + esc(top.name) + '</b><span>' + esc(top.eps ? countText(top.eps, T.statsEp1, T.statsEps) : SD(top.ms)) + '</span></div>', tab, 'top'));
     if (src.genres.length) tiles.push(tile('', '<div class="k">' + T.statsGenre + '</div><b>' + esc(src.genres[0].name) + '</b><span>' + esc(T.statsOfTime.replace('{n}', src.genres[0].pct)) + '</span>', tab, 'genre'));
     if (src.bestHour >= 0) tiles.push(tile('', '<div class="k">' + T.statsHour + '</div><b>' + esc(HH.stats.hourRange(src.bestHour).replace(/:00/g, '')) + '</b><span>' + (src.weekday >= 0 ? esc(T.statsMostly.replace('{day}', T.statsDays[src.weekday])) : '') + '</span>', tab, 'hour'));
-    if (src.binge && src.binge.n > 1) tiles.push(tile('', '<div class="k">' + T.statsBinge + '</div><b>' + esc(countText(src.binge.n, T.statsEp1, T.statsEps)) + '</b><span>' + esc(Stats.dayText(src.binge.date)) + '</span>', tab, 'binge'));
+    if (src.binge && src.binge.n > 1) tiles.push(tile('', '<div class="k">' + T.statsBinge + '</div><b' + mix(src.binge) + '>' + esc(Stats.bingeText(src.binge, T)) + '</b><span>' + esc(Stats.dayText(src.binge.date)) + '</span>', tab, 'binge'));
     return '<div class="row-block stats-row" id="fy-stats"><div class="rowname">' + T.statsRow + ' <small>' + T.statsHint + '</small></div><div class="row"><div class="row-track">' + tiles.join('') + '</div></div></div>';
   }
   function statsPanel(res, tab) {
@@ -731,6 +732,7 @@
     var sinceIn = since && HH.stats.monthOf(since) === res.month, monthStart = Date.parse(res.month + '-01T00:00:00');
     var note = tab === 'all' ? (since ? T.statsSinceAll.replace('{date}', Stats.dayText(HH.stats.monthOf(since) + '-' + ('0' + new Date(since).getDate()).slice(-2)) + ' ' + new Date(since).getFullYear()) : '')
       : sinceIn ? T.statsSince.replace('{date}', Stats.dayText(res.month + '-' + ('0' + new Date(since).getDate()).slice(-2))) : (since && since > monthStart ? '' : Stats.monthName(res.month, true));
+    if (r.estimated) note = (note ? note + ' · ' : '') + T.statsEstimate;
     out += '<div class="st-note">' + esc(note) + '</div>';
     if (r.empty) return out + '<div class="rec-msg st-empty">' + esc(tab === 'all' ? T.statsNothing : T.statsNothingMonth.replace('{month}', mName.toLowerCase())) + '</div>';
     var top = r.top[0], max = top ? top.ms || 1 : 1;
@@ -753,7 +755,7 @@
     var hmax = Math.max.apply(null, r.hours) || 1, bars = '';
     r.hours.forEach(function (x, h) { bars += '<i style="height:' + Math.max(3, Math.round(140 * x / hmax)) + 'px"' + (h === r.bestHour || h === (r.bestHour + 1) % 24 ? ' class="hi"' : '') + '></i>'; });
     out += '<div class="st-pnl st-hour"><div class="k">' + T.statsHour + '</div><div class="big">' + esc(HH.stats.hourRange(r.bestHour)) + '</div><div class="h24">' + bars + '</div><div class="h24l"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div></div>';
-    out += '<div class="st-pnl st-binge"><div class="k">' + T.statsBinge + '</div>' + (r.binge ? '<b>' + esc(countText(r.binge.n, T.statsEp1, T.statsEps)) + '</b><span>' + esc(T.statsBingeDay.replace('{day}', Stats.dayText(r.binge.date))) + '<br>' + esc(SD(r.binge.ms)) + '</span>' : '<b>—</b>') +
+    out += '<div class="st-pnl st-binge"><div class="k">' + T.statsBinge + '</div>' + (r.binge ? '<b' + mix(r.binge) + '>' + esc(Stats.bingeText(r.binge, T)) + '</b><span>' + esc(T.statsBingeDay.replace('{day}', Stats.dayText(r.binge.date))) + '<br>' + esc(SD(r.binge.ms)) + '</span>' : '<b>—</b>') +
       (r.weekday >= 0 ? '<div class="dz">' + T.statsWeekday + '<b>' + esc(T.statsDays[r.weekday]) + '</b></div>' : '') + '</div>';
     return out + '</div>';
   }

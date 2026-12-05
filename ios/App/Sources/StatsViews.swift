@@ -59,7 +59,7 @@ struct StatsTileView: View {
             } else { Theme.card }
             VStack(alignment: .leading, spacing: 3) {
                 Text(t.kicker.uppercased()).font(.system(size: 10, weight: .heavy)).tracking(1.2).foregroundStyle(Theme.accent).lineLimit(1)
-                Text(t.big).font(.system(size: t.art != nil ? 17 : 21, weight: .heavy)).foregroundStyle(.white).lineLimit(t.art != nil ? 2 : 1).minimumScaleFactor(0.7)
+                Text(t.big).font(.system(size: t.art != nil ? 17 : 21, weight: .heavy)).foregroundStyle(.white).lineLimit(t.art != nil || t.id == "binge" ? 2 : 1).minimumScaleFactor(0.7)
                 if !t.sub.isEmpty { Text(t.sub).font(.caption2).foregroundStyle(.white.opacity(0.65)).lineLimit(1) }
             }
             .padding(12)
