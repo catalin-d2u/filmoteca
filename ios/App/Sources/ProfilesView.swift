@@ -46,7 +46,7 @@ struct ProfilePickerView: View {
                             if !managing {
                                 Button { creating = true } label: { AddProfileTile(size: l.tile) }
                                     .buttonStyle(ProfileButtonStyle())
-                                    .disabled(!model.isConnected).opacity(model.isConnected ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
+                                    .disabled(!model.isConnected || model.away).opacity(model.isConnected && !model.away ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
                             }
                         }
                         .padding(.top, wide ? 44 : 30)
@@ -58,7 +58,7 @@ struct ProfilePickerView: View {
                             if managing {
                                 Button(L("Gata", "Done")) { managing = false }.buttonStyle(OutlineButtonStyle(solid: true))
                             } else {
-                                if model.isConnected && !model.profiles.isEmpty {
+                                if model.isConnected && !model.away && !model.profiles.isEmpty {
                                     Button(L("Gestionează profilurile", "Manage profiles")) { managing = true }.buttonStyle(OutlineButtonStyle())
                                 }
                                 NavigationLink { DiagnosticsView() } label: { Text(L("Diagnostic", "Diagnostics")) }
@@ -102,7 +102,9 @@ struct ProfilePickerView: View {
     }
 
     @ViewBuilder var connection: some View {
-        if !model.isConnected && !Reach.shared.away {
+        if model.away {
+            awayNote
+        } else if !model.isConnected {
             if model.connecting {
                 HStack(spacing: 10) { ProgressView(); Text(L("Se conectează la stick…", "Connecting to the stick…")) }.foregroundStyle(ProfileScreen.grey)
             } else {
@@ -112,9 +114,27 @@ struct ProfilePickerView: View {
                 }
             }
         }
-        if !model.status.isEmpty && !model.connecting {
+        if !model.status.isEmpty && !model.connecting && !model.away {
             Text(model.status).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center).padding(.top, 8)
         }
+    }
+}
+
+extension ProfilePickerView {
+    /// Away from home: the profiles kept on this device can be picked; the stick's videos wait for the home Wi-Fi.
+    var awayNote: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "house.slash").foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(model.awayText)
+                if model.profiles.isEmpty { Text(model.noCachedProfilesText).foregroundStyle(.white.opacity(0.7)) }
+                else { Text(L("Profilurile noi se adaugă doar acasă.", "New profiles can be added only at home.")).foregroundStyle(.white.opacity(0.7)) }
+            }
+            .font(.footnote).foregroundStyle(.white.opacity(0.9)).multilineTextAlignment(.leading)
+        }
+        .padding(14).frame(maxWidth: 460, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.14)))
+        .padding(.horizontal, 24)
     }
 }
 

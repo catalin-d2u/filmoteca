@@ -130,7 +130,9 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
-        guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = L("Neconectat", "Not connected"); return }
+        guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter, !m.away else {
+            syncText = m.away ? L("Filmele de pe stick pornesc doar acasă, pe Wi-Fi", "The stick's videos play only at home, on Wi-Fi") : L("Neconectat", "Not connected"); return
+        }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         subPref = localPref("hh.subPref.\(pid).\(e.titleKey)")
         if let c = try? Subtitles.prefCollection(pid), let r = try? await store.get(c, Subtitles.prefKey(e.titleKey)) { subPref = Self.newerPref(subPref, r) }

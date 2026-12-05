@@ -56,8 +56,12 @@ struct RootView: View {
         .id(model.language)   // a new language draws every screen again
         .task {
             Reach.shared.onChange = { away in
-                if away { model.status = model.store == nil ? model.awayText : "" }
-                else if model.isConfigured && !model.isConnected { Task { await boot() } }   // back home: the stick again
+                let wasAway = model.away
+                model.reachChanged(away)
+                if away { error = nil }
+                else if wasAway && model.isConfigured {   // back home: the stick again (a session from before the trip is renewed first)
+                    Task { if model.isConnected { await model.resumeFromBackground() } else { await boot(); await model.refreshProgress() } }
+                }
             }
             await boot()
         }

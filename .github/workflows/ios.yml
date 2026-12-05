@@ -126,6 +126,7 @@ jobs:
             f="$APP/Frameworks/${dep#@rpath/}"; if [ -f "$f" ]; then echo "embedded: $dep"; else echo "::error::missing in bundle: $dep"; missing=1; fi
           done
           [ $missing = 0 ]
+          echo "version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"))"
           rm -rf build/ipa && mkdir -p build/ipa/Payload && cp -R "$APP" build/ipa/Payload/
           (cd build/ipa && zip -qry ../../Filmoteca-unsigned.ipa Payload)
           ls -lh Filmoteca-unsigned.ipa

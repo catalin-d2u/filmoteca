@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     /// True once the stick answered; the profile screen waits for it instead of showing an empty list.
     @Published private(set) var isConnected = false
     @Published private(set) var connecting = false
+    /// Away from the home network (mobile data, no Wi-Fi): the stick can't be reached, so it is not waited for.
+    @Published private(set) var away = false
     private var connectTask: Task<Bool, Never>?
     let deviceId: String
     private(set) var store: RecordStore?
@@ -62,8 +64,9 @@ final class AppModel: ObservableObject {
         profile = ["profileId": "demo0001", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"]
         progress = ["f1_demo0": ["itemId": "f1_demo0", "positionMs": 535_000, "durationMs": 1_400_000, "hlc": "001795300000000-0000-demo", "watched": false],
                     "f1_demo1": ["itemId": "f1_demo1", "positionMs": 1_400_000, "durationMs": 1_400_000, "hlc": "001795200000000-0000-demo", "watched": true]]   // a green mark on the detail page
-        if ["profiles", "addprofile", "manage", "editprofile"].contains(AppModel.demoScreen ?? "") {   // the profile screens, with a few profiles
-            profile = nil; isConnected = true
+        if (AppModel.demoScreen ?? "").hasSuffix("away") { away = true; status = awayText }   // "profilesaway", "homeaway": on mobile data
+        if ["profiles", "addprofile", "manage", "editprofile", "profilesaway"].contains(AppModel.demoScreen ?? "") {   // the profile screens, with a few profiles
+            profile = nil; isConnected = AppModel.demoScreen != "profilesaway"
             profiles = [["profileId": "d1", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"], ["profileId": "d2", "name": "Ana", "avatar": "cat", "color": "#d6409f"],
                         ["profileId": "d3", "name": "Copii", "avatar": "bear", "color": "#ffc53d"], ["profileId": "d4", "name": "Bunica", "avatar": "owl", "color": "#46a758"]]   // Bunica: an old animal id, drawn as its face
         }
@@ -101,6 +104,8 @@ final class AppModel: ObservableObject {
     /// Connects if needed, retrying a few times: on first launch iOS asks for Local Network access,
     /// and the attempt made while that question is on screen fails.
     func ensureConnected() async -> Bool {
+        await Reach.shared.ready()   // a cold start on mobile data: know it before the router is tried
+        if Reach.shared.known && away != Reach.shared.away { reachChanged(Reach.shared.away) }   // its first answer may come before anyone listened
         if Reach.shared.away { if store == nil { status = awayText }; return false }   // the stick is only on the home Wi-Fi
         if store != nil { return true }
         guard isConfigured, !AppModel.isDemo else { return false }
@@ -110,9 +115,15 @@ final class AppModel: ObservableObject {
             defer { connecting = false; connectTask = nil }
             for attempt in 0..<4 {
                 if Reach.shared.away { status = awayText; return false }   // went onto mobile data meanwhile
-                do { try await connect(); status = ""; return true } catch {
+                do {
+                    guard try await connectUnlessAway() else { status = awayText; return false }
+                    status = ""; return true
+                } catch {
                     status = L("Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))", "Cannot connect to the stick: \(Redact.redact(error.localizedDescription))")
-                    if attempt < 3 { try? await Task.sleep(for: .seconds(2 + attempt * 2)) }
+                    if attempt < 3 {   // the pause before the next try ends at once when the phone leaves the Wi-Fi
+                        let until = Date().addingTimeInterval(TimeInterval(2 + attempt * 2))
+                        while Date() < until && !Reach.shared.away { try? await Task.sleep(for: .milliseconds(200)) }
+                    }
                 }
             }
             return false
@@ -120,9 +131,32 @@ final class AppModel: ObservableObject {
         connectTask = t
         return await t.value
     }
+    /// One attempt to reach the stick that stops waiting as soon as the phone leaves the home Wi-Fi (an attempt to reach
+    /// the router from mobile data can hang far longer than its timeout). False: went away first; the attempt itself
+    /// finishes on its own and, if it ever answers, is used.
+    private func connectUnlessAway() async throws -> Bool {
+        final class Box { var result: Result<Void, Error>? }
+        let box = Box()
+        Task { @MainActor in do { try await self.connect(); box.result = .success(()) } catch { box.result = .failure(error) } }
+        while box.result == nil {
+            if Reach.shared.away { return false }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        try box.result!.get()
+        return true
+    }
+    /// The network changed (from Reach, on the main actor). Back on Wi-Fi the caller tries the stick again.
+    func reachChanged(_ isAway: Bool) {
+        away = isAway
+        if isAway { status = store == nil ? awayText : "" }
+        else if status == awayText { status = "" }
+    }
     /// Said on the profile screen on mobile data.
-    var awayText: String { L("Ești pe date mobile: filmele de pe stick merg doar acasă, pe Wi-Fi. Descoperă și Pentru tine merg și acum.",
-                             "You are on mobile data: the stick's videos play only at home, on Wi-Fi. Discover and For you work now too.") }
+    var awayText: String { L("Ești departe de casă: filmele de pe stick merg doar acasă, pe Wi-Fi. Descoperă, Pentru tine și Lista mea merg și acum.",
+                             "You are away from home: the stick's videos play only at home, on Wi-Fi. Discover, For you and My list work now too.") }
+    /// Said on the profile screen when away and no profile was ever kept on this device.
+    var noCachedProfilesText: String { L("Profilurile vin de pe stick. Deschide aplicația o dată acasă, pe Wi-Fi, și de atunci le vei avea și pe drum.",
+                                         "The profiles come from the stick. Open the app once at home, on Wi-Fi, and from then on you will have them on the go too.") }
     /// The profiles kept on this device, shown at once (before the stick answers, or away from home).
     func cachedProfiles() {
         if profiles.isEmpty, let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
@@ -173,7 +207,7 @@ final class AppModel: ObservableObject {
     func select(_ p: Record) async { profile = p; await refreshProgress() }
     /// "Marchează ca văzut / nevăzut" and "Scoate din Continuă" ("hide"): one save of the episode's record, at the spot it has.
     func mark(_ e: Entry, _ event: String) async throws {
-        guard let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline(L("Neconectat", "Not connected")) }
+        guard !away, let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline(away ? L("Merge doar acasă, pe Wi-Fi", "Works only at home, on Wi-Fi") : L("Neconectat", "Not connected")) }
         let r = progress[e.id]
         let sess = try ProgressSession(store: s, profileId: pid, itemId: e.id, durationMs: ProgressRules.int64(r?["durationMs"]))
         _ = try await sess.start()
@@ -188,7 +222,7 @@ final class AppModel: ObservableObject {
     var scannedAt: Date? { defaults.object(forKey: "hh.scannedAt") as? Date }
     private var autoFailedAt = Date.distantPast
     func autoScanDue(now: Date = Date()) -> Bool {
-        guard !AppModel.isDemo, !scanning, store != nil, now.timeIntervalSince(autoFailedAt) > Self.autoRetryAfter else { return false }
+        guard !AppModel.isDemo, !scanning, !away, store != nil, now.timeIntervalSince(autoFailedAt) > Self.autoRetryAfter else { return false }
         return now.timeIntervalSince(scannedAt ?? .distantPast) > Self.autoScanAfter
     }
     /// The quiet scan: how many new files it found, nil when it did not run or failed.
@@ -234,6 +268,7 @@ final class AppModel: ObservableObject {
     // MARK: scan (SMB walk + fingerprint; reuses the shared index so known files need no reads)
     func scan(progress report: @escaping (String) -> Void) async throws {
         guard !scanning else { return }
+        guard !away else { throw CoreError.offline(L("Biblioteca se scanează doar acasă, pe Wi-Fi", "The library is scanned only at home, on Wi-Fi")) }
         guard let a = adapter, let s = store else { throw CoreError.offline(L("Neconectat", "Not connected")) }
         scanning = true
         defer { scanning = false }

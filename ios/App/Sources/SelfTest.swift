@@ -71,6 +71,7 @@ final class SelfTest: ObservableObject {
         await check("looks for new episodes by itself after 6 hours, and waits 30 minutes after a scan that failed") { await self.quietRescan() }
         await check("signature expiry read from the provisioning profile; the notice shows only on the last day") { self.signingExpiry() }
         await check("Pentru tine, Descoperă, Lista mea: the TV's code runs in JavaScriptCore (texts, categories, the stick, no key file)") { await self.jsCore() }
+        await check("away from home: a cold start shows the kept profiles at once and never waits for the stick") { await self.awayFromHome() }
         await check("app language: Română by default, English after picking it in Settings, back to Română") { self.language() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
@@ -247,6 +248,42 @@ final class SelfTest: ObservableObject {
         return nil
     }
 
+    func awayFromHome() async -> String? {
+        let d = UserDefaults.standard
+        defer { Reach.shared.simulate(away: nil); for key in ["hh.share", "hh.profiles"] { d.removeObject(forKey: key) } }
+        // the network rule: mobile data, a VPN over mobile data and no network are away; Wi-Fi, a cable, a VPN over Wi-Fi are home
+        guard Reach.isAway(satisfied: true, wifi: false, wired: false, other: false, cellular: true),
+              Reach.isAway(satisfied: true, wifi: false, wired: false, other: true, cellular: true),
+              Reach.isAway(satisfied: false, wifi: true, wired: false, other: false, cellular: false),
+              !Reach.isAway(satisfied: true, wifi: true, wired: false, other: false, cellular: false),
+              !Reach.isAway(satisfied: true, wifi: true, wired: false, other: true, cellular: false),
+              !Reach.isAway(satisfied: true, wifi: false, wired: true, other: false, cellular: false) else { return "network rule" }
+        // a router that never answers (TEST-NET address): the attempt used to keep the screen on "Se conectează la stick…"
+        d.set(try? JSONEncoder().encode(AppModel.ShareSettings(host: "192.0.2.1", share: "g")), forKey: "hh.share")
+        d.set(JSON.data([["profileId": "p1", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"], ["profileId": "p2", "name": "Ana", "avatar": "cat", "color": "#d6409f"]]), forKey: "hh.profiles")
+        Reach.shared.simulate(away: true)
+        let m = AppModel()
+        var t0 = Date()
+        await m.loadProfiles()
+        guard Date().timeIntervalSince(t0) < 1 else { return "waited \(Date().timeIntervalSince(t0)) s for the stick on mobile data" }
+        guard m.profiles.count == 2, !m.connecting, !m.isConnected else { return "kept profiles not shown (\(m.profiles.count)), connecting \(m.connecting)" }
+        guard m.away, m.status == m.awayText else { return "away not said on the profile screen: \(m.status)" }
+        await m.select(m.profiles[0])
+        guard m.profile?["name"] as? String == "Cătălin" else { return "a kept profile could not be picked" }
+        // on Wi-Fi the attempt starts; leaving the Wi-Fi meanwhile ends the wait at once (the attempt alone would take 12 s)
+        Reach.shared.simulate(away: false)
+        let m2 = AppModel()
+        t0 = Date()
+        let waiting = Task { await m2.ensureConnected() }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard m2.connecting else { return "no attempt on Wi-Fi" }
+        Reach.shared.simulate(away: true); m2.reachChanged(true)
+        let ok = await waiting.value
+        guard !ok, Date().timeIntervalSince(t0) < 2.5 else { return "the attempt kept waiting after leaving the Wi-Fi (\(Date().timeIntervalSince(t0)) s)" }
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !m2.connecting, m2.status == m2.awayText else { return "still connecting after leaving the Wi-Fi" }
+        return nil
+    }
     func damagedSettings() async -> String? {
         let d = UserDefaults.standard
         d.set("junk", forKey: "hh.share"); d.set(Data([0xFF, 0x00, 0x7B]), forKey: "hh.library"); d.set(42, forKey: "hh.dlna")

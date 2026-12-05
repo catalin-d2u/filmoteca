@@ -19,6 +19,7 @@ struct HomeView: View {
     /// A short line in the pill after a quiet scan found something, or after a mark could not be saved.
     @State private var notice: String? = nil
     @State private var expiryClosed = false
+    @State private var awayClosed = false
     @State private var showSettings = false
     @State private var showDiagnostics = false
     @State private var openDetail: Title? = nil
@@ -72,6 +73,7 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 header
                 if let n = model.expiryNotice, !expiryClosed { expiryBanner(n) }
+                if model.away && !awayClosed { awayBanner }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -166,6 +168,22 @@ struct HomeView: View {
     var footer: some View {
         Text(L("Postere și descrieri: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. Note IMDb: \(ImdbRatings.notice) Pe internet se trimit doar titlurile; filmele și istoricul rămân acasă.", "Posters and descriptions: TVmaze, AniList, Apple iTunes, Wikipedia, Wikidata. IMDb ratings: \(ImdbRatings.notice) Only titles are sent to the internet; the films and the history stay at home."))
             .font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 18)
+    }
+
+    /// Away from home: the library is the one kept on this device; its videos play only on the home Wi-Fi.
+    var awayBanner: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "house.slash").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+            Text(L("Departe de casă: filmele de pe stick pornesc doar pe Wi-Fi-ul de acasă.", "Away from home: the stick's videos play only on the home Wi-Fi."))
+                .font(.footnote).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
+            Button { withAnimation { awayClosed = true } } label: { Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.7)).frame(width: 28, height: 28) }
+                .accessibilityLabel(L("Închide", "Close"))
+        }
+        .padding(12)
+        .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.black.opacity(0.55))).environment(\.colorScheme, .dark) }
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1))
+        .frame(maxWidth: 620)
+        .padding(.horizontal, 18).padding(.top, 8)
     }
 
     /// The signature's last day: when the app stops starting, and how to renew it.

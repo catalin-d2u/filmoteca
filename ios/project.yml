@@ -6,7 +6,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.3.14"
+    MARKETING_VERSION: "0.3.15"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.10"
     TARGETED_DEVICE_FAMILY: "1,2"            # iPhone + iPad, one universal app
@@ -35,6 +35,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Filmoteca
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"   # without it XcodeGen writes 1.0 and Diagnostic showed "Filmoteca 1.0"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: { UIColorName: LaunchBg, UIImageName: LaunchLogo, UIImageRespectsSafeAreaInsets: false }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
