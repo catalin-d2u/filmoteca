@@ -5,7 +5,7 @@
  * __native is set by ios/App/Sources/JSCore.swift before this runs; every call to it is answered later through
  * __done(id, error, json). Made into ios/App/Resources/filmoteca-web.js by tools/make-ios-js.js. */
 var window = this, self = this;
-var __cbs = {}, __n = 0, __timers = {}, __lib = { titles: {}, byItem: {} }, __meta = {}, __share = false;
+var __cbs = {}, __n = 0, __timers = {}, __lib = { titles: {}, byItem: {} }, __meta = {}, __share = false, __device = '';
 function __call(fn, args) {
   return new Promise(function (resolve, reject) { var id = ++__n; __cbs[id] = [resolve, reject]; __native[fn].apply(null, args.concat([id])); });
 }
@@ -27,7 +27,13 @@ var Diag = { log: function (level, msg) { __native.log(String(level), String(msg
 var Player = { isOpen: function () { return !!__native.playerOpen(); } };
 var Meta = { get: function (k) { return __meta[k] || null; } };
 var Data = {
-  settings: { get share() { return __share ? { host: 'ios' } : null; } },
+  settings: {
+    get share() { return __share ? { host: 'ios' } : null; },
+    get deviceId() { return __device; },   // the iPhone's own id on the stick ("Statisticile tale": its month records)
+    get statsSince() { var v = +localStorage.getItem('hh.statsSince'); return v > 0 ? v : 0; },
+    set statsSince(v) { localStorage.setItem('hh.statsSince', String(v)); }
+  },
+  saveSettings: function () {},
   lsGet: function (k, d) { var v = localStorage.getItem(k); if (v === null) return d; try { return JSON.parse(v); } catch (e) { return d; } },
   lsSet: function (k, v) { localStorage.setItem(k, JSON.stringify(v)); },
   lib: function () { return __lib; },
@@ -46,6 +52,7 @@ function __setLib(titles) {
 function __setMeta(m) { __meta = m || {}; }
 function __setLang(l) { window.LANG = l === 'en' ? 'en' : 'ro'; window.T = window.LANG === 'en' ? EN : RO; }
 function __setShare(on) { __share = !!on; }
+function __setDevice(id) { if (/^[a-z0-9]{1,16}$/.test(id || '')) __device = id; }
 
 // ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, shareRead) ----------
 var UA = 'Filmoteca/0.3 (personal home media player)';

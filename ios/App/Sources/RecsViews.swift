@@ -264,6 +264,7 @@ struct ForYouView: View {
                     if let p = recs.forYou {
                         if let n = p.note { Text(n).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 18) }
                         if let first = p.rows.first?.ids.first, let c = p.items[first] { RecCover(c: c) }
+                        if let s = recs.stats { StatsRowView(page: s) }   // "Statisticile tale", under the first suggestion
                         ForEach(p.rows) { row in
                             RowView(name: row.title) {
                                 ForEach(row.ids, id: \.self) { id in
@@ -276,12 +277,14 @@ struct ForYouView: View {
                         }
                         if let e = p.empty { message(e) }
                     }
+                    if recs.forYou == nil, let s = recs.stats { StatsRowView(page: s) }
                     if recs.forYouBusy { busy(recs.forYou == nil ? recs.t("searchingRecs") : recs.t("refreshingRecs")) }
                 }
                 .padding(.bottom, 30)
             }
-            .refreshable { await recs.openForYou(model, force: true) }
+            .refreshable { async let s: Void = recs.openStats(model); await recs.openForYou(model, force: true); await s }
         }
+        .task { await recs.openStats(model) }
         .task { await recs.openForYou(model) }
     }
     func message(_ s: String) -> some View {

@@ -188,6 +188,8 @@ final class JSCore: @unchecked Sendable {
     func attach(store: RecordStore?) {
         lock.lock(); _store = store; lock.unlock()
         eval("__setShare(\(store != nil))")
+        // the iPhone's own id on the stick (always [a-z0-9]{1,16}): its "Statisticile tale" month records carry it
+        if let d = store?.hlc.device, d.range(of: "^[a-z0-9]{1,16}$", options: .regularExpression) != nil { eval("__setDevice('\(d)')") }
     }
     /// The library as the TV's code sees it (lib.titles) and the artwork lookups that matter to it (Meta.get).
     func setLibrary(_ lib: Library, meta: [String: TitleMeta]) {
@@ -204,6 +206,7 @@ final class JSCore: @unchecked Sendable {
                 var o: [String: Any] = ["source": m.source, "isAnime": m.isAnime]
                 if let v = m.sourceId { o["sourceId"] = v }; if let v = m.name { o["name"] = v }; if let v = m.year { o["year"] = v }
                 if let v = m.imdbId { o["imdbId"] = v }; if let v = m.malId { o["malId"] = v }
+                if !m.genres.isEmpty { o["genres"] = m.genres }   // "Statisticile tale": the favourite genre
                 metas[k] = o
             }
         }

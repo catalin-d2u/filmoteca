@@ -145,6 +145,24 @@ function call(fn) {
   check(stopped, 'a video starting stops the work');
   playerOpen = false;
 
+  // "Statisticile tale": the iPhone's player reports what it played; the log goes on the stick under the iPhone's id
+  await call('setLang', 'ro');
+  check((await call('statsPlayed', 'demo', 'f1_bb2', 60000)) === false, 'stats: nothing is logged before the iPhone said its id');
+  ctx.__setDevice('ios1');
+  var okP = await call('statsPlayed', 'demo', 'f1_bb2', 120000), okD = await call('statsDone', 'demo', 'f1_bb2');
+  await call('statsFlush');
+  var sk = Object.keys(store['stats/demo'] || {}), srec = sk.length ? store['stats/demo'][sk[0]] : null;
+  check(okP && okD && sk.length === 1 && /^\d{4}-\d{2}-ios1$/.test(sk[0]) && srec.items.f1_bb2.ms === 120000 && srec.items.f1_bb2.n === 1 && srec.since > 0,
+    'stats: 2 min of Breaking Bad and its end are in the iPhone\'s month record (' + sk.join(', ') + ')');
+  var sp = await call('statsFresh', 'demo', progress);
+  check(!!sp && sp.row === 'Statisticile tale' && sp.tabs[1].label === 'Tot timpul' && sp.tiles.length >= 4 && sp.tiles[1].big !== '—',
+    'stats: the row for "Pentru tine": ' + (sp ? sp.tiles.map(function (t) { return t.kicker + ' ' + t.big; }).join(' | ') : 'none'));
+  var all = sp && sp.panels.all;
+  check(!!all && all.nums.length === 4 && all.top[0].name === 'Breaking Bad' && /h|min/.test(all.nums[0].value) && all.hour.bars.length === 24 && /din .* până azi/.test(all.note),
+    'stats: the "Tot timpul" panel: ' + (all ? all.nums.map(function (n) { return n.value + ' ' + n.label; }).join(', ') + '; nr. 1 ' + all.top[0].name + '; ' + all.note : 'none'));
+  check(!!sp && (sp.panels.month.empty ? /Nimic văzut în/.test(sp.panels.month.empty) : sp.panels.month.nums.length === 4), 'stats: last month\'s panel (' + (sp && (sp.panels.month.empty || sp.panels.month.nums[0].value)) + ')');
+  var cachedP = await call('statsCached', 'demo', progress);
+  check(!!cachedP && cachedP.tiles[1].big === sp.tiles[1].big, 'stats: shown at once next time from what was read');
   check(!logs.some(function (l) { return /TypeError|ReferenceError/.test(l); }), 'no script errors in the log' + (logs.length ? ' (' + logs.length + ' lines)' : ''));
   fx.tmdbServer.close(); fx.aniServer.close();
   console.log(failed ? failed + ' of ' + step + ' checks failed' : 'all ' + step + ' checks passed');

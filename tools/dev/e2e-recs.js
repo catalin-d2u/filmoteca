@@ -370,6 +370,36 @@ async function main() {
   check(rows.some(function (r) { return /Pentru că ai văzut Breaking Bad/.test(r); }) && rows.some(function (r) { return /Pentru că ai văzut Dark/.test(r); }), 'rows "Pentru că ai văzut …", Dark too (watched, files gone)');
   await shot('pentru-tine');
 
+  // 2b. "Statisticile tale" (2026-12-05): a row under the big picture, OK opens the panel with two tabs, Back comes back
+  await key('ArrowDown', 1, 400);
+  var onStats = await page.evaluate(function () { var c = Nav.current(); return c && c.getAttribute('data-id'); });
+  var statTiles = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#fy-stats .card.stl .k'), function (e) { return e.textContent; }); });
+  check(onStats === 'st:month' && statTiles.length >= 4 && /Tot timpul/i.test(statTiles.join('|')), 'Down from the big picture goes to "Statisticile tale" (' + statTiles.join(' · ') + ')');
+  await shot('pentru-tine-statistici');
+  var heroBefore = await heroName();
+  check(heroBefore === await heroName(), 'the big picture stays when a statistics card has the focus');
+  await key('Enter', 1, 700);
+  var panel = await page.evaluate(function () {
+    var on = document.querySelector('.st-seg .on'), nm = Array.prototype.map.call(document.querySelectorAll('.st-nm'), function (e) { return e.textContent; });
+    return { tab: on && on.getAttribute('data-stab'), focus: Nav.current() && Nav.current().getAttribute('data-stab'), nums: nm, top: document.querySelectorAll('.st-top .t5').length, title: (document.querySelector('.st-hd h1') || {}).textContent };
+  });
+  console.log('   panel: ' + JSON.stringify(panel));
+  var monthEmpty = await page.evaluate(function () { var e = document.querySelector('.st-empty'); return e ? e.textContent : ''; });
+  // everything here was watched this month: last month's tab says so (the numbers themselves: core/test/stats.test.js)
+  check(panel.tab === 'month' && panel.focus === 'month' && /Cătălin/.test(panel.title || '') && (panel.nums.length === 4 || /Nimic văzut în/.test(monthEmpty)), 'OK opens the panel on last month\'s tab (' + (monthEmpty || panel.nums.join(' | ')) + ')');
+  await shot('statistici-luna-trecuta');
+  await key('ArrowRight', 1, 500);
+  var allTab = await page.evaluate(function () {
+    var on = document.querySelector('.st-seg .on');
+    return { tab: on && on.getAttribute('data-stab'), time: (document.querySelector('.st-nm b') || {}).textContent, top: Array.prototype.map.call(document.querySelectorAll('.st-top .t5 b'), function (e) { return e.textContent; }) };
+  });
+  console.log('   all time: ' + JSON.stringify(allTab));
+  check(allTab.tab === 'all' && /h|min/.test(allTab.time || '') && allTab.top.length >= 3 && allTab.top.indexOf('Breaking Bad') >= 0, 'Right shows "Tot timpul" with the top titles (' + allTab.top.join(', ') + ')');
+  await shot('statistici-tot-timpul');
+  await key('Escape', 1, 800);
+  var backOn = await page.evaluate(function () { var c = Nav.current(); return { scr: !!document.querySelector('.foryou'), id: c && c.getAttribute('data-id') }; });
+  check(backOn.scr && backOn.id === 'st:month', 'Back returns to "Pentru tine", on the same card (' + backOn.id + ')');
+
   // 3. the big picture follows the card in focus
   await key('ArrowDown', 1, 300); await key('ArrowRight', 2, 300);
   await sleep(1600);
@@ -379,7 +409,7 @@ async function main() {
 
   // 4. add to the list: it leaves the page, the menu counts it
   var first = await heroName();
-  await key('ArrowUp', 1, 400);
+  await key('ArrowUp', 2, 400);   // over "Statisticile tale"
   var upTo = await page.evaluate(function () { return Nav.current() && Nav.current().id; });
   check(/^fy-/.test(upTo), 'Up from the row goes to the big picture\'s buttons (' + upTo + ')');
   await page.evaluate(function () { Nav.focus(document.getElementById('fy-add')); });

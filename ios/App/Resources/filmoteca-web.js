@@ -1,4 +1,4 @@
-/* made by tools/make-ios-js.js from tools/ios-js/prelude.js, core/src/sha256.js, core/src/store.js, core/src/recs.js, core/src/discover.js, webos/app/js/i18n.js, webos/app/js/recs.js, webos/app/js/discover.js, tools/ios-js/after.js: do not edit here */
+/* made by tools/make-ios-js.js from tools/ios-js/prelude.js, core/src/sha256.js, core/src/store.js, core/src/recs.js, core/src/discover.js, core/src/stats.js, webos/app/js/i18n.js, webos/app/js/recs.js, webos/app/js/discover.js, webos/app/js/stats.js, tools/ios-js/after.js: do not edit here */
 
 // ===== tools/ios-js/prelude.js
 /* The iOS app runs the TV's own "Pentru tine", "Lista mea" and "Descoperă" code (core/src recs.js and discover.js, and
@@ -8,7 +8,7 @@
  * __native is set by ios/App/Sources/JSCore.swift before this runs; every call to it is answered later through
  * __done(id, error, json). Made into ios/App/Resources/filmoteca-web.js by tools/make-ios-js.js. */
 var window = this, self = this;
-var __cbs = {}, __n = 0, __timers = {}, __lib = { titles: {}, byItem: {} }, __meta = {}, __share = false;
+var __cbs = {}, __n = 0, __timers = {}, __lib = { titles: {}, byItem: {} }, __meta = {}, __share = false, __device = '';
 function __call(fn, args) {
   return new Promise(function (resolve, reject) { var id = ++__n; __cbs[id] = [resolve, reject]; __native[fn].apply(null, args.concat([id])); });
 }
@@ -30,7 +30,13 @@ var Diag = { log: function (level, msg) { __native.log(String(level), String(msg
 var Player = { isOpen: function () { return !!__native.playerOpen(); } };
 var Meta = { get: function (k) { return __meta[k] || null; } };
 var Data = {
-  settings: { get share() { return __share ? { host: 'ios' } : null; } },
+  settings: {
+    get share() { return __share ? { host: 'ios' } : null; },
+    get deviceId() { return __device; },   // the iPhone's own id on the stick ("Statisticile tale": its month records)
+    get statsSince() { var v = +localStorage.getItem('hh.statsSince'); return v > 0 ? v : 0; },
+    set statsSince(v) { localStorage.setItem('hh.statsSince', String(v)); }
+  },
+  saveSettings: function () {},
   lsGet: function (k, d) { var v = localStorage.getItem(k); if (v === null) return d; try { return JSON.parse(v); } catch (e) { return d; } },
   lsSet: function (k, v) { localStorage.setItem(k, JSON.stringify(v)); },
   lib: function () { return __lib; },
@@ -49,6 +55,7 @@ function __setLib(titles) {
 function __setMeta(m) { __meta = m || {}; }
 function __setLang(l) { window.LANG = l === 'en' ? 'en' : 'ro'; window.T = window.LANG === 'en' ? EN : RO; }
 function __setShare(on) { __share = !!on; }
+function __setDevice(id) { if (/^[a-z0-9]{1,16}$/.test(id || '')) __device = id; }
 
 // ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, shareRead) ----------
 var UA = 'Filmoteca/0.3 (personal home media player)';
@@ -1227,10 +1234,257 @@ function __run(id, fn, argsJson) {
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.discover = api; }
 })(this);
 
+// ===== core/src/stats.js
+/* "Statisticile tale" in "Pentru tine": how much a profile watched last month and since the app is on the stick.
+ *
+ * Two sources, because the progress records keep only the last spot of each file (no history of every viewing):
+ *  1. The watch log (from TV 0.3.29 / iOS 0.3.16 on): while a video plays, the device adds up the seconds really played
+ *     and the episodes finished, per month. Collection "stats/<profileId>", key "<YYYY-MM>-<deviceId>": only that device
+ *     ever writes that key, so two devices never compete for a record. A record holds the whole month of that device:
+ *       { v, month, device, since, applied, items: {itemId: {ms, n, tk, tn, k}}, hours: [24 × ms], days: {"DD": {ms, n}} }
+ *     since: when that device started logging (its records cover everything it played from then on); run + applied: the
+ *     device's current logging run (its start time) and the last batch of it written, so a batch sent again after a lost
+ *     answer is not counted twice (a device whose own storage was wiped starts a new run, numbered from 1 again).
+ *  2. Before a device logged anything, its progress records give an estimate: a finished file counts whole, a started
+ *     one up to where it was left, at the time of its last save.
+ * Times of day and days are the device's local time.
+ */
+(function (g) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports;
+  var S = isNode ? require('./store') : g.HH.store;
+  var MAX_STEP_MS = 3000;   // one step of playback counted at most (a jump of the clock or a stalled player adds nothing)
+
+  function collectionFor(profileId) {
+    if (!/^[a-z0-9]{4,32}$/.test(profileId)) throw new Error('bad profileId');
+    return 'stats/' + profileId;
+  }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function monthOf(ms) { var d = new Date(ms); return d.getFullYear() + '-' + pad2(d.getMonth() + 1); }
+  function previousMonth(nowMs) { var d = new Date(nowMs); d.setDate(1); d.setMonth(d.getMonth() - 1); return monthOf(d.getTime()); }
+  function isMonth(s) { return /^\d{4}-\d{2}$/.test(s || ''); }
+  function num(x) { return typeof x === 'number' && isFinite(x) && x > 0 ? x : 0; }
+
+  // ---------- the log (one per device) ----------
+  /**
+   * deps: { store, device, now(), since (ms the device started logging), load() → saved state or null, save(state) }
+   * The state kept on the device: { seq, batches: [{id, pid, month, items, hours, days}] } — what was played and not yet
+   * on the stick. add() and done() only touch memory; flush() writes (and save() keeps the rest across a restart).
+   */
+  function Log(deps) {
+    this.d = deps;
+    var st = (deps.load && deps.load()) || null;
+    this.seq = st && typeof st.seq === 'number' ? st.seq : 0;
+    this.batches = st && Array.isArray(st.batches) ? st.batches.filter(function (b) { return b && b.pid && isMonth(b.month) && b.items; }) : [];
+    this.batches.forEach(function (b) { delete b.sending; if (!Array.isArray(b.hours)) b.hours = []; if (!b.days) b.days = {}; });
+    this.flushing = null;
+  }
+  Log.prototype.now = function () { return this.d.now ? this.d.now() : Date.now(); };
+  /** The open batch of a profile and month (one per profile and month until it is written). */
+  Log.prototype._batch = function (pid, at) {
+    var month = monthOf(at), b = null;
+    for (var i = 0; i < this.batches.length; i++) if (this.batches[i].pid === pid && this.batches[i].month === month && !this.batches[i].sending) b = this.batches[i];
+    if (!b) { b = { id: ++this.seq, pid: pid, month: month, items: {}, hours: [], days: {} }; this.batches.push(b); }
+    return b;
+  };
+  function itemOf(b, info) {
+    var it = b.items[info.itemId] || (b.items[info.itemId] = { ms: 0, n: 0 });
+    if (info.titleKey) it.tk = info.titleKey;
+    if (info.title) it.tn = info.title;
+    if (info.kind) it.k = info.kind;
+    return it;
+  }
+  /** ms of playback of info = {itemId, titleKey, title, kind} by profile pid, ending at time at (now if left out). */
+  Log.prototype.add = function (pid, info, ms, at) {
+    ms = Math.min(MAX_STEP_MS, num(ms)); if (!ms || !pid || !info || !info.itemId) return;
+    at = at || this.now();
+    var b = this._batch(pid, at), d = new Date(at), h = d.getHours(), day = pad2(d.getDate());
+    itemOf(b, info).ms += ms;
+    while (b.hours.length < 24) b.hours.push(0);
+    b.hours[h] += ms;
+    var dd = b.days[day] || (b.days[day] = { ms: 0, n: 0 }); dd.ms += ms;
+  };
+  /** The file was watched to the end (or marked by the next-episode countdown): one more episode or film. */
+  Log.prototype.done = function (pid, info, at) {
+    if (!pid || !info || !info.itemId) return;
+    at = at || this.now();
+    var b = this._batch(pid, at), day = pad2(new Date(at).getDate());
+    itemOf(b, info).n++;
+    var dd = b.days[day] || (b.days[day] = { ms: 0, n: 0 }); dd.n++;
+  };
+  Log.prototype.pending = function () { return this.batches.length; };
+  Log.prototype._save = function () { if (this.d.save) this.d.save({ seq: this.seq, batches: this.batches }); };
+  /** Writes every batch to the stick (read its month record, add, write). Resolves the number written; on an error the
+   *  rest stays for the next time. */
+  Log.prototype.flush = function () {
+    var self = this;
+    if (this.flushing) return this.flushing;
+    this._save();
+    var list = this.batches.slice(), written = 0;
+    this.flushing = list.reduce(function (p, b) {
+      return p.then(function () {
+        b.sending = true;
+        return self._write(b).then(function () { written++; self.batches.splice(self.batches.indexOf(b), 1); self._save(); },
+          function (e) { delete b.sending; throw e; });
+      });
+    }, Promise.resolve()).then(function () { self.flushing = null; return written; }, function (e) { self.flushing = null; self._save(); throw e; });
+    return this.flushing;
+  };
+  Log.prototype._write = function (b) {
+    var self = this, col = collectionFor(b.pid), key = b.month + '-' + this.d.device;
+    return this.d.store.get(col, key).then(function (cur) {
+      if (cur && cur.run === self.d.since && num(cur.applied) >= b.id) return;   // already on the stick (the answer was lost)
+      var rec = merge(cur, b, self.d.device, self.d.since);
+      return self.d.store.put(col, key, rec);
+    });
+  };
+  function merge(cur, b, device, since) {
+    var rec = { v: 1, month: b.month, device: device, since: since, run: since, applied: b.id, items: {}, hours: [], days: {} }, k;
+    var old = cur && cur.month === b.month ? cur : null;
+    if (old && num(old.since) && old.since < since) rec.since = old.since;
+    for (var h = 0; h < 24; h++) rec.hours.push(num(old && old.hours && old.hours[h]) + num(b.hours[h]));
+    function addItems(src) {
+      for (k in src) {
+        var s = src[k] || {}, o = rec.items[k] || (rec.items[k] = { ms: 0, n: 0 });
+        o.ms += num(s.ms); o.n += num(s.n);
+        if (s.tk) o.tk = s.tk; if (s.tn) o.tn = s.tn; if (s.k) o.k = s.k;
+      }
+    }
+    function addDays(src) {
+      for (k in src) { if (!/^\d{2}$/.test(k)) continue; var s = src[k] || {}, o = rec.days[k] || (rec.days[k] = { ms: 0, n: 0 }); o.ms += num(s.ms); o.n += num(s.n); }
+    }
+    if (old) { addItems(old.items); addDays(old.days); }
+    addItems(b.items); addDays(b.days);
+    return rec;
+  }
+
+  // ---------- the numbers ----------
+  /**
+   * opts: { logs: {key: record} (the collection as read), progress: {itemId: record}, lib, period: "YYYY-MM" | "all",
+   *         nameOf(titleKey) → display name, genresOf(titleKey) → [genre labels], kindOf(titleKey) → movie|show|anime }
+   * Answers { period, totalMs, episodes, movies, titles, seasons, top: [{key, name, kind, ms, eps}], genres: [{name, pct}],
+   *           hours: [24], bestHour (start of the best 2-hour window or -1), weekday (0 Sunday … 6, or -1),
+   *           binge: {date: "YYYY-MM-DD", n, ms} | null, since (ms of the first data, or 0), empty }
+   */
+  function compute(opts) {
+    var period = opts.period || 'all', lib = opts.lib || { byItem: {}, titles: {} };
+    var logs = opts.logs || {}, progress = opts.progress || {};
+    var since = {}, recs = [];
+    Object.keys(logs).forEach(function (k) {
+      var r = logs[k];
+      if (!r || !isMonth(r.month) || !r.device) return;
+      recs.push(r);
+      if (num(r.since) && (!since[r.device] || r.since < since[r.device])) since[r.device] = r.since;
+    });
+    function inPeriod(month) { return period === 'all' || month === period; }
+    var titles = {}, hours = [], days = {}, first = 0, k;
+    for (var h = 0; h < 24; h++) hours.push(0);
+    function titleOf(tk, name, kind) {
+      return titles[tk] || (titles[tk] = { key: tk, name: name || '', kind: kind || 'movie', ms: 0, eps: 0, movies: 0 });
+    }
+    function note(at) { if (at && (!first || at < first)) first = at; }
+    function count(t, kind, n) { if (kind === 'movie') t.movies += n; else t.eps += n; }
+    function dayAdd(date, ms, n) { var x = days[date] || (days[date] = { ms: 0, n: 0 }); x.ms += ms; x.n += n; }
+    // 1. the log
+    recs.forEach(function (r) {
+      note(num(r.since) || Date.parse(r.month + '-01T00:00:00'));
+      if (!inPeriod(r.month)) return;
+      for (k in r.items) {
+        var it = r.items[k] || {}, e = lib.byItem[k], tk = (e && e.titleKey) || it.tk; if (!tk) continue;
+        var kind = (e && e.kind) || it.k || 'movie', t = titleOf(tk, it.tn, kind);
+        t.ms += num(it.ms); count(t, kind, num(it.n));
+      }
+      for (h = 0; h < 24; h++) hours[h] += num(r.hours && r.hours[h]);
+      for (k in r.days) if (/^\d{2}$/.test(k)) dayAdd(r.month + '-' + k, num(r.days[k].ms), num(r.days[k].n));
+    });
+    // 2. progress saved before the device that saved it kept a log
+    Object.keys(progress).forEach(function (id) {
+      var r = progress[id], e = lib.byItem[id], p = r && S.parseHlc(r.hlc);
+      if (!r || !e || !p || (since[p.device] && p.wall >= since[p.device])) return;
+      var ms = r.watched ? num(r.durationMs) : Math.min(num(r.positionMs), num(r.durationMs) || Infinity);
+      if (!ms && !r.watched) return;
+      note(p.wall);
+      if (!inPeriod(monthOf(p.wall))) return;
+      var t = titleOf(e.titleKey, '', e.kind), d = new Date(p.wall), n = r.watched ? 1 : 0;
+      t.ms += ms; count(t, e.kind, n);
+      // the whole viewing is put at the hour it ended (the only time known)
+      hours[d.getHours()] += ms;
+      dayAdd(monthOf(p.wall) + '-' + pad2(d.getDate()), ms, n);
+    });
+    // names, kinds and genres
+    var list = Object.keys(titles).map(function (tk) { return titles[tk]; }).filter(function (t) { return t.ms > 0 || t.eps || t.movies; });
+    list.forEach(function (t) {
+      var lt = lib.titles[t.key];
+      t.name = (opts.nameOf && opts.nameOf(t.key)) || (lt && lt.title) || t.name || t.key.split(':')[1] || t.key;
+      t.kind = (opts.kindOf && lt && opts.kindOf(t.key)) || (lt && lt.kind) || t.kind;
+    });
+    var totalMs = 0, episodes = 0, movies = 0, gen = {}, genTotal = 0;
+    list.forEach(function (t) {
+      totalMs += t.ms; episodes += t.eps; movies += t.movies;
+      var gs = (opts.genresOf && opts.genresOf(t.key)) || [];
+      gs.forEach(function (name) { gen[name] = (gen[name] || 0) + t.ms; genTotal += t.ms; });
+    });
+    list.sort(function (a, b) { return b.ms - a.ms || (b.eps + b.movies) - (a.eps + a.movies) || (a.name < b.name ? -1 : 1); });
+    var genres = Object.keys(gen).map(function (name) { return { name: name, ms: gen[name] }; }).sort(function (a, b) { return b.ms - a.ms || (a.name < b.name ? -1 : 1); })
+      .slice(0, 4).map(function (x) { return { name: x.name, pct: genTotal ? Math.round(100 * x.ms / genTotal) : 0 }; });
+    var best = -1, bestMs = 0;
+    for (h = 0; h < 24; h++) { var w = hours[h] + hours[(h + 1) % 24]; if (w > bestMs || (w && w === bestMs && hours[h] > hours[best])) { bestMs = w; best = h; } }   // a tie: the window that starts at the busier hour
+    var wd = [0, 0, 0, 0, 0, 0, 0], binge = null;
+    Object.keys(days).sort().forEach(function (date) {
+      var x = days[date], dt = new Date(date + 'T12:00:00');
+      wd[dt.getDay()] += x.ms;
+      if (x.n && (!binge || x.n > binge.n || (x.n === binge.n && x.ms > binge.ms))) binge = { date: date, n: x.n, ms: x.ms };
+    });
+    var weekday = -1, wMax = 0; wd.forEach(function (v, i) { if (v > wMax) { wMax = v; weekday = i; } });
+    return { period: period, totalMs: Math.round(totalMs), episodes: episodes, movies: movies, titles: list.length,
+      seasons: seasonsDone(progress, lib, period),
+      top: list.slice(0, 5).map(function (t) { return { key: t.key, name: t.name, kind: t.kind, ms: Math.round(t.ms), eps: t.eps, movies: t.movies }; }),
+      genres: genres, hours: hours.map(Math.round), bestHour: best, weekday: weekday, binge: binge, since: first, empty: !list.length };
+  }
+  /** Seasons whose every episode on the stick is watched, finished (last one watched) in the period. */
+  function seasonsDone(progress, lib, period) {
+    var n = 0;
+    Object.keys(lib.titles || {}).forEach(function (tk) {
+      var t = lib.titles[tk]; if (!t || t.kind === 'movie') return;
+      var bySeason = {};
+      t.entries.forEach(function (e) { var s = (e.parsed && e.parsed.season) || 1; (bySeason[s] = bySeason[s] || []).push(e); });
+      Object.keys(bySeason).forEach(function (s) {
+        var last = 0, all = bySeason[s].every(function (e) {
+          var r = progress[e.itemId], p = r && r.watched && S.parseHlc(r.hlc);
+          if (p && p.wall > last) last = p.wall;
+          return !!p;
+        });
+        if (all && bySeason[s].length > 1 && last && (period === 'all' || monthOf(last) === period)) n++;
+      });
+    });
+    return n;
+  }
+
+  // ---------- text ----------
+  /** "23 h 40 min" / "45 min" / "0 min" */
+  function duration(ms) {
+    var m = Math.round(num(ms) / 60000), h = Math.floor(m / 60);
+    return h ? h + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
+  }
+  /** "21:00–23:00" */
+  function hourRange(h) { return h < 0 ? '' : pad2(h) + ':00–' + pad2((h + 2) % 24) + ':00'; }
+
+  var api = { collectionFor: collectionFor, monthOf: monthOf, previousMonth: previousMonth, Log: Log, merge: merge, compute: compute,
+    seasonsDone: seasonsDone, duration: duration, hourRange: hourRange, MAX_STEP_MS: MAX_STEP_MS };
+  if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.stats = api; }
+})(this);
+
 // ===== webos/app/js/i18n.js
 /* UI strings in Romanian (the default) and English. The language is chosen per device in Settings (hh.settings.lang)
  * and applies after the app restarts. Subtitles keep their own language choice. */
 var RO = {
+  statsRow: 'Statisticile tale', statsHint: 'OK deschide tot panoul', statsTitle: 'Statisticile lui {name}', statsAll: 'Tot timpul', statsNr1: 'Nr. 1 în {month}', statsNr1All: 'Nr. 1 din toate timpurile',
+  statsWatched: 'timp văzut', statsEps: 'episoade', statsEp1: 'episod', statsMovies: 'filme', statsMovie1: 'film', statsSeasons: 'sezoane terminate', statsSeason1: 'sezon terminat',
+  statsTop: 'Top 5', statsGenre: 'Gen preferat', statsHour: 'Ora preferată', statsBinge: 'Maraton', statsBingeDay: 'într-o zi: {day}', statsWeekday: 'Ziua preferată: ',
+  statsOfTime: '{n}% din timp', statsMostly: 'mai ales {day}', statsNothingMonth: 'Nimic văzut în {month}.', statsNothing: 'Încă nimic de numărat.',
+  statsSince: 'de pe {date}, de când e Filmoteca pe stick', statsSinceAll: 'din {date} până azi', statsMonthNote: 'luna {month}',
+  statsEstimate: 'Până la versiunea asta, numerele sunt estimate din locul unde ai rămas la fiecare episod.', statsNoGenre: 'încă necunoscut',
+  statsDays: ['duminica', 'lunea', 'marțea', 'miercurea', 'joia', 'vinerea', 'sâmbăta'], statsBack: 'Înapoi',
   forYou: 'Pentru tine', myList: 'Lista mea', addToList: 'Adaugă în listă', removeFromList: 'Scoate din listă', more: 'Mai multe', notInterested: 'Nu mă interesează',
   matchPct: '{n}% pe gustul tău', becauseYouWatched: 'Pentru că ai văzut {name}', alsoWatched: 'ai văzut și {name}',
   likeYourTaste: '{genres}, ca ce-ți place', moviesForYou: 'Filme pe gustul tău', showsForYou: 'Seriale pe gustul tău', animeForYou: 'Anime pe gustul tău',
@@ -1292,7 +1546,8 @@ var RO = {
   plainFallback: 'text simplu (stil ASS pierdut)', embeddedNotExposed: 'încorporată – televizorul nu o expune aplicațiilor', embedded: 'încorporată', embeddedFailed: 'Subtitrarea din fișier nu a putut fi citită',
   bitmapSub: 'imagine (PGS/VobSub) – nu poate fi convertită', notOnDlna: 'Fișierul nu apare pe serverul media',
   restart: 'Repornește', startOver: 'De la început', resumeAt: 'Continuă de la', playError: 'Redarea a eșuat',
-  skipIntro: 'Sari peste intro', skipRecap: 'Sari peste rezumat', playNow: 'Redă acum', startsIn: 'Începe în', subSize: 'Mărime', subDelay: 'Decalaj',
+  skipIntro: 'Sari peste intro', skipRecap: 'Sari peste rezumat', playNow: 'Redă acum', startsIn: 'Începe în',
+  stillQ: 'Încă te uiți?', stillWhy: 'Au rulat {n} episoade la rând fără să atingi telecomanda, așa că am oprit aici. Locul tău e salvat.', stillGo: 'Continuă', stillExit: 'Ies din serial', stillAuto: 'Dacă nu răspunde nimeni, ies singur în', upNextShort: 'Urmează:', subSize: 'Mărime', subDelay: 'Decalaj',
   subDelayHint: '+ înseamnă că subtitrarea apare mai târziu, − mai devreme', introMarks: 'Intro',
   details: 'Detalii', episodeN: 'Episodul ', oneAudio: 'O singură pistă audio', audioLocked: 'Televizorul nu permite aplicațiilor să schimbe pista audio pentru acest fișier.',
   track: 'Pista', imdbNote: 'Nota IMDb: ', shareNotSet: 'Folderul partajat nu este configurat', dlnaDown: 'Serverul media nu răspunde', identifying: 'Identificare fișiere', folders: 'foldere',
@@ -1316,6 +1571,13 @@ var RO = {
 };
 
 var EN = {
+  statsRow: 'Your stats', statsHint: 'OK opens the full panel', statsTitle: '{name}\'s stats', statsAll: 'All time', statsNr1: 'No. 1 in {month}', statsNr1All: 'No. 1 of all time',
+  statsWatched: 'watched', statsEps: 'episodes', statsEp1: 'episode', statsMovies: 'films', statsMovie1: 'film', statsSeasons: 'seasons finished', statsSeason1: 'season finished',
+  statsTop: 'Top 5', statsGenre: 'Favourite genre', statsHour: 'Favourite time', statsBinge: 'Binge', statsBingeDay: 'in one day: {day}', statsWeekday: 'Favourite day: ',
+  statsOfTime: '{n}% of the time', statsMostly: 'mostly on {day}', statsNothingMonth: 'Nothing watched in {month}.', statsNothing: 'Nothing to count yet.',
+  statsSince: 'since {date}, when Filmoteca went on the stick', statsSinceAll: 'from {date} until today', statsMonthNote: '{month}',
+  statsEstimate: 'Before this version, the numbers are estimated from where you stopped in each episode.', statsNoGenre: 'not known yet',
+  statsDays: ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'], statsBack: 'Back',
   forYou: 'For you', myList: 'My list', addToList: 'Add to list', removeFromList: 'Remove from list', more: 'More', notInterested: 'Not interested',
   matchPct: '{n}% match', becauseYouWatched: 'Because you watched {name}', alsoWatched: 'you also watched {name}',
   likeYourTaste: '{genres}, like what you enjoy', moviesForYou: 'Movies for you', showsForYou: 'TV shows for you', animeForYou: 'Anime for you',
@@ -1377,7 +1639,8 @@ var EN = {
   plainFallback: 'plain text (ASS styling lost)', embeddedNotExposed: 'embedded – the TV does not expose it to apps', embedded: 'embedded', embeddedFailed: 'The subtitles in the file could not be read',
   bitmapSub: 'picture (PGS/VobSub) – cannot be converted', notOnDlna: 'The file is not on the media server',
   restart: 'Restart', startOver: 'From the beginning', resumeAt: 'Resume from', playError: 'Playback failed',
-  skipIntro: 'Skip intro', skipRecap: 'Skip recap', playNow: 'Play now', startsIn: 'Starts in', subSize: 'Size', subDelay: 'Delay',
+  skipIntro: 'Skip intro', skipRecap: 'Skip recap', playNow: 'Play now', startsIn: 'Starts in',
+  stillQ: 'Are you still watching?', stillWhy: '{n} episodes played in a row without a press on the remote, so we stopped here. Your spot is saved.', stillGo: 'Keep watching', stillExit: 'Leave the show', stillAuto: 'If nobody answers, leaving in', upNextShort: 'Up next:', subSize: 'Size', subDelay: 'Delay',
   subDelayHint: '+ means the subtitles appear later, − earlier', introMarks: 'Intro',
   details: 'Details', episodeN: 'Episode ', oneAudio: 'Only one audio track', audioLocked: 'The TV does not let apps change the audio track for this file.',
   track: 'Track', imdbNote: 'IMDb rating: ', shareNotSet: 'The shared folder is not set up', dlnaDown: 'The media server is not answering', identifying: 'Identifying files', folders: 'folders',
@@ -1942,6 +2205,114 @@ document.documentElement.lang = window.LANG;
   };
 })();
 
+// ===== webos/app/js/stats.js
+/* "Statisticile tale" on the TV: the watch log while a video plays, and the numbers for "Pentru tine" (rules in
+ * core/src/stats.js). The player reports what it played (played/done); nothing is written while the picture moves except
+ * one save every few minutes, and the rest when it pauses, stops or closes. */
+(function () {
+  'use strict';
+  var HH = window.HH, St = HH.stats, S = Data.settings;
+  var FLUSH_EVERY_MS = 5 * 60000, lastFlush = Date.now(), lastPos = null, mem = {}, log0 = null;
+  /** The log, made the first time it is needed (the iPhone tells its device id after this file has run). */
+  function L() {
+    if (log0) return log0;
+    if (!S.deviceId) return null;
+    if (!S.statsSince) { S.statsSince = Date.now(); Data.saveSettings(); }   // from now on everything this device plays is in its log
+    log0 = new St.Log({ store: Data.store, device: S.deviceId, since: S.statsSince,
+      load: function () { return Data.lsGet('hh.statslog', null); }, save: function (st) { Data.lsSet('hh.statslog', st); } });
+    return log0;
+  }
+  if (S.deviceId) L();
+
+  function infoOf(e) {
+    var t = e && e.titleKey && Data.lib().titles[e.titleKey];
+    return { itemId: e.itemId, titleKey: e.titleKey, title: t ? t.title : '', kind: e.kind };
+  }
+  function hasShare() { return !!(S.share && S.share.host); }
+  function flush() {
+    lastFlush = Date.now();
+    var log = L();
+    if (!log || !hasShare() || !log.pending()) return Promise.resolve(0);
+    return log.flush().catch(function (e) { if (window.Diag) Diag.log('warn', 'stats: not saved yet (' + e.message + ')'); return 0; });
+  }
+  /** The playing picture is at posSec (from the player's time updates): the step since the last one counts. */
+  function played(pid, e, posSec) {
+    if (lastPos && lastPos.id === e.itemId && lastPos.pid === pid) {
+      var ms = (posSec - lastPos.pos) * 1000;
+      if (ms > 0 && ms <= St.MAX_STEP_MS && L()) L().add(pid, infoOf(e), ms);
+    }
+    lastPos = { pid: pid, id: e.itemId, pos: posSec };
+    if (Date.now() - lastFlush > FLUSH_EVERY_MS) flush();
+  }
+  /** Paused, sought, or the video changed: the next update starts a new step. */
+  function gap() { lastPos = null; }
+  function done(pid, e) { if (L()) L().done(pid, infoOf(e)); }
+  /** The iPhone's player sends what it played every few seconds (ms ending now) and the end of a file, by item id. */
+  function playedMs(pid, itemId, ms) {
+    var e = Data.lib().byItem[itemId], log = L(), now = Date.now(); if (!e || !log) return false;
+    ms = Math.max(0, Math.min(+ms || 0, 10 * 60000));
+    for (var left = ms; left > 0; left -= St.MAX_STEP_MS) log.add(pid, infoOf(e), Math.min(left, St.MAX_STEP_MS), now - left + Math.min(left, St.MAX_STEP_MS));
+    if (Date.now() - lastFlush > FLUSH_EVERY_MS) flush();
+    return true;
+  }
+  function doneId(pid, itemId) { var e = Data.lib().byItem[itemId]; if (!e || !L()) return false; L().done(pid, infoOf(e)); return true; }
+
+  /** Genres of a stick title in the TV's language (from its artwork lookup), e.g. ["Acțiune", "Comedie"]. */
+  function genresOf(key) {
+    var m = Meta.get(key); if (!m || !m.genres || !m.genres.length) return [];
+    var out = [];
+    HH.recs.genreKeys(null, m.genres).forEach(function (k) { var l = HH.recs.genreLabel(k, window.LANG); if (l && out.indexOf(l) < 0) out.push(l); });
+    return out;
+  }
+  function nameOf(key) { var m = Meta.get(key); return (m && m.name) || ''; }
+  function kindOf(key) { var t = Data.lib().titles[key]; return t ? (t.kind === 'show' && Meta.get(key) && Meta.get(key).isAnime ? 'anime' : t.kind) : ''; }
+  function work(logs, progress) {
+    var month = St.previousMonth(Date.now()), base = { logs: logs, progress: progress, lib: Data.lib(), genresOf: genresOf, nameOf: nameOf, kindOf: kindOf };
+    function at(p) { var o = {}; for (var k in base) o[k] = base[k]; o.period = p; return St.compute(o); }
+    return { month: month, last: at(month), all: at('all') };
+  }
+  function known(pid) { return mem[pid] || Data.lsGet('hh.stats.' + pid, {}); }
+  /** The numbers from what was read last time, or null when nothing is known yet. */
+  function cached(pid, progress) {
+    try { St.collectionFor(pid); } catch (e) { return null; }
+    var k = known(pid);
+    return Object.keys(k).length || Object.keys(progress || {}).length ? work(k, progress) : null;
+  }
+  /** Reads the profile's log on the stick again (what this device played and did not write yet is written first, so the
+   *  numbers include it). Resolves {res, changed}; without the stick, what is known. */
+  function fresh(pid, progress) {
+    var col; try { col = St.collectionFor(pid); } catch (e) { return Promise.resolve({ res: null, changed: false }); }
+    var old = known(pid);
+    if (!hasShare()) return Promise.resolve({ res: cached(pid, progress), changed: false });
+    return flush().then(function () { return Data.store.getAll(col, { known: old }); }).then(function (all) {
+      mem[pid] = all;
+      var same = Object.keys(all).length === Object.keys(old).length && Object.keys(all).every(function (k) { return old[k] && old[k].hlc === all[k].hlc; });
+      if (!same) Data.lsSet('hh.stats.' + pid, all);
+      return { res: Object.keys(all).length || Object.keys(progress || {}).length ? work(all, progress) : null, changed: !same };
+    }, function () { return { res: cached(pid, progress), changed: false }; });   // the stick did not answer: the numbers from last time
+  }
+  /** The numbers at once from what was read last time (null the first time), then read again: then(result) when it changed. */
+  function forProfile(pid, progress, then) {
+    var now = cached(pid, progress);
+    fresh(pid, progress).then(function (f) { if (then && f.res && (f.changed || !now)) then(f.res); });
+    return now;
+  }
+  var MONTHS = { ro: ['Ianuarie', 'Februarie', 'Martie', 'Aprilie', 'Mai', 'Iunie', 'Iulie', 'August', 'Septembrie', 'Octombrie', 'Noiembrie', 'Decembrie'],
+    en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] };
+  /** "Noiembrie" for "2026-11" (with the year when it is not this year's month or last December). */
+  function monthName(ym, withYear) {
+    var p = ym.split('-'), name = MONTHS[window.LANG === 'en' ? 'en' : 'ro'][+p[1] - 1];
+    return withYear ? name + ' ' + p[0] : name;
+  }
+  function dayText(date) {   // "29 noiembrie"
+    var p = date.split('-'), name = MONTHS[window.LANG === 'en' ? 'en' : 'ro'][+p[1] - 1];
+    return window.LANG === 'en' ? name + ' ' + (+p[2]) : (+p[2]) + ' ' + name.toLowerCase();
+  }
+
+  window.Stats = { played: played, gap: gap, done: done, flush: flush, forProfile: forProfile, cached: cached, fresh: fresh, monthName: monthName, dayText: dayText,
+    playedMs: playedMs, doneId: doneId, pending: function () { return L() ? L().pending() : 0; } };
+})();
+
 // ===== tools/ios-js/after.js
 /* What the iOS screens (SwiftUI) ask of the TV's code: one call per screen action, plain data back. The texts are
  * made here from the TV's own strings and rules (webos/app/js/ui.js recMeta, whyChips, srcLine, subText, whereBox), as
@@ -2091,7 +2462,58 @@ var IOS = (function () {
     return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || empty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: D.MAX_PAGES };
   }
 
+  // ---------- "Statisticile tale" texts (as webos/app/js/ui.js statsRow and statsPanel write them) ----------
+  var SD = HH.stats.duration;
+  function countText(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function playedText(r) {
+    var bits = [];
+    if (r.episodes || !r.movies) bits.push(countText(r.episodes, T().statsEp1, T().statsEps));
+    if (r.movies) bits.push(countText(r.movies, T().statsMovie1, T().statsMovies));
+    return bits.join(' · ');
+  }
+  function topLine(t) { return (t.eps ? countText(t.eps, T().statsEp1, T().statsEps) + ' · ' : '') + SD(t.ms); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function statsPanel(res, tab) {
+    var r = tab === 'all' ? res.all : res.last, mName = Stats.monthName(res.month), since = res.all.since, out = {};
+    var sinceIn = since && HH.stats.monthOf(since) === res.month, monthStart = Date.parse(res.month + '-01T00:00:00'), sd = since ? new Date(since) : null;
+    out.note = tab === 'all' ? (sd ? T().statsSinceAll.replace('{date}', Stats.dayText(HH.stats.monthOf(since) + '-' + pad2(sd.getDate())) + ' ' + sd.getFullYear()) : '')
+      : sinceIn ? T().statsSince.replace('{date}', Stats.dayText(res.month + '-' + pad2(sd.getDate()))) : (since && since > monthStart ? '' : Stats.monthName(res.month, true));
+    if (r.empty) { out.empty = tab === 'all' ? T().statsNothing : T().statsNothingMonth.replace('{month}', mName.toLowerCase()); return out; }
+    var top = r.top[0], max = top ? top.ms || 1 : 1;
+    out.nr1 = top ? { key: top.key, kicker: tab === 'all' ? T().statsNr1All : T().statsNr1.replace('{month}', mName.toLowerCase()), name: top.name, line: topLine(top) } : null;
+    out.nums = [{ value: SD(r.totalMs), label: T().statsWatched }, { value: String(r.episodes), label: r.episodes === 1 ? T().statsEp1 : T().statsEps },
+      { value: String(r.movies), label: r.movies === 1 ? T().statsMovie1 : T().statsMovies }, { value: String(r.seasons), label: r.seasons === 1 ? T().statsSeason1 : T().statsSeasons }];
+    out.top = r.top.map(function (t) { return { key: t.key, name: t.name, line: topLine(t), frac: Math.max(0.03, t.ms / max) }; });
+    var gmax = r.genres.length ? r.genres[0].pct || 1 : 1;
+    out.genres = r.genres.map(function (x) { return { name: x.name, pct: x.pct + '%', frac: x.pct / gmax }; });
+    out.genreNone = T().statsNoGenre;
+    var hmax = Math.max.apply(null, r.hours) || 1;
+    out.hour = { range: HH.stats.hourRange(r.bestHour), bars: r.hours.map(function (x) { return x / hmax; }), hi: r.bestHour < 0 ? [] : [r.bestHour, (r.bestHour + 1) % 24] };
+    out.binge = r.binge ? { big: countText(r.binge.n, T().statsEp1, T().statsEps), line: T().statsBingeDay.replace('{day}', Stats.dayText(r.binge.date)) + ' · ' + SD(r.binge.ms) } : null;
+    out.weekday = r.weekday >= 0 ? T().statsWeekday + T().statsDays[r.weekday] : '';
+    return out;
+  }
+  function statsPage(res) {
+    if (!res || res.all.empty) return null;
+    var L0 = res.last, A = res.all, mName = Stats.monthName(res.month), src = L0.empty ? A : L0, tab = L0.empty ? 'all' : 'month', tiles = [];
+    tiles.push({ id: 'month', tab: 'month', kicker: mName, big: L0.empty ? '—' : SD(L0.totalMs), sub: L0.empty ? T().statsNothingMonth.replace('{month}', mName.toLowerCase()) : playedText(L0), wide: true });
+    tiles.push({ id: 'all', tab: 'all', kicker: T().statsAll, big: SD(A.totalMs), sub: playedText(A), wide: true });
+    var top = src.top[0];
+    if (top) tiles.push({ id: 'top', tab: tab, kicker: L0.empty ? T().statsNr1All : T().statsNr1.replace('{month}', mName.toLowerCase()), big: top.name, sub: top.eps ? countText(top.eps, T().statsEp1, T().statsEps) : SD(top.ms), art: top.key });
+    if (src.genres.length) tiles.push({ id: 'genre', tab: tab, kicker: T().statsGenre, big: src.genres[0].name, sub: T().statsOfTime.replace('{n}', src.genres[0].pct) });
+    if (src.bestHour >= 0) tiles.push({ id: 'hour', tab: tab, kicker: T().statsHour, big: HH.stats.hourRange(src.bestHour).replace(/:00/g, ''), sub: src.weekday >= 0 ? T().statsMostly.replace('{day}', T().statsDays[src.weekday]) : '' });
+    if (src.binge && src.binge.n > 1) tiles.push({ id: 'binge', tab: tab, kicker: T().statsBinge, big: countText(src.binge.n, T().statsEp1, T().statsEps), sub: Stats.dayText(src.binge.date) });
+    return { row: T().statsRow, tabs: [{ key: 'month', label: mName }, { key: 'all', label: T().statsAll }], tiles: tiles,
+      labels: { top: T().statsTop, genre: T().statsGenre, hour: T().statsHour, binge: T().statsBinge, title: T().statsTitle },
+      panels: { month: statsPanel(res, 'month'), all: statsPanel(res, 'all') } };
+  }
+
   return {
+    statsCached: function (pid, progress) { return statsPage(Stats.cached(pid, progress)); },
+    statsFresh: function (pid, progress) { return Stats.fresh(pid, progress).then(function (f) { return statsPage(f.res); }); },
+    statsPlayed: function (pid, itemId, ms) { return Stats.playedMs(pid, itemId, ms); },
+    statsDone: function (pid, itemId) { return Stats.doneId(pid, itemId); },
+    statsFlush: function () { return Stats.flush(); },
     strings: function () { return { ro: RO, en: EN }; },
     setLang: function (l) { __setLang(l); return true; },
     arrived: function (pid) { return Recs.arrived(pid); },

@@ -571,9 +571,11 @@
   // until the app is closed: the tab per category, and per list the order shown and how many (new pages add at the end)
   var discTab = {}, discShown = {}, GRID_COLS = 7, GRID_STEP = 21;
   var discPanel = null;    // "Descoperă": closes the list of genres when it is open (Back), else null
+  var statsTab = null;     // "Statisticile tale": shows the tab whose button got the focus
   Nav.on('focus', function (el) {
     if (stripFollow) stripFollow(el);
     if (heroFollow && el.dataset.rec) heroFollow(el.dataset.rec); else if (chipFollow && el.dataset.chip) chipFollow(el.dataset.chip);
+    else if (statsTab && el.dataset.stab) statsTab(el.dataset.stab);
   });
   /** A TMDB/AniList picture (never on the stick). One already shown is drawn at once: no fade again when the page is redrawn. */
   function recImg(url, cls) {
@@ -697,10 +699,99 @@
   /** Waits until the remote has rested 2.5 s (a redraw under a moving focus feels like a jump). */
   function whenQuiet(fn) { var q = Date.now() - lastKey; if (q < 2500) setTimeout(function () { whenQuiet(fn); }, 2500 - q); else fn(); }
 
+  // ---------- "Statisticile tale" (2026-12-05, mockup A, in "Pentru tine" only) ----------
+  /* A row under the big suggestion: last month, all time, the no. 1 title, genre, time of day and binge. OK on a card
+   * opens the whole panel on that tab. Numbers: core/src/stats.js; the watch log: js/stats.js. */
+  var SD = HH.stats.duration;
+  function countText(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function playedText(r) {
+    var bits = [];
+    if (r.episodes || !r.movies) bits.push(countText(r.episodes, T.statsEp1, T.statsEps));
+    if (r.movies) bits.push(countText(r.movies, T.statsMovie1, T.statsMovies));
+    return bits.join(' · ');
+  }
+  function statsArt(key, cls) { var m = Meta.get(key), u = m && (m.backdrop || m.poster); return u ? Meta.img(u, cls || 'art') : ''; }
+  function statsRow(res) {
+    if (!res || res.all.empty) return '';
+    var L = res.last, A = res.all, mName = Stats.monthName(res.month), src = L.empty ? A : L, tab = L.empty ? 'all' : 'month';
+    function tile(cls, inner, t, id) { return '<div class="card stl ' + cls + '" data-f data-act="stats" data-tab="' + t + '" data-id="st:' + id + '">' + inner + '</div>'; }
+    var tiles = [
+      tile('big', '<div class="k">' + esc(mName) + '</div><b>' + (L.empty ? '—' : esc(SD(L.totalMs))) + '</b><span>' + esc(L.empty ? T.statsNothingMonth.replace('{month}', mName.toLowerCase()) : playedText(L)) + '</span>', 'month', 'month'),
+      tile('big', '<div class="k">' + T.statsAll + '</div><b>' + esc(SD(A.totalMs)) + '</b><span>' + esc(playedText(A)) + '</span>', 'all', 'all')
+    ];
+    var top = src.top[0];
+    if (top) tiles.push(tile('img', '<div class="art-box">' + ph(top.name, top.key) + statsArt(top.key) + '</div><div class="ov"><div class="k">' + esc(L.empty ? T.statsNr1All : T.statsNr1.replace('{month}', mName.toLowerCase())) + '</div><b>' + esc(top.name) + '</b><span>' + esc(top.eps ? countText(top.eps, T.statsEp1, T.statsEps) : SD(top.ms)) + '</span></div>', tab, 'top'));
+    if (src.genres.length) tiles.push(tile('', '<div class="k">' + T.statsGenre + '</div><b>' + esc(src.genres[0].name) + '</b><span>' + esc(T.statsOfTime.replace('{n}', src.genres[0].pct)) + '</span>', tab, 'genre'));
+    if (src.bestHour >= 0) tiles.push(tile('', '<div class="k">' + T.statsHour + '</div><b>' + esc(HH.stats.hourRange(src.bestHour).replace(/:00/g, '')) + '</b><span>' + (src.weekday >= 0 ? esc(T.statsMostly.replace('{day}', T.statsDays[src.weekday])) : '') + '</span>', tab, 'hour'));
+    if (src.binge && src.binge.n > 1) tiles.push(tile('', '<div class="k">' + T.statsBinge + '</div><b>' + esc(countText(src.binge.n, T.statsEp1, T.statsEps)) + '</b><span>' + esc(Stats.dayText(src.binge.date)) + '</span>', tab, 'binge'));
+    return '<div class="row-block stats-row" id="fy-stats"><div class="rowname">' + T.statsRow + ' <small>' + T.statsHint + '</small></div><div class="row"><div class="row-track">' + tiles.join('') + '</div></div></div>';
+  }
+  function statsPanel(res, tab) {
+    var r = tab === 'all' ? res.all : res.last, mName = Stats.monthName(res.month), since = res.all.since, out = '';
+    var sinceIn = since && HH.stats.monthOf(since) === res.month, monthStart = Date.parse(res.month + '-01T00:00:00');
+    var note = tab === 'all' ? (since ? T.statsSinceAll.replace('{date}', Stats.dayText(HH.stats.monthOf(since) + '-' + ('0' + new Date(since).getDate()).slice(-2)) + ' ' + new Date(since).getFullYear()) : '')
+      : sinceIn ? T.statsSince.replace('{date}', Stats.dayText(res.month + '-' + ('0' + new Date(since).getDate()).slice(-2))) : (since && since > monthStart ? '' : Stats.monthName(res.month, true));
+    out += '<div class="st-note">' + esc(note) + '</div>';
+    if (r.empty) return out + '<div class="rec-msg st-empty">' + esc(tab === 'all' ? T.statsNothing : T.statsNothingMonth.replace('{month}', mName.toLowerCase())) + '</div>';
+    var top = r.top[0], max = top ? top.ms || 1 : 1;
+    out += '<div class="st-grid">';
+    out += '<div class="st-pnl st-nr1">' + (top ? '<div class="art-box">' + ph(top.name, top.key) + statsArt(top.key) + '</div><div class="ov"><div class="k">' + esc(tab === 'all' ? T.statsNr1All : T.statsNr1.replace('{month}', mName.toLowerCase())) + '</div><h2>' + esc(top.name) + '</h2><p>' + esc((top.eps ? countText(top.eps, T.statsEp1, T.statsEps) + ' · ' : '') + SD(top.ms)) + '</p></div>' : '') + '</div>';
+    out += '<div class="st-nums">' +
+      '<div class="st-pnl st-nm"><b>' + esc(SD(r.totalMs)) + '</b><span>' + T.statsWatched + '</span></div>' +
+      '<div class="st-pnl st-nm"><b>' + r.episodes + '</b><span>' + (r.episodes === 1 ? T.statsEp1 : T.statsEps) + '</span></div>' +
+      '<div class="st-pnl st-nm"><b>' + r.movies + '</b><span>' + (r.movies === 1 ? T.statsMovie1 : T.statsMovies) + '</span></div>' +
+      '<div class="st-pnl st-nm"><b>' + r.seasons + '</b><span>' + (r.seasons === 1 ? T.statsSeason1 : T.statsSeasons) + '</span></div></div>';
+    out += '<div class="st-pnl st-top"><div class="k">' + T.statsTop + '</div>' + r.top.map(function (t, i) {
+      var m = Meta.get(t.key);
+      return '<div class="t5"><span class="n">' + (i + 1) + '</span><div class="po">' + ph(t.name, t.key) + (m && m.poster ? Meta.img(m.poster) : '') + '</div><div class="tx"><b>' + esc(t.name) + '</b><small>' +
+        esc((t.eps ? countText(t.eps, T.statsEp1, T.statsEps) + ' · ' : '') + SD(t.ms)) + '</small><div class="gb"><i style="width:' + Math.max(3, Math.round(100 * t.ms / max)) + '%"></i></div></div></div>';
+    }).join('') + '</div>';
+    var gmax = r.genres.length ? r.genres[0].pct || 1 : 1;
+    out += '<div class="st-pnl st-gen"><div class="k">' + T.statsGenre + '</div>' + (r.genres.length ? r.genres.map(function (x) {
+      return '<div class="gn"><span>' + esc(x.name) + '</span><b>' + x.pct + '%</b><div class="gb"><i style="width:' + Math.round(100 * x.pct / gmax) + '%"></i></div></div>';
+    }).join('') : '<div class="st-none">' + T.statsNoGenre + '</div>') + '</div>';
+    var hmax = Math.max.apply(null, r.hours) || 1, bars = '';
+    r.hours.forEach(function (x, h) { bars += '<i style="height:' + Math.max(3, Math.round(140 * x / hmax)) + 'px"' + (h === r.bestHour || h === (r.bestHour + 1) % 24 ? ' class="hi"' : '') + '></i>'; });
+    out += '<div class="st-pnl st-hour"><div class="k">' + T.statsHour + '</div><div class="big">' + esc(HH.stats.hourRange(r.bestHour)) + '</div><div class="h24">' + bars + '</div><div class="h24l"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div></div>';
+    out += '<div class="st-pnl st-binge"><div class="k">' + T.statsBinge + '</div>' + (r.binge ? '<b>' + esc(countText(r.binge.n, T.statsEp1, T.statsEps)) + '</b><span>' + esc(T.statsBingeDay.replace('{day}', Stats.dayText(r.binge.date))) + '<br>' + esc(SD(r.binge.ms)) + '</span>' : '<b>—</b>') +
+      (r.weekday >= 0 ? '<div class="dz">' + T.statsWeekday + '<b>' + esc(T.statsDays[r.weekday]) + '</b></div>' : '') + '</div>';
+    return out + '</div>';
+  }
+  SCREENS.stats = function (params) {
+    if (!profile) return back();
+    var pid = profile.profileId, here = stack[stack.length - 1], tab = params.tab === 'all' ? 'all' : 'month', res = null;
+    function body() { var el = document.getElementById('st-body'); if (el && res) el.innerHTML = statsPanel(res, tab); }
+    function draw() {
+      var mName = res ? Stats.monthName(res.month) : '';
+      screenEl.innerHTML = '<div class="stats-screen"><div class="st-hd"><div><div class="k">' + Icon.x('back') + ' ' + T.forYou + '</div><h1>' + esc(T.statsTitle.replace('{name}', profile.name)) + '</h1></div>' +
+        '<div class="st-seg"><span data-f data-onfocus="1" data-stab="month" data-id="st-month"' + (tab === 'month' ? ' data-first class="on"' : '') + '>' + esc(mName) + '</span>' +
+        '<span data-f data-onfocus="1" data-stab="all" data-id="st-all"' + (tab === 'all' ? ' data-first class="on"' : '') + '>' + T.statsAll + '</span></div></div><div id="st-body"></div></div>';
+      body();
+      bind('[data-stab]', function (el) { statsTab(el.dataset.stab); });
+    }
+    statsTab = function (t) {
+      if (stack[stack.length - 1] !== here || t === tab) return;
+      here.params.tab = tab = t;
+      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-stab]'), function (el) { el.classList.toggle('on', el.dataset.stab === t); });
+      body();
+    };
+    res = Stats.forProfile(pid, progress, function (r) { res = r; if (stack[stack.length - 1] === here && !Player.isOpen()) { var b = document.getElementById('st-body'); if (b) b.innerHTML = statsPanel(res, tab); var m = screenEl.querySelector('[data-stab="month"]'); if (m) m.textContent = Stats.monthName(res.month); } });
+    draw();
+  };
+
   SCREENS.foryou = function () {
     if (!profile) return back();
     var pid = profile.profileId, here = stack[stack.length - 1], heroId = null, items = {}, rowsOf = [], detailsOf = {};
     function onScreen() { return stack[stack.length - 1] === here && !Player.isOpen(); }
+    statsTab = null;
+    var statsNow = Stats.forProfile(pid, progress, function (r) {
+      statsNow = r;
+      if (!onScreen()) return;
+      var el = document.getElementById('fy-stats'), cur = Nav.current(), html = statsRow(r);
+      if (el && cur && el.contains(cur)) return;   // the focus is on the row: it changes the next time the page is opened
+      if (el) { if (html) el.outerHTML = html; else el.parentNode.removeChild(el); return; }
+      var at = document.getElementById('fy-stats-at'); if (at && html) at.insertAdjacentHTML('afterend', html);
+    });
     function heroHtml(c, d) {
       var inL = Recs.inList(pid, c.id);
       return '<div class="hero rec-hero' + (c.backdrop ? '' : ' flat') + '" id="fy-hero">' + heroArt(c) + '<div class="info">' +
@@ -732,11 +823,11 @@
         var vis = Recs.visible(pid, cache), p = cache.problems || {};
         items = vis.items; rowsOf = vis.rows;
         var note = p.badKey ? T.recsBadKey : p.keyUnread ? T.recsKeyUnread : p.offline ? (vis.rows.length ? T.recsOfflineOld : T.recsOffline) : p.noKey ? T.recsNoKey : '';
-        if (!vis.rows.length) body = '<div style="height:150px"></div>' + message(p.noHistory ? T.recsNoHistory : note || T.recsNone) + (note && p.noHistory ? message(note) : '');
+        if (!vis.rows.length) body = '<div style="height:150px"></div>' + message(p.noHistory ? T.recsNoHistory : note || T.recsNone) + (note && p.noHistory ? message(note) : '') + '<i id="fy-stats-at"></i>' + statsRow(statsNow);
         else {
           var rem = Nav.remembered('foryou'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
           heroId = first && items[first] ? first : vis.rows[0].ids[0];
-          body = heroHtml(items[heroId]) + (refreshing ? '<div class="rec-refresh">' + T.refreshingRecs + '</div>' : '') + (note ? message(note) : '');
+          body = heroHtml(items[heroId]) + (refreshing ? '<div class="rec-refresh">' + T.refreshingRecs + '</div>' : '') + (note ? message(note) : '') + '<i id="fy-stats-at"></i>' + statsRow(statsNow);
           vis.rows.forEach(function (r, i) {
             var name = r.type === 'seed' ? T.becauseYouWatched.replace('{name}', r.name) : ({ movie: T.moviesForYou, show: T.showsForYou, anime: T.animeForYou })[r.kind];
             body += '<div class="row-block" data-vis="170"><div class="rowname">' + esc(name) + '</div><div class="row"><div class="row-track" data-grow="r' + i + '">' +
@@ -753,6 +844,7 @@
         var el = ev.target.closest && ev.target.closest('[data-act], [data-rec]'); if (!el) return;
         if (el.hasAttribute('data-rec')) { Nav.remember('foryou'); go('rec', { id: el.dataset.rec, from: 'foryou' }); return; }
         if (el.dataset.act === 'trailer') { openTrailer(el.getAttribute('data-yt')); return; }
+        if (el.dataset.act === 'stats') { Nav.remember('foryou'); go('stats', { tab: el.dataset.tab }); return; }
         var c = items[heroId]; if (!c) return;
         var act = el.dataset.act;
         if (act === 'more') { Nav.remember('foryou'); go('rec', { id: c.id, from: 'foryou' }); return; }

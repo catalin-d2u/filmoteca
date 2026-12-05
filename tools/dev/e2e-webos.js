@@ -305,6 +305,18 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     step('next episode: card at the "Ending" chapter with only "Redă acum", then E02 starts by itself and E01 counts as watched',
       card.t >= 119.5 && card.t < 124 && card.buttons === 1 && /Redă acum/.test(card.text) && /Începe în/.test(card.text) && e1 && e1.watched === true,
       'card at ' + card.t.toFixed(1) + ' s: "' + card.text.replace(/\s+/g, ' ').trim() + '"; E01 watched=' + (e1 && e1.watched) + ' (' + (e1 && e1.event) + ')');
+    // "Statisticile tale": the seconds E01 really played and its end are in this device's month record on the stick
+    var statRec = null, statStore = new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('statchk'));
+    for (var sw = 0; sw < 40; sw++) {
+      var all = await statStore.getAll(core.stats.collectionFor(A.profileId)), k0 = Object.keys(all)[0];
+      statRec = k0 ? all[k0] : null;
+      if (statRec && statRec.items[capIds[0]] && statRec.items[capIds[0]].n >= 1) break;
+      await sleep(250);
+    }
+    var e1s = statRec && statRec.items[capIds[0]];
+    step('stats: the episode\'s played time and its end are in the month record of this TV on the stick (stats/<profile>)',
+      !!e1s && e1s.n === 1 && e1s.ms > 5000 && e1s.ms < 200000 && statRec.key === core.stats.monthOf(Date.now()) + '-' + statRec.device && statRec.hours.reduce(function (a, b) { return a + b; }, 0) >= e1s.ms,
+      statRec ? statRec.key + ': E01 ' + (e1s ? Math.round(e1s.ms / 1000) + ' s played, finished ' + e1s.n + '×' : 'missing') : 'no record');
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 1 && !v.paused; }, null, { timeout: 20000 });
     if (await page.evaluate(function () { var m = document.getElementById('player-menu'); return !!m && !m.classList.contains('hidden'); })) await page.keyboard.press('Escape');
     // ---- the card takes the remote even with the controls open on "Următorul"; a new episode never keeps that focus ----

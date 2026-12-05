@@ -79,6 +79,25 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// Back was pressed or the screen went away: nothing may start playing in this player any more.
     private(set) var left = false
     private var goingNext = false, resumeToken = 0
+    // "Statisticile tale": the time really played (steps of the picture's clock up to 3 s; a jump or a stall adds nothing),
+    // handed to the TV's code (webos/app/js/stats.js) every 15 s, and when the picture pauses, ends or closes
+    private var statPos: Int64?, statMs: Int64 = 0, statItem: (pid: String, id: String)?, statSentAt = Date()
+    private func statStep() {
+        guard player.isPlaying, !closing, let e = entry, let pid = model?.profile?["profileId"] as? String else { statPos = nil; return }
+        if statItem?.id != e.id || statItem?.pid != pid { sendStats(); statItem = (pid, e.id); statPos = nil }
+        if let p = statPos { let d = timeMs - p; if d > 0 && d <= 3000 { statMs += d } }
+        statPos = timeMs
+        if statMs > 0 && Date().timeIntervalSince(statSentAt) > 15 { sendStats() }
+    }
+    private func sendStats(done: Bool = false, flush: Bool = false) {
+        let ms = statMs, it = statItem; statMs = 0; statSentAt = Date(); statPos = nil
+        guard let it else { return }
+        Task {
+            if ms > 0 { _ = try? await JSCore.shared.call("statsPlayed", [it.pid, it.id, ms]) }
+            if done { _ = try? await JSCore.shared.call("statsDone", [it.pid, it.id]) }
+            if flush { _ = try? await JSCore.shared.call("statsFlush") }
+        }
+    }
     /// Episodes opened by this player (the self-test counts them).
     private(set) var opens = 0
     /// Saved delay for a title, kept in the range the panel offers (a damaged value used to overflow and stop the app).
@@ -197,6 +216,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             applyDelay()
             readChapters()
         case .paused:
+            sendStats(flush: true)
             if !closing { Task { try? await session?.pause(Int64(player.time.intValue)) } }
         case .ended:
             if !closing, lengthMs > 0, timeMs > 0, lengthMs - timeMs > 30_000, reopenCount < 2 {
@@ -208,7 +228,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
                 return
             }
             ended = true
-            if !completed { completed = true; Task { try? await session?.complete() } }
+            if !completed { completed = true; sendStats(done: true, flush: true); Task { try? await session?.complete() } }
         case .error:
             if !closing, timeMs > 0, reopenCount < 2 {
                 reopenCount += 1
@@ -231,6 +251,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             Diagnostics.shared.sample(itemId: entry?.id ?? "", targetMs: targetMs, observedMs: timeMs, firstFrameMs: firstFrameMs ?? 0)
         }
         if player.isPlaying { Task { try? await session?.tick(timeMs) } }
+        statStep()
         // VLC finds embedded and sidecar tracks a little after playback starts: keep the lists current
         if Int(player.numberOfAudioTracks) != audioTracks.count + (audioTracks.isEmpty ? 0 : 1) || Int(player.numberOfSubtitlesTracks) != subtitleTracks.count { refreshTracks() }
     }
@@ -299,7 +320,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         seeksForTest.append(ms)
         #endif
         player.time = VLCTime(int: Int32(clamping: ms))
-        timeMs = ms
+        timeMs = ms; statPos = nil
         if save { Task { try? await session?.seeked(ms) } }
     }
     func startOver() { skipped = []; seek(to: 0, save: false); Task { try? await session?.startOver() } }
@@ -420,10 +441,12 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func markCompleted() async {
         guard !completed else { return }
         completed = true
+        if statItem?.id == entry?.id { sendStats(done: true, flush: true) }
+        else if let e = entry, let pid = model?.profile?["profileId"] as? String { sendStats(); statItem = (pid, e.id); sendStats(done: true, flush: true) }
         _ = try? await session?.complete()
     }
 
-    func background() { inBackground = true; if player.isPlaying { player.pause() }; Task { try? await session?.background(Int64(player.time.intValue)) } }
+    func background() { inBackground = true; if player.isPlaying { player.pause() }; sendStats(flush: true); Task { try? await session?.background(Int64(player.time.intValue)) } }
     func foreground() {
         inBackground = false
         guard !closing else { return }
@@ -439,6 +462,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// player was already closed.
     private func shutDown() -> (pos: Int64, session: ProgressSession?, save: Bool)? {
         guard !closing else { return nil }
+        sendStats(flush: true)
         closing = true; generation &+= 1
         sizeTask?.cancel(); resumeToken &+= 1
         let pos = Int64(player.time.intValue)

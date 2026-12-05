@@ -1,6 +1,6 @@
 {
   "id": "com.household.player",
-  "version": "0.3.28",
+  "version": "0.3.29",
   "vendor": "Household",
   "type": "web",
   "main": "index.html",

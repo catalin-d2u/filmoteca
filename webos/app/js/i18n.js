@@ -1,6 +1,13 @@
 /* UI strings in Romanian (the default) and English. The language is chosen per device in Settings (hh.settings.lang)
  * and applies after the app restarts. Subtitles keep their own language choice. */
 var RO = {
+  statsRow: 'Statisticile tale', statsHint: 'OK deschide tot panoul', statsTitle: 'Statisticile lui {name}', statsAll: 'Tot timpul', statsNr1: 'Nr. 1 în {month}', statsNr1All: 'Nr. 1 din toate timpurile',
+  statsWatched: 'timp văzut', statsEps: 'episoade', statsEp1: 'episod', statsMovies: 'filme', statsMovie1: 'film', statsSeasons: 'sezoane terminate', statsSeason1: 'sezon terminat',
+  statsTop: 'Top 5', statsGenre: 'Gen preferat', statsHour: 'Ora preferată', statsBinge: 'Maraton', statsBingeDay: 'într-o zi: {day}', statsWeekday: 'Ziua preferată: ',
+  statsOfTime: '{n}% din timp', statsMostly: 'mai ales {day}', statsNothingMonth: 'Nimic văzut în {month}.', statsNothing: 'Încă nimic de numărat.',
+  statsSince: 'de pe {date}, de când e Filmoteca pe stick', statsSinceAll: 'din {date} până azi', statsMonthNote: 'luna {month}',
+  statsEstimate: 'Până la versiunea asta, numerele sunt estimate din locul unde ai rămas la fiecare episod.', statsNoGenre: 'încă necunoscut',
+  statsDays: ['duminica', 'lunea', 'marțea', 'miercurea', 'joia', 'vinerea', 'sâmbăta'], statsBack: 'Înapoi',
   forYou: 'Pentru tine', myList: 'Lista mea', addToList: 'Adaugă în listă', removeFromList: 'Scoate din listă', more: 'Mai multe', notInterested: 'Nu mă interesează',
   matchPct: '{n}% pe gustul tău', becauseYouWatched: 'Pentru că ai văzut {name}', alsoWatched: 'ai văzut și {name}',
   likeYourTaste: '{genres}, ca ce-ți place', moviesForYou: 'Filme pe gustul tău', showsForYou: 'Seriale pe gustul tău', animeForYou: 'Anime pe gustul tău',
@@ -87,6 +94,13 @@ var RO = {
 };
 
 var EN = {
+  statsRow: 'Your stats', statsHint: 'OK opens the full panel', statsTitle: '{name}\'s stats', statsAll: 'All time', statsNr1: 'No. 1 in {month}', statsNr1All: 'No. 1 of all time',
+  statsWatched: 'watched', statsEps: 'episodes', statsEp1: 'episode', statsMovies: 'films', statsMovie1: 'film', statsSeasons: 'seasons finished', statsSeason1: 'season finished',
+  statsTop: 'Top 5', statsGenre: 'Favourite genre', statsHour: 'Favourite time', statsBinge: 'Binge', statsBingeDay: 'in one day: {day}', statsWeekday: 'Favourite day: ',
+  statsOfTime: '{n}% of the time', statsMostly: 'mostly on {day}', statsNothingMonth: 'Nothing watched in {month}.', statsNothing: 'Nothing to count yet.',
+  statsSince: 'since {date}, when Filmoteca went on the stick', statsSinceAll: 'from {date} until today', statsMonthNote: '{month}',
+  statsEstimate: 'Before this version, the numbers are estimated from where you stopped in each episode.', statsNoGenre: 'not known yet',
+  statsDays: ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'], statsBack: 'Back',
   forYou: 'For you', myList: 'My list', addToList: 'Add to list', removeFromList: 'Remove from list', more: 'More', notInterested: 'Not interested',
   matchPct: '{n}% match', becauseYouWatched: 'Because you watched {name}', alsoWatched: 'you also watched {name}',
   likeYourTaste: '{genres}, like what you enjoy', moviesForYou: 'Movies for you', showsForYou: 'TV shows for you', animeForYou: 'Anime for you',

@@ -114,6 +114,9 @@ final class RecsModel: ObservableObject {
     @Published private(set) var strings: [String: String] = [:]
     @Published private(set) var listCount = 0
     @Published var forYou: RecPage?
+    /// "Statisticile tale" of the profile on screen (nil: nothing watched yet, or not read yet).
+    @Published private(set) var stats: StatsPage?
+    private var statsFor = ""
     @Published private(set) var forYouBusy = false
     @Published var list: [Sugg] = []
     @Published var listLoaded = false
@@ -185,6 +188,16 @@ final class RecsModel: ObservableObject {
         await refreshCount(model)
     }
     private var busyFor: String?
+
+    // MARK: Statisticile tale
+    /// What was read last time at once, then the stick again (what this iPhone played and did not write yet goes first).
+    func openStats(_ model: AppModel) async {
+        let pid = Self.pid(model), pr = Self.progress(model)
+        guard !pid.isEmpty else { return }
+        if statsFor != pid { stats = nil; statsFor = pid }
+        if let p = StatsPage(try? await js.call("statsCached", [pid, pr])), Self.pid(model) == pid { stats = p }
+        if let p = StatsPage(try? await js.call("statsFresh", [pid, pr])), Self.pid(model) == pid { stats = p }
+    }
 
     // MARK: the list
     func loadList(_ model: AppModel, refresh: Bool = true) async {

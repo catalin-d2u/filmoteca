@@ -85,16 +85,16 @@
     v.onseeked = function () {
       if (!session || state.closing) return;
       if (state.skipGraceUntil > Date.now()) state.skipGraceUntil = Math.max(state.skipGraceUntil, Date.now() + 600);   // a slow jump: keep OK quiet a bit after it lands
-      embedSeek();
+      embedSeek(); Stats.gap();
       if (state.programmaticSeek) { state.programmaticSeek = false; return; }
       session.seeked(v.currentTime * 1000).catch(onSaveError);
     };
-    v.onpause = function () { paintToggle(); if (session && !v.ended && !state.closing && !state.nextPending && !state.completed) session.pause(v.currentTime * 1000).catch(onSaveError); };
+    v.onpause = function () { paintToggle(); Stats.gap(); Stats.flush(); if (session && !v.ended && !state.closing && !state.nextPending && !state.completed) session.pause(v.currentTime * 1000).catch(onSaveError); };
     v.onplay = paintToggle;
     v.ontimeupdate = function () {
       if (!session || state.closing) return;
       var t = v.currentTime, d = v.duration || 0;
-      if (!v.paused && !v.seeking && state.firstFrame) session.tick(t * 1000).catch(onSaveError);
+      if (!v.paused && !v.seeking && state.firstFrame) { session.tick(t * 1000).catch(onSaveError); Stats.played(profile.profileId, entry, t); } else Stats.gap();   // "Statisticile tale": seconds really played
       paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : t);
       try { if (v.buffered.length) $('osd-buffer').style.width = d ? (100 * v.buffered.end(v.buffered.length - 1) / d) + '%' : '0'; } catch (e2) { /* ignore */ }
       renderOverlay(t);
@@ -103,7 +103,7 @@
     };
     v.onended = function () {
       if (!session || state.closing) return;
-      if (!state.completed) { state.completed = true; session.complete().catch(onSaveError); }
+      if (!state.completed) { state.completed = true; Stats.done(profile.profileId, entry); session.complete().catch(onSaveError); }
       hideSkip();
       if (state.nextPending) return;   // "Redă acum" already pressed: the next episode is on its way
       var nx = HH.library.nextEpisode(Data.lib(), entry.itemId);
@@ -646,7 +646,7 @@
   function showStill(nx) {
     hideSkip();
     if (!menu.classList.contains('hidden') || !osd.classList.contains('hidden')) quietOsd();
-    if (!state.completed) { state.completed = true; state.completing = session.complete().catch(onSaveError); }
+    if (!state.completed) { state.completed = true; Stats.done(profile.profileId, entry); state.completing = session.complete().catch(onSaveError); }
     v.pause();   // after the mark: a pause saved now would take the episode's "watched" away
     var box = $('still');   // the paused picture stays behind it, darkened
     state.upnext = { nx: nx, still: true, left: STILL_EXIT_S, timer: null, focus: 0 };
@@ -692,12 +692,12 @@
     // and the next tick showed it again (a second OK then counted as a new press). Now the picture stops and waits.
     st.nextPending = true;
     var nx = u.nx; hideUpNext(); hideSkip(); v.pause();
-    var done = state.completed ? (state.completing || Promise.resolve()) : (state.completed = true, session.complete().catch(function () {}));   // credits count as watched
+    var done = state.completed ? (state.completing || Promise.resolve()) : (state.completed = true, Stats.done(profile.profileId, entry), session.complete().catch(function () {}));   // credits count as watched
     done.then(function () { if (state === st && !st.userClosed) playNext(nx); });
   }
   function stopSession() {
     if (state.closing) return state.stopPromise || Promise.resolve();
-    state.closing = true;
+    state.closing = true; Stats.gap(); Stats.flush();
     var pos = v && !isNaN(v.currentTime) ? v.currentTime * 1000 : 0;
     var p = session && state.firstFrame && !v.ended && !state.completed ? session.stop(pos).catch(function () {}) : (state.completing || Promise.resolve());
     hideSkip(); hideUpNext();
@@ -782,7 +782,7 @@
   document.addEventListener('visibilitychange', function () {
     if (!session || !v || state.closing || !state.firstFrame) return;
     var st = state;
-    if (document.hidden) { if (!v.paused) v.pause(); if (!state.completed) session.background(v.currentTime * 1000).catch(onSaveError); }   // a finished episode keeps its mark
+    if (document.hidden) { Stats.flush(); if (!v.paused) v.pause(); if (!state.completed) session.background(v.currentTime * 1000).catch(onSaveError); }   // a finished episode keeps its mark
     else session.refresh().then(function (r) { if (state === st && !st.closing && r.changed && v.paused && !(st.upnext && st.upnext.still)) { state.programmaticSeek = true; v.currentTime = r.resumeMs / 1000; App.toast(T.resumeAt + ' ' + fmt(r.resumeMs / 1000)); } }).catch(function () {});
   });
   window.addEventListener('beforeunload', function () { if (session && v && !state.completed) session.background(v.currentTime * 1000).catch(function () {}); });

@@ -146,7 +146,58 @@ var IOS = (function () {
     return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || empty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: D.MAX_PAGES };
   }
 
+  // ---------- "Statisticile tale" texts (as webos/app/js/ui.js statsRow and statsPanel write them) ----------
+  var SD = HH.stats.duration;
+  function countText(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function playedText(r) {
+    var bits = [];
+    if (r.episodes || !r.movies) bits.push(countText(r.episodes, T().statsEp1, T().statsEps));
+    if (r.movies) bits.push(countText(r.movies, T().statsMovie1, T().statsMovies));
+    return bits.join(' · ');
+  }
+  function topLine(t) { return (t.eps ? countText(t.eps, T().statsEp1, T().statsEps) + ' · ' : '') + SD(t.ms); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function statsPanel(res, tab) {
+    var r = tab === 'all' ? res.all : res.last, mName = Stats.monthName(res.month), since = res.all.since, out = {};
+    var sinceIn = since && HH.stats.monthOf(since) === res.month, monthStart = Date.parse(res.month + '-01T00:00:00'), sd = since ? new Date(since) : null;
+    out.note = tab === 'all' ? (sd ? T().statsSinceAll.replace('{date}', Stats.dayText(HH.stats.monthOf(since) + '-' + pad2(sd.getDate())) + ' ' + sd.getFullYear()) : '')
+      : sinceIn ? T().statsSince.replace('{date}', Stats.dayText(res.month + '-' + pad2(sd.getDate()))) : (since && since > monthStart ? '' : Stats.monthName(res.month, true));
+    if (r.empty) { out.empty = tab === 'all' ? T().statsNothing : T().statsNothingMonth.replace('{month}', mName.toLowerCase()); return out; }
+    var top = r.top[0], max = top ? top.ms || 1 : 1;
+    out.nr1 = top ? { key: top.key, kicker: tab === 'all' ? T().statsNr1All : T().statsNr1.replace('{month}', mName.toLowerCase()), name: top.name, line: topLine(top) } : null;
+    out.nums = [{ value: SD(r.totalMs), label: T().statsWatched }, { value: String(r.episodes), label: r.episodes === 1 ? T().statsEp1 : T().statsEps },
+      { value: String(r.movies), label: r.movies === 1 ? T().statsMovie1 : T().statsMovies }, { value: String(r.seasons), label: r.seasons === 1 ? T().statsSeason1 : T().statsSeasons }];
+    out.top = r.top.map(function (t) { return { key: t.key, name: t.name, line: topLine(t), frac: Math.max(0.03, t.ms / max) }; });
+    var gmax = r.genres.length ? r.genres[0].pct || 1 : 1;
+    out.genres = r.genres.map(function (x) { return { name: x.name, pct: x.pct + '%', frac: x.pct / gmax }; });
+    out.genreNone = T().statsNoGenre;
+    var hmax = Math.max.apply(null, r.hours) || 1;
+    out.hour = { range: HH.stats.hourRange(r.bestHour), bars: r.hours.map(function (x) { return x / hmax; }), hi: r.bestHour < 0 ? [] : [r.bestHour, (r.bestHour + 1) % 24] };
+    out.binge = r.binge ? { big: countText(r.binge.n, T().statsEp1, T().statsEps), line: T().statsBingeDay.replace('{day}', Stats.dayText(r.binge.date)) + ' · ' + SD(r.binge.ms) } : null;
+    out.weekday = r.weekday >= 0 ? T().statsWeekday + T().statsDays[r.weekday] : '';
+    return out;
+  }
+  function statsPage(res) {
+    if (!res || res.all.empty) return null;
+    var L0 = res.last, A = res.all, mName = Stats.monthName(res.month), src = L0.empty ? A : L0, tab = L0.empty ? 'all' : 'month', tiles = [];
+    tiles.push({ id: 'month', tab: 'month', kicker: mName, big: L0.empty ? '—' : SD(L0.totalMs), sub: L0.empty ? T().statsNothingMonth.replace('{month}', mName.toLowerCase()) : playedText(L0), wide: true });
+    tiles.push({ id: 'all', tab: 'all', kicker: T().statsAll, big: SD(A.totalMs), sub: playedText(A), wide: true });
+    var top = src.top[0];
+    if (top) tiles.push({ id: 'top', tab: tab, kicker: L0.empty ? T().statsNr1All : T().statsNr1.replace('{month}', mName.toLowerCase()), big: top.name, sub: top.eps ? countText(top.eps, T().statsEp1, T().statsEps) : SD(top.ms), art: top.key });
+    if (src.genres.length) tiles.push({ id: 'genre', tab: tab, kicker: T().statsGenre, big: src.genres[0].name, sub: T().statsOfTime.replace('{n}', src.genres[0].pct) });
+    if (src.bestHour >= 0) tiles.push({ id: 'hour', tab: tab, kicker: T().statsHour, big: HH.stats.hourRange(src.bestHour).replace(/:00/g, ''), sub: src.weekday >= 0 ? T().statsMostly.replace('{day}', T().statsDays[src.weekday]) : '' });
+    if (src.binge && src.binge.n > 1) tiles.push({ id: 'binge', tab: tab, kicker: T().statsBinge, big: countText(src.binge.n, T().statsEp1, T().statsEps), sub: Stats.dayText(src.binge.date) });
+    return { row: T().statsRow, tabs: [{ key: 'month', label: mName }, { key: 'all', label: T().statsAll }], tiles: tiles,
+      labels: { top: T().statsTop, genre: T().statsGenre, hour: T().statsHour, binge: T().statsBinge, title: T().statsTitle },
+      panels: { month: statsPanel(res, 'month'), all: statsPanel(res, 'all') } };
+  }
+
   return {
+    statsCached: function (pid, progress) { return statsPage(Stats.cached(pid, progress)); },
+    statsFresh: function (pid, progress) { return Stats.fresh(pid, progress).then(function (f) { return statsPage(f.res); }); },
+    statsPlayed: function (pid, itemId, ms) { return Stats.playedMs(pid, itemId, ms); },
+    statsDone: function (pid, itemId) { return Stats.doneId(pid, itemId); },
+    statsFlush: function () { return Stats.flush(); },
     strings: function () { return { ro: RO, en: EN }; },
     setLang: function (l) { __setLang(l); return true; },
     arrived: function (pid) { return Recs.arrived(pid); },
