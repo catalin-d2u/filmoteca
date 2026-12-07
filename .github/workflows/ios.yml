@@ -11,15 +11,16 @@ on:
       export_method: { type: choice, options: [development, release-testing], default: development }
       upload_testflight: { type: boolean, default: false }
       screens: { type: string, default: "home detail player tracks upnext subsize subsize2", description: "simulator mode: demo screens to capture (subsize* run on iPhone only; add -en for English, e.g. home-en; settings = Settings page; empty = none)" }
+# a newer run on the same branch replaces an older one still running
+concurrency:
+  group: ios-${{ github.ref }}-${{ inputs.mode }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 40   # protects the free monthly macOS allowance
     steps:
       - uses: actions/checkout@v4
-      - name: Core tests (Swift, same JSON vectors as the JS core; the Linux job in ci.yml runs them on every push)
-        if: inputs.mode == 'simulator'
-        run: cd ios/HouseholdCore && swift test
       - name: Tools
         run: brew install xcodegen
       - name: Fetch MobileVLCKit (official VideoLAN binary, LGPLv2.1)

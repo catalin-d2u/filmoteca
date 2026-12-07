@@ -1,5 +1,8 @@
 name: core-and-webos
 on: [push, pull_request, workflow_dispatch]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-24.04
