@@ -134,7 +134,8 @@
     state.subs = list;
     // Embedded tracks are probed for the panel. If the TV hands them to the app as text tracks, scanInband() makes them selectable.
     var st0 = state;
-    if (/matroska|webm|mkv/i.test(entry.dlna.mime || entry.path)) Luna.svc('probeUrl', { url: entry.dlna.url, size: entry.size }).then(function (pr) {
+    if (/matroska|webm|mkv/i.test(entry.dlna.mime || entry.path)) retrying(function () { return Luna.svc('probeUrl', { url: entry.dlna.url, size: entry.size }); },
+      function () { return state === st0 && !st0.closing; }, 'Track list').then(function (pr) {
       if (state !== st0 || st0.closing) return;   // another episode started meanwhile
       state.probe = pr;
       if (pr.chapters && pr.chapters.length) { state.chapters = pr.chapters; updateSkips(); Diag.log('info', 'Chapters: ' + pr.chapters.map(function (c) { return (c.name || '?') + ' ' + fmt(c.start / 1000); }).join(', ')); }
@@ -149,8 +150,24 @@
       });
       Diag.log('info', 'Tracks: ' + Diag.trackSummary(pr));
       autoChooseSubtitle();
-    }).catch(function () {});
+    }).catch(function (e) { if (state === st0 && !st0.closing) Diag.log('bad', 'Track list not readable, embedded subtitles and chapters missing: ' + e.message); });
     autoChooseSubtitle();
+  }
+  /** A read that failed because the router answered slowly is tried again a few times (about 4 minutes in all), as long as
+   *  still() says the same episode and track are wanted. Resolves with the first answer; rejects with the last error. */
+  var RETRY_MS = [2000, 5000, 10000, 20000, 30000, 30000, 30000, 30000, 30000, 30000];
+  function retrying(read, still, what) {
+    return new Promise(function (resolve, reject) {
+      var n = 0;
+      (function attempt() {
+        read().then(resolve, function (e) {
+          if (!still()) return reject(e);
+          if (n >= RETRY_MS.length) return reject(e);
+          Diag.log('warn', what + ' not read (' + e.message + '), trying again in ' + RETRY_MS[n] / 1000 + ' s');
+          setTimeout(function () { if (still()) attempt(); else reject(e); }, RETRY_MS[n++]);
+        });
+      })();
+    });
   }
   /** Romanian by default, else English; a track the viewer picked for this title (or turning subtitles off) is remembered
    *  for the next episodes, on every device: the choice is saved on the stick (prefs/<profileId>), newest wins. */
@@ -217,7 +234,7 @@
     if (s.inband) { showInband(s.inband); return; }
     if (s.mkv) { startEmbedded(s); return; }
     var st = state;
-    fetchBytes(s).then(function (bytes) {
+    retrying(function () { return fetchBytes(s); }, function () { return state === st && !st.closing && token === st.subToken && !!session; }, 'Subtitle ' + s.label).then(function (bytes) {
       if (state !== st || st.closing || token !== st.subToken || !session) return;   // another track or another episode meanwhile
       var conv = HH.subtitles.convert(bytes, s.format, { lang: s.lang });
       Diag.log('info', 'Subtitle ' + s.label + ': ' + conv.cues.length + ' cues, ' + conv.encoding + (conv.plainFallback ? ', ' + T.plainFallback : ''));
@@ -289,7 +306,7 @@
     if (!pr || !pr.cuesOffset) { st.mkvIndex = null; return Promise.resolve(null); }
     return Luna.svc('mkvCues', { url: entry.dlna.url, offset: pr.cuesOffset, segmentStart: pr.segmentStart, scale: pr.timestampScale }, 30000)
       .then(function (r) { st.mkvIndex = r.points && r.points.length ? r.points : null; return st.mkvIndex; },
-        function (e) { Diag.log('warn', 'MKV cluster index not readable: ' + e.message); st.mkvIndex = null; return null; });
+        function (e) { Diag.log('warn', 'MKV cluster index not readable: ' + e.message); return null; });   // left unknown: asked again next time
   }
   function posFor(ms) {
     var idx = state.mkvIndex, p = null; if (!idx) return null;
@@ -342,8 +359,9 @@
         setTimeout(loop, 0);
       }, function (e) {
         Diag.log('warn', 'Embedded subtitles at byte ' + off + ': ' + e.message);
-        if (++j.errors > 4) { j.running = false; if (st.embedActive === j) App.toast(T.embeddedFailed); return; }
-        setTimeout(loop, 2000);
+        // the router answering slowly for a while must not end the subtitles for the rest of the episode: after 5 misses in
+        // a row reading goes on quietly every 30 s
+        setTimeout(loop, ++j.errors >= 5 ? 30000 : 2000);
       });
     }
   }
