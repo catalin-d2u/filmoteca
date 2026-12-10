@@ -18,13 +18,23 @@ public enum ProgressRules {
         return p < minResumeMs ? 0 : p
     }
     public static func int64(_ v: Any?) -> Int64 { Num.int64(v) ?? 0 }
-    /// When a record was played: the clock of its version name less the time the save waited before it reached the stick
-    /// ("late", measured on the saving device's own clock). A save queued while the stick did not answer and delivered when
-    /// the app opened again gets a new version name but keeps its place in Continue watching (core/src/progress.js playedAt).
+    /// A positive whole number of ms from a JSON value (not a bool), else nil; core/src/progress.js validMs + Math.floor.
+    static func validMs(_ v: Any?) -> Int64? {
+        guard let v, !RecordCodec.isBool(v) else { return nil }
+        if let i = v as? Int64 { return i > 0 ? Num.clamp(i) : nil }
+        if let i = v as? Int { return i > 0 ? Num.clamp(Int64(i)) : nil }
+        guard let d = (v as? Double) ?? (v as? NSNumber)?.doubleValue, d.isFinite, d > 0 else { return nil }
+        return Num.clamp(d.rounded(.down))
+    }
+    /// When a record was played, on the scale of version names: its "at" (made then, on the device's version clock) when
+    /// earlier than its version name, as for a save queued while the stick did not answer and delivered when the app opened
+    /// again; else its version name less "late" (a leftover queued by an older version); else its version name
+    /// (core/src/progress.js playedAt).
     public static func playedAt(_ r: Record) -> Int64 {
         guard let p = HLC.parse(r["hlc"] as? String ?? "") else { return 0 }
-        let late = Num.int64(r["late"]).map { $0 > 0 ? $0 : 0 } ?? 0
-        return max(0, p.wall - min(late, p.wall))
+        if let at = validMs(r["at"]) { return min(p.wall, at) }
+        if let late = validMs(r["late"]) { return max(0, p.wall - min(late, p.wall)) }
+        return p.wall
     }
     /// Newest played first; the same moment: by version name.
     public static func playedBefore(_ a: Record, _ b: Record) -> Bool {
@@ -103,7 +113,7 @@ public final class ProgressSession: @unchecked Sendable {
         default: watched = ProgressRules.isWatched(pos, dur)
         }
         var b: Record = ["profileId": profileId, "itemId": itemId, "positionMs": max(0, Num.clamp(pos)), "durationMs": max(0, Num.clamp(dur)), "event": event,
-                         "watched": watched, "sessionId": sessionId, "basis": obs]
+                         "watched": watched, "sessionId": sessionId, "basis": obs, "at": store.hlc.peek()]   // see playedAt
         if event == "hide" { b["hidden"] = true }   // "Scoate din Continuă vizionarea": out of the row, spot kept; any later save shows it again
         return b
     }
@@ -138,7 +148,7 @@ public final class ProgressSession: @unchecked Sendable {
         guard let item = with({ $0.pending.first }) else { return false }
         let created = item.createdAt, me = store.hlc.device
         var body = item.body
-        if created > 0, now() - created > ProgressRules.lateMs { body["late"] = now() - created }   // delivered late: see playedAt
+        if ProgressRules.validMs(body["at"]) == nil, created > 0, now() - created > ProgressRules.lateMs { body["late"] = now() - created }   // queued by an older version: see playedAt
         do {
             let res = try await store.put(collection, itemId, body, guard: { [self] current in
                 guard let cur = current, cur["sessionId"] as? String != sessionId else { return nil }
@@ -204,7 +214,8 @@ public final class ProgressSession: @unchecked Sendable {
             if let x = nr, watched(x) || hidden(x) { continue }   // the next one taken out
             var card: Record = ["itemId": next, "positionMs": ProgressRules.int64(nr?["positionMs"]), "durationMs": ProgressRules.int64(nr?["durationMs"]),
                                 "watched": false, "hlc": r["hlc"] as? String ?? "", "upNext": true]
-            if let late = r["late"] { card["late"] = late }   // sorts by the finished one
+            if let at = ProgressRules.validMs(r["at"]) { card["at"] = at }   // played when the finished one was
+            if let late = ProgressRules.validMs(r["late"]) { card["late"] = late }
             out.append(card)
         }
         return out

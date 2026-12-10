@@ -1,9 +1,11 @@
 /* Resume positions per (profile, item), with save cadence and conflict rules.
  *
- * Record body: { profileId, itemId, positionMs, durationMs, event, watched, sessionId, basis, late }
- *   late: how long (ms, on the saving device's own clock) the save waited before it reached the stick, when that was more
- *   than a moment: queued while the stick did not answer and delivered when the app opened again. Its version name is new,
- *   but it was played earlier (playedAt), so it does not jump ahead of the episodes played since in Continue watching.
+ * Record body: { profileId, itemId, positionMs, durationMs, event, watched, sessionId, basis, at, late }
+ *   at: when the save was made, on the device's version clock (Hlc.peek: its own clock, but never before a version it has
+ *   seen, so the same scale as version names, whatever the clocks of the other devices say). A save queued while the stick
+ *   did not answer and delivered when the app opens again gets a new version name, but it was played earlier (playedAt),
+ *   so it does not jump ahead of the episodes played since in Continue watching (user, 2026-12-10).
+ *   late: only on a leftover queued by a version without "at": how long it waited (ms, on that device's clock).
  *   event: tick | pause | stop | seek | complete | startOver | markWatched | markUnwatched | background | hide
  *   hidden: true after "hide" ("Scoate din Continuă vizionarea"): left out of Continue watching, spot kept; the next
  *   save of any other kind (playing it again) brings it back.
@@ -68,6 +70,8 @@
     this.startedAt = this.now(); // local time this viewing began
   }
   ProgressSession.prototype.now = function () { return this.d.now ? this.d.now() : Date.now(); };
+  /** Now on the version clock (see "at"); the device clock when the store has none. */
+  ProgressSession.prototype._clock = function () { var h = this.d.store && this.d.store.hlc; return Math.round(h && h.peek ? h.peek() : this.now()); };
 
   /** Read the newest record and return {record, resumeMs}. Call before playback. */
   ProgressSession.prototype.start = function () {
@@ -100,7 +104,7 @@
       : event === 'complete' ? true : isWatched(positionMs, this.durationMs);
     var body = { profileId: this.profileId, itemId: this.itemId, positionMs: Math.max(0, Math.round(positionMs)),
       durationMs: Math.round(this.durationMs || 0), event: event, watched: watched,
-      sessionId: this.sessionId, basis: this.observed };
+      sessionId: this.sessionId, basis: this.observed, at: this._clock() };
     if (event === 'hide') body.hidden = true;
     return body;
   };
@@ -150,7 +154,7 @@
     if (this.flushing) return this.flushing.then(function () { return self.pending.length ? self.flush() : true; });
     if (!this.pending.length) return Promise.resolve(false);
     var item = this.pending[0], body = item.body, late = this.now() - (item.createdAt || 0);
-    if (item.createdAt > 0 && late > LATE_MS) { body = {}; for (var k in item.body) body[k] = item.body[k]; body.late = Math.round(late); }
+    if (!validMs(body.at) && item.createdAt > 0 && late > LATE_MS) { body = {}; for (var k in item.body) body[k] = item.body[k]; body.late = Math.round(late); }   // queued by an older version
     this.flushing = this.d.store.put(this.collection, this.itemId, body, { guard: this._guard(item.createdAt) })
       .then(function (res) {
         self.flushing = null; self.attempt = 0;
@@ -188,11 +192,14 @@
    * was left if it was started before, else from the start; marked upNext); hidden → nothing (its older episodes stay out
    * too). An episode only just opened (under MIN_RESUME_MS) decides nothing, so the one before it still counts. Items
    * groupOf knows nothing about (no longer on the stick) are left out. */
-  /** When a record was played (ms on the clock of its version name): that clock, less the time the save waited (late).
-   *  Records without "late" (on time, or from older versions): the clock in the version name. */
+  function validMs(x) { return typeof x === 'number' && isFinite(x) && x > 0; }
+  /** When a record was played (ms, on the scale of version names): its "at" when earlier than its version name (a save
+   *  delivered late); else its version name less "late" (a leftover of an older version); else its version name. */
   function playedAt(r) {
-    var p = r && S.parseHlc(r.hlc), late = r && typeof r.late === 'number' && isFinite(r.late) && r.late > 0 ? r.late : 0;
-    return p ? Math.max(0, p.wall - late) : 0;
+    var p = r && S.parseHlc(r.hlc); if (!p) return 0;
+    if (validMs(r.at)) return Math.min(p.wall, Math.floor(r.at));
+    if (validMs(r.late)) return Math.max(0, p.wall - Math.floor(r.late));
+    return p.wall;
   }
   /** Newest played first; the same moment: by version name. */
   function byPlayed(a, b) { return (playedAt(b) - playedAt(a)) || -S.compareHlc(a.hlc, b.hlc); }
@@ -214,7 +221,8 @@
       while (n && nr && nr.watched && !nr.hidden && steps++ < 1000) { n = nextOf(n); nr = n ? recordsByItem[n] : null; }   // watched again: past the ones seen already
       if (!n || (nr && (nr.watched || nr.hidden))) return;   // the last episode on the stick, or the next one taken out
       var card = { itemId: n, positionMs: nr ? nr.positionMs || 0 : 0, durationMs: nr ? nr.durationMs || 0 : 0, watched: false, hlc: r.hlc, upNext: true };
-      if (r.late) card.late = r.late;   // sorts by the finished one
+      if (validMs(r.at)) card.at = r.at;   // played when the finished one was (for a caller that sorts the cards again)
+      if (validMs(r.late)) card.late = r.late;
       out.push(card);
     });
     return out.slice(0, limit || 30);

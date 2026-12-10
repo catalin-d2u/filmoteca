@@ -200,14 +200,47 @@ final class StressTests: XCTestCase {
         XCTAssertTrue(written, "the spot in E18 is still kept")
         let all = try await tabStore.getAll("progress/abcd1234")
         XCTAssertEqual(ProgressRules.int64(all["e18"]?["positionMs"]), 212_000)
-        XCTAssertGreaterThanOrEqual(ProgressRules.int64(all["e18"]?["late"]), 3_600_000, "it says how long it waited")
-        XCTAssertNil(all["e19"]?["late"], "a save on time says nothing")
+        XCTAssertGreaterThanOrEqual((HLC.parse(all["e18"]?["hlc"] as? String ?? "")?.wall ?? 0) - ProgressRules.int64(all["e18"]?["at"]), 3_600_000, "it keeps when it was made")
         let next: (String) -> String? = { ["e17": "e18", "e18": "e19", "e19": "e20"][$0] }
         let row = ProgressSession.continueWatching(all, limit: 20, groupOf: { _ in "show:dh" }, nextOf: next)
         XCTAssertEqual(row.map { $0["itemId"] as? String ?? "" }, ["e19"], "E19 was played last")
         XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv"]), 1_795_300_000_123)
         XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv", "late": Int64(123)]), 1_795_300_000_000)
-        XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv", "late": "x"]), 1_795_300_000_123, "a damaged value is ignored")
+        XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv", "at": Int64(1_795_300_000_100)]), 1_795_300_000_100)
+        XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv", "at": Int64(1_795_300_009_999)]), 1_795_300_000_123, "never after its version name")
+        XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv", "late": "x", "at": Int64(-5)]), 1_795_300_000_123, "damaged values are ignored")
+        XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv", "at": true]), 1_795_300_000_123, "a bool is not a time")
+    }
+    /// The tablet read a record from a TV whose clock is an hour ahead, so its version clock stays there for an hour: an
+    /// on-time E18 and a late E19 must still come out E19 first (core/test/core.test.js, same case).
+    func testALateSaveSortsRightWhenAnotherDevicesClockIsAhead() async throws {
+        let share = MemShare(), clock = ClockBox(1_795_300_000_000), tab = MemView(share)
+        let hlc = HLC(device: "ipad", now: { clock.t }), store = RecordStore(adapter: tab, hlc: hlc)
+        hlc.observe(HLC.format(clock.t + 3_600_000, 0, "tv"))
+        XCTAssertEqual(hlc.peek(), clock.t + 3_600_000)
+        let s18 = try ProgressSession(store: store, profileId: "abcd1234", itemId: "e18", durationMs: 2_600_000, now: { clock.t })
+        _ = try await s18.start(); clock.t += 100_000; _ = try await s18.stop(100_000)
+        clock.t += 600_000
+        let s19 = try ProgressSession(store: store, profileId: "abcd1234", itemId: "e19", durationMs: 2_600_000, now: { clock.t })
+        _ = try await s19.start(); clock.t += 300_000; tab.online = false; _ = try? await s19.stop(300_000)
+        clock.t += 30_000; tab.online = true; _ = try await s19.flush()
+        let all = try await store.getAll("progress/abcd1234")
+        XCTAssertEqual(ProgressSession.continueWatching(all, limit: 20, groupOf: { _ in "show:dh" }, nextOf: { _ in nil }).map { $0["itemId"] as? String ?? "" }, ["e19"])
+    }
+    /// A leftover queued by an older version (no "at") says how long it waited.
+    func testAnOldLeftoverSaysHowLongItWaited() async throws {
+        let share = MemShare(), clock = ClockBox(1_795_300_000_000), view = MemView(share)
+        let store = RecordStore(adapter: view, hlc: HLC(device: "ipad", now: { clock.t }))
+        clock.t += 600_000
+        let body: Record = ["profileId": "abcd1234", "itemId": "e18", "positionMs": Int64(212_000), "durationMs": Int64(2_600_000), "event": "stop",
+                            "watched": false, "sessionId": "old", "basis": ""]
+        let left = try ProgressSession(store: store, profileId: "abcd1234", itemId: "e18", sessionId: "old", now: { clock.t })
+        left.restoreQueue([(body, clock.t - 500_000)], observed: "")
+        _ = try await left.flush()
+        let r = try await store.get("progress/abcd1234", "e18")
+        XCTAssertEqual(ProgressRules.int64(r?["late"]), 500_000)
+        XCTAssertNil(r?["at"])
+        XCTAssertLessThanOrEqual(ProgressRules.playedAt(r ?? [:]), clock.t - 500_000)
     }
     func testALeftoverFromAnEarlierRunNeverOverwritesALaterSaveOfTheSameDevice() async throws {
         let share = MemShare(), clock = ClockBox(1_795_400_000_000), view = MemView(share)

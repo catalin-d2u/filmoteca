@@ -29,6 +29,8 @@ public final class HLC: @unchecked Sendable {
         if counter > 9999 { wall += 1; counter = 0 }
         return HLC.format(wall, counter, device)
     }
+    /// The clock's time now, on its own scale (never before anything it has seen), without advancing it.
+    public func peek() -> Int64 { lock.lock(); defer { lock.unlock() }; return max(now(), wall) }
     public func observe(_ s: String) {
         guard let p = HLC.parse(s) else { return }
         lock.lock(); defer { lock.unlock() }
