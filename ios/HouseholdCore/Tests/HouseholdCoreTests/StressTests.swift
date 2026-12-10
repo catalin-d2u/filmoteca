@@ -179,6 +179,36 @@ final class StressTests: XCTestCase {
         XCTAssertEqual(ProgressRules.int64(after?["positionMs"]), 1_400_000, "the iPad's newer position stays")
         XCTAssertTrue(c.state.superseded, "the phone's session knows it was overtaken")
     }
+    /// User, 2026-12-10: E18 stopped at 3:32 on the tablet while the stick did not answer; E19 then played to 15:23 on the TV;
+    /// the tablet opened later, delivered its leftover, and Continue watching offered E18. Same case as core/test/core.test.js.
+    func testALeftoverDeliveredLateDoesNotCountAsPlayedLast() async throws {
+        let share = MemShare(), clock = ClockBox(1_795_300_000_000), tab = MemView(share), tv = MemView(share)
+        let tabStore = RecordStore(adapter: tab, hlc: HLC(device: "ipad", now: { clock.t }))
+        let tvStore = RecordStore(adapter: tv, hlc: HLC(device: "tv", now: { clock.t }))
+        let s18 = try ProgressSession(store: tabStore, profileId: "abcd1234", itemId: "e18", durationMs: 2_600_000, now: { clock.t })
+        _ = try await s18.start(); clock.t += 200_000; _ = try await s18.tick(200_000)
+        clock.t += 12_000; tab.online = false; _ = try? await s18.stop(212_000)
+        let leftover = s18.pending
+        XCTAssertEqual(leftover.count, 1, "the stop is queued")
+        clock.t += 3_600_000
+        let s19 = try ProgressSession(store: tvStore, profileId: "abcd1234", itemId: "e19", durationMs: 2_600_000, now: { clock.t })
+        _ = try await s19.start(); clock.t += 923_000; _ = try await s19.stop(923_000)
+        clock.t += 600_000; tab.online = true
+        let restored = try ProgressSession(store: tabStore, profileId: "abcd1234", itemId: "e18", sessionId: s18.sessionId, now: { clock.t })
+        restored.restoreQueue(leftover, observed: s18.observed)
+        let written = try await restored.flush()
+        XCTAssertTrue(written, "the spot in E18 is still kept")
+        let all = try await tabStore.getAll("progress/abcd1234")
+        XCTAssertEqual(ProgressRules.int64(all["e18"]?["positionMs"]), 212_000)
+        XCTAssertGreaterThanOrEqual(ProgressRules.int64(all["e18"]?["late"]), 3_600_000, "it says how long it waited")
+        XCTAssertNil(all["e19"]?["late"], "a save on time says nothing")
+        let next: (String) -> String? = { ["e17": "e18", "e18": "e19", "e19": "e20"][$0] }
+        let row = ProgressSession.continueWatching(all, limit: 20, groupOf: { _ in "show:dh" }, nextOf: next)
+        XCTAssertEqual(row.map { $0["itemId"] as? String ?? "" }, ["e19"], "E19 was played last")
+        XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv"]), 1_795_300_000_123)
+        XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv", "late": Int64(123)]), 1_795_300_000_000)
+        XCTAssertEqual(ProgressRules.playedAt(["hlc": "001795300000123-0000-tv", "late": "x"]), 1_795_300_000_123, "a damaged value is ignored")
+    }
     func testALeftoverFromAnEarlierRunNeverOverwritesALaterSaveOfTheSameDevice() async throws {
         let share = MemShare(), clock = ClockBox(1_795_400_000_000), view = MemView(share)
         let store = RecordStore(adapter: view, hlc: HLC(device: "ios", now: { clock.t }))

@@ -2,7 +2,7 @@ import Foundation
 
 /// Resume positions with the same conflict rules as core/src/progress.js (see the comments there).
 public enum ProgressRules {
-    public static let tickMs: Int64 = 10_000, liveWindowMs: Int64 = 30_000, minResumeMs: Int64 = 5_000
+    public static let tickMs: Int64 = 10_000, liveWindowMs: Int64 = 30_000, minResumeMs: Int64 = 5_000, lateMs: Int64 = 5_000
     public static func collection(_ profileId: String) throws -> String {
         guard profileId.range(of: "^[a-z0-9]{4,32}$", options: .regularExpression) != nil else { throw CoreError.invalid("bad profileId") }
         return "progress/" + profileId
@@ -18,6 +18,19 @@ public enum ProgressRules {
         return p < minResumeMs ? 0 : p
     }
     public static func int64(_ v: Any?) -> Int64 { Num.int64(v) ?? 0 }
+    /// When a record was played: the clock of its version name less the time the save waited before it reached the stick
+    /// ("late", measured on the saving device's own clock). A save queued while the stick did not answer and delivered when
+    /// the app opened again gets a new version name but keeps its place in Continue watching (core/src/progress.js playedAt).
+    public static func playedAt(_ r: Record) -> Int64 {
+        guard let p = HLC.parse(r["hlc"] as? String ?? "") else { return 0 }
+        let late = Num.int64(r["late"]).map { $0 > 0 ? $0 : 0 } ?? 0
+        return max(0, p.wall - min(late, p.wall))
+    }
+    /// Newest played first; the same moment: by version name.
+    public static func playedBefore(_ a: Record, _ b: Record) -> Bool {
+        let x = playedAt(a), y = playedAt(b)
+        return x != y ? x < y : HLC.compare(a["hlc"] as? String, b["hlc"] as? String) < 0
+    }
     public static func randId(_ n: Int) -> String { String((0..<n).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! }) }
 }
 
@@ -124,8 +137,10 @@ public final class ProgressSession: @unchecked Sendable {
     private func flushNow() async throws -> Bool {
         guard let item = with({ $0.pending.first }) else { return false }
         let created = item.createdAt, me = store.hlc.device
+        var body = item.body
+        if created > 0, now() - created > ProgressRules.lateMs { body["late"] = now() - created }   // delivered late: see playedAt
         do {
-            let res = try await store.put(collection, itemId, item.body, guard: { [self] current in
+            let res = try await store.put(collection, itemId, body, guard: { [self] current in
                 guard let cur = current, cur["sessionId"] as? String != sessionId else { return nil }
                 let (obs, startedAt, lastAck) = with { ($0.observed, $0.startedAt, $0.lastAckAt) }
                 guard HLC.compare(cur["hlc"] as? String, obs) > 0 else { return nil }   // we already saw it
@@ -161,7 +176,7 @@ public final class ProgressSession: @unchecked Sendable {
     private func persist() { let (p, o) = with { ($0.pending, $0.observed) }; persistQueue?(p, o) }
     private func emit(_ err: String? = nil) { var s = state; s.error = err; onState?(s) }
 
-    /// The "Continuă vizionarea" row, newest first (core/src/progress.js continueWatching). Without `groupOf`: every open
+    /// The "Continuă vizionarea" row, newest played first (playedAt; core/src/progress.js continueWatching). Without `groupOf`: every open
     /// item (resumable, not watched, not hidden). With `groupOf` (item id → the title it belongs to) a series has one card,
     /// decided by the episode played last: still open → that episode; finished → the next one not watched yet, from
     /// `nextOf` (item id → next item id; marked "upNext", from its own spot if started before); hidden → nothing (its older
@@ -169,7 +184,7 @@ public final class ProgressSession: @unchecked Sendable {
     public static func continueWatching(_ byItem: [String: Record], limit: Int = 30, groupOf: ((String) -> String?)? = nil,
                                         nextOf: ((String) -> String?)? = nil) -> [Record] {
         let all = byItem.values.filter { !($0["itemId"] as? String ?? "").isEmpty }
-            .sorted { HLC.compare($0["hlc"] as? String, $1["hlc"] as? String) > 0 }
+            .sorted { ProgressRules.playedBefore($1, $0) }
         func hidden(_ r: Record) -> Bool { (r["hidden"] as? Bool) == true }
         func watched(_ r: Record) -> Bool { (r["watched"] as? Bool) == true }
         func open(_ r: Record) -> Bool { !watched(r) && ProgressRules.int64(r["positionMs"]) >= ProgressRules.minResumeMs }
@@ -187,8 +202,10 @@ public final class ProgressSession: @unchecked Sendable {
             while let cur = n, let x = nr, watched(x), !hidden(x), steps < 1000 { steps += 1; n = nextOf?(cur); nr = n.flatMap { byItem[$0] } }   // watched again: past the ones seen already
             guard let next = n else { continue }   // the last episode on the stick
             if let x = nr, watched(x) || hidden(x) { continue }   // the next one taken out
-            out.append(["itemId": next, "positionMs": ProgressRules.int64(nr?["positionMs"]), "durationMs": ProgressRules.int64(nr?["durationMs"]),
-                        "watched": false, "hlc": r["hlc"] as? String ?? "", "upNext": true])
+            var card: Record = ["itemId": next, "positionMs": ProgressRules.int64(nr?["positionMs"]), "durationMs": ProgressRules.int64(nr?["durationMs"]),
+                                "watched": false, "hlc": r["hlc"] as? String ?? "", "upNext": true]
+            if let late = r["late"] { card["late"] = late }   // sorts by the finished one
+            out.append(card)
         }
         return out
     }

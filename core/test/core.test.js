@@ -300,6 +300,45 @@ test('continue watching: one card per series, the episode watched last; movies a
   hid.e5 = { itemId: 'e5', positionMs: 400000, durationMs: 1400000, watched: false, hlc: h(8) }; title.e5 = 'show:bleach';
   assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; }, next)), ['e5', 'a1', 'm1']);
 });
+test('continue watching: a save that reached the stick late does not count as played last (iPad/TV, 2026-12-10)', function () {
+  // E18 stopped at 3:32 on the tablet while the stick did not answer: the save stays queued. E19 is then played to 15:23 on
+  // the TV. The tablet opens later and delivers its leftover: that must not put E18 back in front of E19.
+  var share = new MemShare(), tab = share.view('tab'), tv = share.view('tv'), clock = 1795300000000;
+  function now() { return clock; }
+  var stTab = new core.store.Store(tab, '/HP', new core.store.Hlc('ipad', now)), stTv = new core.store.Store(tv, '/HP', new core.store.Hlc('tv', now));
+  var P = core.progress, col = P.collectionFor('profilea'), kept = null;
+  var s18 = new P.ProgressSession({ store: stTab, now: now, persistQueue: function (l) { kept = l.length ? l : null; } }, 'profilea', 'e18', 2600000);
+  var title = function () { return 'show:dh'; }, next = function (id) { return { e17: 'e18', e18: 'e19', e19: 'e20' }[id] || null; };
+  return s18.start().then(function () { clock += 200000; return s18.tick(200000); })
+    .then(function () { clock += 12000; tab.online = false; return s18.stop(212000).catch(function () {}); })
+    .then(function () {
+      assert.ok(kept, 'the stop is queued');
+      clock += 3600000;   // an hour later on the TV
+      var s19 = new P.ProgressSession({ store: stTv, now: now }, 'profilea', 'e19', 2600000);
+      return s19.start().then(function () { clock += 923000; return s19.stop(923000); });
+    })
+    .then(function () {
+      clock += 600000; tab.online = true;   // the tablet opens: its leftover is delivered now
+      var left = new P.ProgressSession({ store: stTab, now: now, sessionId: s18.sessionId }, 'profilea', 'e18');
+      left.restoreQueue(kept, s18.observed);
+      return left.flush();
+    })
+    .then(function (written) {
+      assert.strictEqual(written, true, 'the spot in E18 is still kept');
+      return stTab.getAll(col);
+    })
+    .then(function (all) {
+      assert.strictEqual(all.e18.positionMs, 212000);
+      assert.deepStrictEqual(P.continueWatching(all, 20, title, next).map(function (r) { return r.itemId; }), ['e19'], 'E19 was played last');
+      assert.ok(P.playedAt(all.e19) > P.playedAt(all.e18));
+      assert.ok(all.e18.late >= 3600000, 'it says how long it waited');
+      assert.ok(!all.e19.late, 'a save on time says nothing');
+      // records from before this version (no "late"): the clock in the version name, as before
+      assert.strictEqual(P.playedAt({ hlc: '001795300000123-0000-tv' }), 1795300000123);
+      assert.strictEqual(P.playedAt({ hlc: '001795300000123-0000-tv', late: 123 }), 1795300000000);
+      assert.strictEqual(P.playedAt({ hlc: '001795300000123-0000-tv', late: 'x' }), 1795300000123, 'a damaged value is ignored');
+    });
+});
 test('progress: "hide" keeps the spot and leaves the row; the next save of any kind shows it again', function () {
   var share = new MemShare(), st = new core.store.Store(share.view('x'), '/HP', new core.store.Hlc('tv'));
   var s = new core.progress.ProgressSession({ store: st }, 'profilea', 'f1_h', 1400000), rec;

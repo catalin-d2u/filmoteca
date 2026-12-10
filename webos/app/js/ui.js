@@ -81,7 +81,7 @@
     return t.title + ' · ' + HH.library.episodeLabel(entry);
   }
   function progressOf(t) {
-    var best = null; t.entries.forEach(function (e) { var r = progress[e.itemId]; if (r && (!best || r.hlc > best.hlc)) best = r; });
+    var best = null; t.entries.forEach(function (e) { var r = progress[e.itemId]; if (r && (!best || HH.progress.byPlayed(r, best) < 0)) best = r; });   // played last (a save delivered late keeps its time)
     return best && !best.watched && best.durationMs ? Math.round(100 * best.positionMs / best.durationMs) : 0;
   }
   function remaining(r) { var m = Math.max(1, Math.round(((r.durationMs || 0) - (r.positionMs || 0)) / 60000)); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + T.minLeft : m + T.minLeft; }
@@ -483,7 +483,7 @@
   SCREENS.detail = function (params) {
     var lib = Data.lib(), t = lib.titles[params.key]; if (!t) return back();
     var m = Meta.get(t.key), seasons = HH.library.seasons(t), sel = params.season !== undefined ? params.season : null;
-    function lastFor() { var best = null; t.entries.forEach(function (e) { var r = progress[e.itemId]; if (r && (!best || r.hlc > best.r.hlc)) best = { e: e, r: r }; }); return best; }
+    function lastFor() { var best = null; t.entries.forEach(function (e) { var r = progress[e.itemId]; if (r && (!best || HH.progress.byPlayed(r, best.r) < 0)) best = { e: e, r: r }; }); return best; }
     var last = lastFor(), resumeEntry = null, nextEntry = null;
     if (last && !last.r.watched && last.r.positionMs > 5000) resumeEntry = last.e;
     if (t.kind !== 'movie') { if (last && last.r.watched) nextEntry = HH.library.nextEpisode(lib, last.e.itemId); if (!last) nextEntry = t.entries[0]; }

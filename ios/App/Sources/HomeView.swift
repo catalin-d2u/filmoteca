@@ -399,7 +399,7 @@ struct TitleDetailView: View {
 
     var seasons: [Int: [Entry]] { Dictionary(grouping: title.entries) { $0.parsed.season ?? ($0.parsed.absolute != nil || $0.parsed.episodes != nil ? 1 : 0) } }
     var last: (Entry, Record)? {
-        title.entries.compactMap { e in model.progress[e.id].map { (e, $0) } }.max { HLC.compare($0.1["hlc"] as? String, $1.1["hlc"] as? String) < 0 }
+        title.entries.compactMap { e in model.progress[e.id].map { (e, $0) } }.max { ProgressRules.playedBefore($0.1, $1.1) }   // played last
     }
     /// The episode this title has in "Continuă vizionarea", if it is there (the same rule as the row, on this title only).
     var inRow: Entry? {
