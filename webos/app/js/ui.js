@@ -1428,6 +1428,7 @@
    * once; what TMDB has (not on the stick) a moment after the typing stops, with the service it is on in Romania.
    * The text stays in the page's params, so coming back from a title shows the same results with the focus where it was. */
   var SR_KEYS = 'abcdefghijklmnopqrstuvwxyz1234567890'.split(''), SR_WAIT_MS = 450;
+  function cssq(s) { return String(s).replace(/["\\]/g, '\\$&'); }   // a value inside [attr="…"]
   var searchKey = null;   // set while the search page is shown: the remote's keys type there
   SCREENS.search = function (params) {
     if (!profile) return back();
@@ -1468,7 +1469,7 @@
         if (pop && pop.length) out += section(T.srPopular, '', pop.map(function (c) { return netCard(c, 'sp'); }).join(''));
         return out || '<div class="sr-empty">' + esc(T.srHint) + '</div>';
       }
-      var st = Find.stick(text, 40), net = Find.cached(text) || (failed && failed.text === text ? failed.res : null), out2 = '';
+      var st = Find.stick(text, 24), net = Find.cached(text) || (failed && failed.text === text ? failed.res : null), out2 = '';
       out2 += section(T.srOnStick, st.length ? (st.length === 1 ? T.srCount1 : T.srCountN.replace('{n}', st.length)) + ' · ' + T.srOnStickHint : '',
         st.map(function (x) { return stickCard(x.t); }).join(''), T.srNothingStick.replace('{q}', text));
       var note = net ? problemText(net.problems || {}) : '';
@@ -1488,7 +1489,7 @@
       screenEl.firstChild.onclick = function (ev) {
         var el = ev.target.closest && ev.target.closest('[data-key], [data-title], [data-rec], [data-recent]'); if (!el) return;
         if (el.hasAttribute('data-key')) { type(el.getAttribute('data-key')); return; }
-        if (el.hasAttribute('data-recent')) { params.q = HH.search.clean(el.getAttribute('data-recent')); changed(); Nav.focus(screenEl.querySelector('[data-id="k:' + (params.q.slice(-1).toLowerCase() || 'a') + '"]') || screenEl.querySelector('.sr-k')); return; }
+        if (el.hasAttribute('data-recent')) { params.q = HH.search.clean(el.getAttribute('data-recent')); changed(); Nav.focus(screenEl.querySelector('[data-id="k:' + cssq(params.q.slice(-1).toLowerCase() || 'a') + '"]') || screenEl.querySelector('.sr-k')); return; }
         if (HH.search.norm(q())) Find.remember(pid, q());
         Nav.remember('search');
         if (el.hasAttribute('data-title')) go('detail', { key: el.dataset.title });
@@ -1500,20 +1501,20 @@
       var box = document.getElementById('sr-res'); if (!box || stack[stack.length - 1] !== here || Player.isOpen()) return;
       var cur = Nav.current(), inside = cur && box.contains(cur), id = inside && cur.getAttribute('data-id');
       box.innerHTML = resultsHtml();
-      if (inside) Nav.focus(box.querySelector('[data-id="' + id + '"]') || box.querySelector('[data-f]') || screenEl.querySelector('[data-id="k:a"]'), { noScroll: false });
+      if (inside) Nav.focus(box.querySelector('[data-id="' + cssq(id) + '"]') || box.querySelector('[data-f]') || screenEl.querySelector('[data-id="k:a"]'), { noScroll: false });
       askWhere();
     }
     /** The service of the first titles from TMDB, put on their cards as the answers come (three at a time). */
     function askWhere() {
-      var g = gen, todo = Array.prototype.map.call(document.querySelectorAll('#sr-res [data-rec]'), function (el) { return el.getAttribute('data-rec'); })
-        .filter(function (id, i, a) { return a.indexOf(id) === i && Find.whereKnown(id) === undefined; }).slice(0, 12);
+      var g = gen, many = HH.search.norm(q()) ? 12 : 6, todo = Array.prototype.map.call(document.querySelectorAll('#sr-res [data-rec]'), function (el) { return el.getAttribute('data-rec'); })
+        .filter(function (id, i, a) { return a.indexOf(id) === i && Find.whereKnown(id) === undefined; }).slice(0, many);   // the popular ones: the first 6
       var i = 0;
       function next() {
         if (i >= todo.length || g !== gen || stack[stack.length - 1] !== here || Player.isOpen()) return Promise.resolve();
         var id = todo[i++], c = Recs.find(pid, id); if (!c) return next();
         return Find.where(c).then(function (w) {
           if (g !== gen || !w) return;
-          Array.prototype.forEach.call(document.querySelectorAll('#sr-res [data-rec="' + id + '"] .art-box'), function (b) { if (!b.querySelector('.sr-prov')) b.insertAdjacentHTML('beforeend', provBadge(w)); });
+          Array.prototype.forEach.call(document.querySelectorAll('#sr-res [data-rec="' + cssq(id) + '"] .art-box'), function (b) { if (!b.querySelector('.sr-prov')) b.insertAdjacentHTML('beforeend', provBadge(w)); });
         }, function () {}).then(next);
       }
       next(); next(); next();

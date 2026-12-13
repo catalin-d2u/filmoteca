@@ -18,13 +18,22 @@
     t = t.replace(/[şș]/g, 's').replace(/[ţț]/g, 't').replace(/&/g, ' and ').replace(/['’`]/g, '');
     return t.replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '');
   }
+  /** norm() of names, kept: the stick's titles are matched again at every letter (on an old TV, with a big library). */
+  var NORMED = {}, nNormed = 0;
+  function normed(s) {
+    if (s == null || s === '') return '';
+    var k = String(s), v = NORMED[k];
+    if (v === undefined) { if (++nNormed > 20000) { NORMED = {}; nNormed = 1; } v = NORMED[k] = norm(k); }
+    return v;
+  }
   /** The text typed, as it is searched for ('' when there is nothing to search). */
   function clean(q) { return String(q == null ? '' : q).replace(/\s+/g, ' ').replace(/^\s+/, '').slice(0, MAX_QUERY); }
 
   /** How well a name matches (lower is better), or -1: 0 the whole name, 1 its start, 2 the start of a later word,
    *  3 the letters without their spaces, from the start of a word (3 letters or more). */
-  function score(name, q) {
-    var n = norm(name); if (!n || !q) return -1;
+  function score(name, q) { return scoreNorm(norm(name), q); }
+  function scoreNorm(n, q) {
+    if (!n || !q) return -1;
     if (n === q) return 0;
     if (n.indexOf(q) === 0) return 1;
     if ((' ' + n).indexOf(' ' + q) >= 0) return 2;
@@ -41,11 +50,11 @@
     var out = [];
     Object.keys((lib && lib.titles) || {}).forEach(function (k) {
       var t = lib.titles[k], m = metaOf ? metaOf(t.key) : null, best = -1;
-      [t.title, m && m.name, m && m.original].forEach(function (n) { var s = score(n, q); if (s >= 0 && (best < 0 || s < best)) best = s; });
-      if (best >= 0) out.push({ t: t, score: best });
+      [t.title, m && m.name, m && m.original].forEach(function (n) { var s = scoreNorm(normed(n), q); if (s >= 0 && (best < 0 || s < best)) best = s; });
+      if (best >= 0) out.push({ t: t, score: best, n: normed(t.title) });
     });
-    out.sort(function (a, b) { return a.score - b.score || (norm(a.t.title) < norm(b.t.title) ? -1 : norm(a.t.title) > norm(b.t.title) ? 1 : 0); });
-    return out.slice(0, max || 40);
+    out.sort(function (a, b) { return a.score - b.score || (a.n < b.n ? -1 : a.n > b.n ? 1 : 0); });
+    return out.slice(0, max || 40).map(function (x) { return { t: x.t, score: x.score }; });
   }
 
   /** The TMDB call for the text (titles in English, like everywhere else in the app), or null. */

@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   var F = HH.search, NET_TTL = 10 * 60e3, MAX_KEEP = 60;
-  var answers = {}, order = [], whereOf = {}, whereVal = {}, popular = null;
+  var answers = {}, order = [], asking = {}, keyProblem = null, whereOf = {}, whereVal = {}, popular = null;
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
   /** {noKey, badKey, keyUnread, offline} from a failed TMDB call. */
   function problemOf(e) {
@@ -28,18 +28,23 @@
   function net(query) {
     var r = F.request(query); if (!r) return Promise.resolve({ items: [], problems: {} });
     var have = cached(query); if (have) return Promise.resolve(have);
+    // a key TMDB refused (or none): not asked again for every text, for 10 minutes (the file on the stick may change)
+    if (keyProblem && Date.now() - keyProblem.at < NET_TTL) return Promise.resolve({ items: [], problems: keyProblem.p });
     var k = F.norm(query);
-    return Recs.tmdbGet(r.path, r.query).then(function (data) {
+    if (asking[k]) return asking[k];   // the same text asked a moment ago (a letter typed and deleted): one request
+    var p = asking[k] = Recs.tmdbGet(r.path, r.query).then(function (data) {
       var items = F.fromTmdb(data, null);
       items.forEach(function (c) { Recs.know(c); });   // its page ("Mai multe") finds it
+      keyProblem = null;
       keep(k, { at: Date.now(), items: items, problems: {} });
       return cached(query);
     }, function (e) {
-      var p = problemOf(e);
-      if (!p.offline) keep(k, { at: Date.now(), items: [], problems: p });   // a key problem: not asked again for every letter
+      var pr = problemOf(e);
+      if (!pr.offline) keyProblem = { at: Date.now(), p: pr };
       log('warn', 'search: ' + e.message);
-      return { items: [], problems: p };
-    });
+      return { items: [], problems: pr };
+    }).then(function (v) { delete asking[k]; return v; });
+    return p;
   }
   /** Where a title from TMDB is watched with a subscription in Romania (the first service), asked once per session:
    *  Promise {name, key} or null. */

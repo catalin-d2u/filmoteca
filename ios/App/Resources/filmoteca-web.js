@@ -1504,13 +1504,22 @@ function __run(id, fn, argsJson) {
     t = t.replace(/[şș]/g, 's').replace(/[ţț]/g, 't').replace(/&/g, ' and ').replace(/['’`]/g, '');
     return t.replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '');
   }
+  /** norm() of names, kept: the stick's titles are matched again at every letter (on an old TV, with a big library). */
+  var NORMED = {}, nNormed = 0;
+  function normed(s) {
+    if (s == null || s === '') return '';
+    var k = String(s), v = NORMED[k];
+    if (v === undefined) { if (++nNormed > 20000) { NORMED = {}; nNormed = 1; } v = NORMED[k] = norm(k); }
+    return v;
+  }
   /** The text typed, as it is searched for ('' when there is nothing to search). */
   function clean(q) { return String(q == null ? '' : q).replace(/\s+/g, ' ').replace(/^\s+/, '').slice(0, MAX_QUERY); }
 
   /** How well a name matches (lower is better), or -1: 0 the whole name, 1 its start, 2 the start of a later word,
    *  3 the letters without their spaces, from the start of a word (3 letters or more). */
-  function score(name, q) {
-    var n = norm(name); if (!n || !q) return -1;
+  function score(name, q) { return scoreNorm(norm(name), q); }
+  function scoreNorm(n, q) {
+    if (!n || !q) return -1;
     if (n === q) return 0;
     if (n.indexOf(q) === 0) return 1;
     if ((' ' + n).indexOf(' ' + q) >= 0) return 2;
@@ -1527,11 +1536,11 @@ function __run(id, fn, argsJson) {
     var out = [];
     Object.keys((lib && lib.titles) || {}).forEach(function (k) {
       var t = lib.titles[k], m = metaOf ? metaOf(t.key) : null, best = -1;
-      [t.title, m && m.name, m && m.original].forEach(function (n) { var s = score(n, q); if (s >= 0 && (best < 0 || s < best)) best = s; });
-      if (best >= 0) out.push({ t: t, score: best });
+      [t.title, m && m.name, m && m.original].forEach(function (n) { var s = scoreNorm(normed(n), q); if (s >= 0 && (best < 0 || s < best)) best = s; });
+      if (best >= 0) out.push({ t: t, score: best, n: normed(t.title) });
     });
-    out.sort(function (a, b) { return a.score - b.score || (norm(a.t.title) < norm(b.t.title) ? -1 : norm(a.t.title) > norm(b.t.title) ? 1 : 0); });
-    return out.slice(0, max || 40);
+    out.sort(function (a, b) { return a.score - b.score || (a.n < b.n ? -1 : a.n > b.n ? 1 : 0); });
+    return out.slice(0, max || 40).map(function (x) { return { t: x.t, score: x.score }; });
   }
 
   /** The TMDB call for the text (titles in English, like everywhere else in the app), or null. */
@@ -2432,7 +2441,7 @@ document.documentElement.lang = window.LANG;
 (function () {
   'use strict';
   var F = HH.search, NET_TTL = 10 * 60e3, MAX_KEEP = 60;
-  var answers = {}, order = [], whereOf = {}, whereVal = {}, popular = null;
+  var answers = {}, order = [], asking = {}, keyProblem = null, whereOf = {}, whereVal = {}, popular = null;
   function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
   /** {noKey, badKey, keyUnread, offline} from a failed TMDB call. */
   function problemOf(e) {
@@ -2455,18 +2464,23 @@ document.documentElement.lang = window.LANG;
   function net(query) {
     var r = F.request(query); if (!r) return Promise.resolve({ items: [], problems: {} });
     var have = cached(query); if (have) return Promise.resolve(have);
+    // a key TMDB refused (or none): not asked again for every text, for 10 minutes (the file on the stick may change)
+    if (keyProblem && Date.now() - keyProblem.at < NET_TTL) return Promise.resolve({ items: [], problems: keyProblem.p });
     var k = F.norm(query);
-    return Recs.tmdbGet(r.path, r.query).then(function (data) {
+    if (asking[k]) return asking[k];   // the same text asked a moment ago (a letter typed and deleted): one request
+    var p = asking[k] = Recs.tmdbGet(r.path, r.query).then(function (data) {
       var items = F.fromTmdb(data, null);
       items.forEach(function (c) { Recs.know(c); });   // its page ("Mai multe") finds it
+      keyProblem = null;
       keep(k, { at: Date.now(), items: items, problems: {} });
       return cached(query);
     }, function (e) {
-      var p = problemOf(e);
-      if (!p.offline) keep(k, { at: Date.now(), items: [], problems: p });   // a key problem: not asked again for every letter
+      var pr = problemOf(e);
+      if (!pr.offline) keyProblem = { at: Date.now(), p: pr };
       log('warn', 'search: ' + e.message);
-      return { items: [], problems: p };
-    });
+      return { items: [], problems: pr };
+    }).then(function (v) { delete asking[k]; return v; });
+    return p;
   }
   /** Where a title from TMDB is watched with a subscription in Romania (the first service), asked once per session:
    *  Promise {name, key} or null. */

@@ -92,7 +92,8 @@
     var zone = current.closest('[data-zone]'), vertical = dir === 'up' || dir === 'down';
     list.forEach(function (el) {
       if (el === current) return;
-      if (vertical && zone && el.closest('[data-zone]') !== zone) return;   // side by side columns ("Caută"): up and down stay in their own
+      var ez = vertical && zone ? el.closest('[data-zone]') : null;
+      if (ez && ez !== zone) return;   // side by side columns ("Caută"): up and down stay in their own (the menu above is in none)
       var b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2, dx = bx - ax, dy = by - ay, main, cross;
       if (dir === 'left') { if (b.right > a.left + 1 && dx >= -1) return; main = -dx; cross = Math.abs(dy); }
       if (dir === 'right') { if (b.left < a.right - 1 && dx <= 1) return; main = dx; cross = Math.abs(dy); }

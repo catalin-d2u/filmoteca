@@ -30,6 +30,7 @@ struct SearchView: View {
     @Environment(\.dismiss) var dismiss
     @Environment(\.horizontalSizeClass) var hsc
     @FocusState private var typing: Bool
+    var initial = ""                            // demo screenshots only: the text already typed
     @State private var query = ""
     @State private var stick: [StickHit] = []
     @State private var net: [Sugg]? = nil          // nil: TMDB not answered yet for this text
@@ -50,7 +51,7 @@ struct SearchView: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(recs.t("srType", L("Scrie un titlu…", "Type a title…")), text: $query)
                         .focused($typing).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .onSubmit { Task { await askNet(now: true) } }
+                        .onSubmit { Task { gen += 1; await askNet() } }   // a new number: the call waiting for the pause is dropped
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
                             .accessibilityLabel(recs.t("srClear", L("Golește", "Clear")))
@@ -71,7 +72,7 @@ struct SearchView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { typing = query.isEmpty }
+        .onAppear { if query.isEmpty && !initial.isEmpty { query = initial }; typing = query.isEmpty }
         .task { await loadStart() }
         .onChange(of: query) { _, _ in Task { await changed() } }
     }
@@ -170,6 +171,11 @@ struct SearchView: View {
         if let l = try? await js.call("searchRecent", [pid]) as? [String] { recent = l }
         if hasText { await changed() }
         if let l = try? await js.call("searchPopular", [pid]) as? [[String: Any]] { popular = l.map { Sugg(raw: $0) } }
+        // the service of the first popular titles too (as on the TV)
+        for c in popular.prefix(6) where c.prov == nil {
+            guard let w = try? await js.call("searchWhere", [pid, c.id]) as? [String: Any], let i = popular.firstIndex(where: { $0.id == c.id }) else { continue }
+            var r = popular[i].raw, u = popular[i].ui; u["prov"] = w; r["ui"] = u; popular[i] = Sugg(raw: r)
+        }
     }
     /// The stick at once; TMDB's kept answer at once too, else asked after a pause in the typing.
     func changed() async {
@@ -179,13 +185,15 @@ struct SearchView: View {
         if let l = try? await js.call("searchStick", [q]) as? [[String: Any]], g == gen {
             stick = l.compactMap { o in (o["key"] as? String).flatMap { model.library.titles[$0] }.map { StickHit(title: $0, sub: o["sub"] as? String ?? "") } }
         }
-        if let page = try? await js.call("searchCached", [pid, q]) as? [String: Any], g == gen { show(page); await providers(g); return }
+        let kept = try? await js.call("searchCached", [pid, q]) as? [String: Any]
+        guard g == gen else { return }
+        if let kept { show(kept); await providers(g); return }
         net = nil
         try? await Task.sleep(for: .milliseconds(450))
         guard g == gen else { return }
-        await askNet(now: false)
+        await askNet()
     }
-    func askNet(now: Bool) async {
+    func askNet() async {
         guard hasText else { return }
         let g = gen, q = text
         if let page = try? await js.call("searchNet", [pid, q]) as? [String: Any], g == gen { show(page); await providers(g) }

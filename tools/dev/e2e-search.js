@@ -152,6 +152,11 @@ async function main() {
   s = await state();
   check(s.heads.indexOf('Populare săptămâna asta') >= 0 && s.net.indexOf('Interstellar') >= 0 && s.net.indexOf('Breaking Bad') < 0, 'before typing: popular titles from TMDB, without the ones on the stick (' + s.net.join(', ') + ')');
   await shot('cautare-goala');
+  await key('ArrowUp'); s = await state();
+  check(/^(b-|m-)/.test(s.focus || ''), 'up from the letters reaches the menu at the top (' + s.focus + ')');
+  await key('ArrowDown'); s = await state();
+  check(/^k:/.test(s.focus || ''), 'and down again to the letters (' + s.focus + ')');
+  await page.evaluate(function () { Nav.focus(document.querySelector('[data-id="k:a"]')); });
 
   // 2. typing
   tmdbLog.length = 0;
@@ -173,6 +178,13 @@ async function main() {
   check(s.field === 'spy' && s.screen === 'search', 'Backspace deletes a letter, the page stays (' + s.field + ')');
   await sleep(700);
   check(tmdbLog.filter(function (x) { return /^\/search\/multi/.test(x); }).length <= 2, 'an answer kept is not asked again (' + tmdbLog.join(' | ') + ')');
+  // a letter typed and deleted before TMDB answered: one request
+  var nBefore = tmdbLog.filter(function (x) { return /^\/search\/multi\?spyk$/.test(x); }).length;
+  await page.evaluate(function () { var k = document.querySelector('.sr-k[data-key="k"]'); k.click(); });
+  await sleep(500); await page.evaluate(function () { document.querySelector('.sr-k[data-key="del"]').click(); document.querySelector('.sr-k[data-key="k"]').click(); });
+  await sleep(900);
+  check(tmdbLog.filter(function (x) { return /^\/search\/multi\?spyk$/.test(x); }).length - nBefore === 1, 'the same text asked again while its answer is on the way: one request');
+  await page.click('.sr-k[data-key="del"]');
   await page.click('.sr-k[data-key=" "]'); await page.click('.sr-k[data-key=" "]'); s = await state();
   check(s.field === 'spy ', 'one space only (' + JSON.stringify(s.field) + ')');
   await page.click('.sr-k[data-key="del"]');
@@ -255,6 +267,10 @@ async function main() {
   await typeOn('spy'); await sleep(1500);
   s = await state();
   check(s.empty.some(function (x) { return /nu a acceptat cheia/.test(x); }), 'a refused key: says so (' + s.empty.join(' / ') + ')');
+  tmdbLog.length = 0;
+  await page.click('.sr-k[data-key="clear"]'); await typeOn('bri'); await sleep(1500);
+  s = await state();
+  check(!tmdbLog.some(function (x) { return /search\/multi/.test(x); }) && s.empty.some(function (x) { return /nu a acceptat cheia/.test(x); }), 'a refused key is not tried again for every text (' + tmdbLog.join(' | ') + ')');
 
   check(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close(); dev.close(); tmdbServer.close();
