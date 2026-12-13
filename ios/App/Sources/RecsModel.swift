@@ -217,13 +217,13 @@ final class RecsModel: ObservableObject {
         await refreshCount(model)
     }
     /// Adaugă în listă / Scoate din listă. from: where the add counts as made (the TV's fromFor).
-    func toggleList(_ c: Sugg, _ model: AppModel, parent: String? = nil, via: String? = nil) async -> Bool {
+    func toggleList(_ c: Sugg, _ model: AppModel, parent: String? = nil, via: String? = nil, query: String? = nil) async -> Bool {
         let pid = Self.pid(model)
         if (try? await js.call("inList", [pid, c.id]) as? Bool) == true {
             if let n = try? await js.call("remove", [pid, c.id]) as? NSNumber { listCount = n.intValue }
             show(t("removedFromList").replacingOccurrences(of: "{name}", with: c.name)); mark(c.id, false); return false
         }
-        let from = try? await js.call("fromFor", [c.bare, orNull(parent), orNull(via)])
+        let from = try? await js.call("fromFor", [c.bare, orNull(parent), orNull(via), orNull(query)])
         if let n = try? await js.call("add", [pid, c.bare, from ?? NSNull()]) as? NSNumber { listCount = n.intValue }
         show(t("addedToList").replacingOccurrences(of: "{name}", with: c.name)); mark(c.id, true); return true
     }

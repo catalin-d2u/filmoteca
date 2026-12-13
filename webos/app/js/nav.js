@@ -89,8 +89,10 @@
     var list = focusables(); if (!list.length) return;
     if (!current || list.indexOf(current) < 0) return setFocus(list[0]);
     var a = current.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2, best = null, bestScore = Infinity;
+    var zone = current.closest('[data-zone]'), vertical = dir === 'up' || dir === 'down';
     list.forEach(function (el) {
       if (el === current) return;
+      if (vertical && zone && el.closest('[data-zone]') !== zone) return;   // side by side columns ("Caută"): up and down stay in their own
       var b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2, dx = bx - ax, dy = by - ay, main, cross;
       if (dir === 'left') { if (b.right > a.left + 1 && dx >= -1) return; main = -dx; cross = Math.abs(dy); }
       if (dir === 'right') { if (b.left < a.right - 1 && dx <= 1) return; main = dx; cross = Math.abs(dy); }

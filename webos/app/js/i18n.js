@@ -1,6 +1,13 @@
 /* UI strings in Romanian (the default) and English. The language is chosen per device in Settings (hh.settings.lang)
  * and applies after the app restarts. Subtitles keep their own language choice. */
 var RO = {
+  srTitle: 'Caută', srType: 'Scrie un titlu…', srSpace: 'Spațiu', srDel: 'Șterge', srClear: 'Golește',
+  srHint: 'Rezultatele apar pe măsură ce scrii: întâi ce e pe stick, apoi ce găsește TMDB. Merg și cifrele de pe telecomandă.',
+  srRecent: 'Căutate recent', srPopular: 'Populare săptămâna asta', srOnStick: 'Pe stick', srOnStickHint: 'OK deschide', srNotOnStick: 'Nu e pe stick',
+  srNotOnStickHint: 'de pe TMDB · OK: detalii, unde îl vezi, Lista mea', srNothingStick: 'Nimic pe stick cu „{q}”.', srNothing: 'Nimic găsit cu „{q}”.',
+  srLooking: 'Caut pe TMDB…', srNoKey: 'Pentru ce nu e pe stick e nevoie de cheia TMDB (tmdb-key.txt în HouseholdPlayer).', srOffline: 'Nu am putut ajunge la TMDB: vezi doar ce e pe stick.',
+  srBadKey: 'TMDB nu a acceptat cheia din tmdb-key.txt: vezi doar ce e pe stick.', srKeyUnread: 'Stick-ul nu a răspuns când am citit cheia TMDB: vezi doar ce e pe stick.',
+  srFilm: 'Film', srSeries: 'Serial', srAnime: 'Anime', fromSearch: 'Căutare · {name}', srCount1: '1 titlu', srCountN: '{n} titluri',
   statsRow: 'Statisticile tale', statsHint: 'OK deschide tot panoul', statsTitle: 'Statisticile lui {name}', statsAll: 'Tot timpul', statsNr1: 'Nr. 1 în {month}', statsNr1All: 'Nr. 1 din toate timpurile',
   statsWatched: 'timp văzut', statsEps: 'episoade', statsEp1: 'episod', statsMovies: 'filme', statsMovie1: 'film', statsSeasons: 'sezoane terminate', statsSeason1: 'sezon terminat',
   statsTop: 'Top 5', statsGenre: 'Gen preferat', statsHour: 'Ora preferată', statsBinge: 'Maraton', statsBingeDay: 'într-o zi: {day}', statsWeekday: 'Ziua preferată: ',
@@ -94,6 +101,13 @@ var RO = {
 };
 
 var EN = {
+  srTitle: 'Search', srType: 'Type a title…', srSpace: 'Space', srDel: 'Delete', srClear: 'Clear',
+  srHint: 'Results show as you type: first what is on the stick, then what TMDB finds. The number keys on the remote work too.',
+  srRecent: 'Recent searches', srPopular: 'Popular this week', srOnStick: 'On the stick', srOnStickHint: 'OK opens', srNotOnStick: 'Not on the stick',
+  srNotOnStickHint: 'from TMDB · OK: details, where to watch, My list', srNothingStick: 'Nothing on the stick for “{q}”.', srNothing: 'Nothing found for “{q}”.',
+  srLooking: 'Searching TMDB…', srNoKey: 'Titles not on the stick need the TMDB key (tmdb-key.txt in HouseholdPlayer).', srOffline: 'TMDB could not be reached: only what is on the stick.',
+  srBadKey: 'TMDB did not accept the key in tmdb-key.txt: only what is on the stick.', srKeyUnread: 'The stick did not answer when the TMDB key was read: only what is on the stick.',
+  srFilm: 'Film', srSeries: 'Series', srAnime: 'Anime', fromSearch: 'Search · {name}', srCount1: '1 title', srCountN: '{n} titles',
   statsRow: 'Your stats', statsHint: 'OK opens the full panel', statsTitle: '{name}\'s stats', statsAll: 'All time', statsNr1: 'No. 1 in {month}', statsNr1All: 'No. 1 of all time',
   statsWatched: 'watched', statsEps: 'episodes', statsEp1: 'episode', statsMovies: 'films', statsMovie1: 'film', statsSeasons: 'seasons finished', statsSeason1: 'season finished',
   statsTop: 'Top 5', statsGenre: 'Favourite genre', statsHour: 'Favourite time', statsBinge: 'Binge', statsBingeDay: 'in one day: {day}', statsWeekday: 'Favourite day: ',

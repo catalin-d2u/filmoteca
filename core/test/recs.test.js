@@ -212,9 +212,12 @@ test('TMDB details: director, creators, cast, seasons, similar; only safe paths 
     credits: { crew: [{ job: 'Director', name: 'Denis Villeneuve' }, { job: 'Writer', name: 'X' }], cast: [{ name: 'Timothée Chalamet' }] } }, 'movie');
   assert.deepStrictEqual(f.directors, ['Denis Villeneuve']); assert.strictEqual(f.runtime, 155); assert.strictEqual(f.collection, 'Dune - Colecția');
   ['/search/movie', '/search/tv', '/find/tt1375666', '/movie/27205', '/tv/1396/recommendations', '/discover/tv', '/trending/movie/week', '/movie/now_playing',
-    '/movie/upcoming', '/movie/top_rated', '/tv/top_rated', '/watch/providers/movie'].forEach(function (p) { assert.ok(R.tmdbPathOk(p), p); });
+    '/movie/upcoming', '/movie/top_rated', '/tv/top_rated', '/watch/providers/movie',
+    '/search/multi', '/trending/all/week', '/tv/1/watch/providers', '/movie/27205/watch/providers'].forEach(function (p) { assert.ok(R.tmdbPathOk(p), p); });   // the last four: "Caută"
+  // the next ones stay out: "Caută" asks /search/multi but never for people, nor someone's page
+  ['/search/person', '/person/1', '/trending/all/day', '/tv/1/watch/providers/x'].forEach(function (p) { assert.ok(!R.tmdbPathOk(p), p); });
   ['/account', '/movie/1/account_states', '/search/movie/../x', 'https://evil', '/movie/abc', '/find/123', '/discover/person', '/trending/person/week', '/movie/latest',
-    '/watch/providers/regions', '/tv/1/watch/providers'].forEach(function (p) { assert.ok(!R.tmdbPathOk(p), p); });
+    '/watch/providers/regions'].forEach(function (p) { assert.ok(!R.tmdbPathOk(p), p); });
   var an = R.anilistDetails({ id: 5, type: 'ANIME', title: { romaji: 'A' }, status: 'FINISHED', endDate: { year: 2010 }, studios: { nodes: [{ name: 'Pierrot' }] }, recommendations: { nodes: [{ mediaRecommendation: { id: 6, type: 'ANIME', title: { romaji: 'B' } } }, { mediaRecommendation: null }] } });
   assert.deepStrictEqual(an.studios, ['Pierrot']); assert.strictEqual(an.similar.length, 1); assert.strictEqual(an.ended, true);
 });

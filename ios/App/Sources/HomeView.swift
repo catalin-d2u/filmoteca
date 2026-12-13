@@ -113,6 +113,7 @@ struct HomeView: View {
                 HStack(spacing: 6) { ProgressView().tint(.white); Text(scanning ? scanText : L("Imagini…", "Pictures…")).font(.caption).lineLimit(1) }
                     .padding(.horizontal, 12).frame(height: 32).background { GlassCapsule() }
             }
+            SearchButton()   // "Caută" (2026-12-13, variant B): next to the profile
             Menu {
                 Button { model.profile = nil } label: { Label(L("Schimbă profilul", "Switch profile"), systemImage: "person.2") }
                 Button { startScan() } label: { Label(L("Rescanează biblioteca", "Rescan library"), systemImage: "arrow.clockwise") }

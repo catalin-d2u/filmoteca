@@ -64,7 +64,7 @@
   }
   var shown = null, launched = false;
   function render(restore) {
-    var top = stack[stack.length - 1]; Nav.setLayer(null); GROW = {};
+    var top = stack[stack.length - 1]; Nav.setLayer(null); GROW = {}; searchKey = null;
     SCREENS[top.name](top.params);
     if (stack[stack.length - 1] !== top) return;   // the screen went somewhere else by itself (a title gone after a rescan)
     // a new screen fades in (forward slides up a little, back slides down); redrawing the same screen does not
@@ -356,7 +356,11 @@
     var menu = [['home', T.home, 1], ['shows', T.shows, has.show], ['anime', T.anime, has.anime], ['movies', T.movies, has.movie], ['foryou', T.forYou, 1], ['discover', T.discoverTab, 1], ['mylist', T.myList, 1]].filter(function (k) { return k[2]; });
     return '<div class="topbar"><div class="tb-left"><div class="tb-brand">' + LOGO + T.appName + '</div><div class="tb-menu">' +
       menu.map(function (k) { return '<span class="tb-item' + (k[0] === active ? ' on' : '') + '" data-f data-edge' + (k[0] === active && active !== 'home' ? ' data-first' : '') + ' data-id="m-' + k[0] + '" data-menu="' + k[0] + '">' + esc(k[1]) + (k[0] === 'mylist' && n ? '<span class="tb-count">' + n + '</span>' : '') + '</span>'; }).join('') +
-      '</div></div><div class="tb-right">' + (active === 'home' ? busyHtml() + '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' : '') +
+      '</div></div><div class="tb-right">' + (active === 'home' ? busyHtml() : '') +
+      // "Caută" (2026-12-13, variant B): only the magnifier, next to the profile (with the word next to it, the profile's
+      // name had no room left when it had the focus)
+      '<span class="tb-btn' + (active === 'search' ? ' on' : '') + '" data-f data-edge data-id="b-search" id="b-search" title="' + esc(T.srTitle) + '">' + Icon.x('search') + '</span>' +
+      (active === 'home' ? '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' : '') +
       '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof"><span class="tb-av" style="' + tileBg(profile.color) + '">' + HH.avatars.svg(profile.avatar) + '</span><span class="tb-name">' + esc(profile.name) + '</span></span>' +
       '</div></div>';
   }
@@ -372,6 +376,12 @@
       if (to) Nav.focus(to);
     });
     var b = document.getElementById('b-prof'); if (b) b.onclick = function () { stack = []; go('profiles'); };
+    var sb = document.getElementById('b-search'); if (sb) sb.onclick = function () { if (current !== 'search') openSearch(); };
+  }
+  /** The search page; from another top page it takes that page's place, so Back goes where that page would have. */
+  function openSearch() {
+    var top = stack[stack.length - 1];
+    go('search', {}, !!top && /^(foryou|discover|mylist)$/.test(top.name));
   }
   function updateListCount() {
     var item = screenEl.querySelector('[data-menu="mylist"]'); if (!item || !profile) return;
@@ -425,6 +435,7 @@
         Player.open(e, profile, { mode: 'resume', title: titleFor(e) });
       };
       document.getElementById('b-prof').onclick = function () { stack = []; go('profiles'); };
+      document.getElementById('b-search').onclick = function () { openSearch(); };
       bind('[data-menu]', function (el) {   // a menu item takes the focus to its row (Acasă: to the top); Pentru tine and Lista mea are pages of their own
         var k = el.getAttribute('data-menu');
         if (k === 'foryou' || k === 'discover' || k === 'mylist') { go(k); return; }
@@ -632,7 +643,7 @@
   function fromText(f) {
     if (!f) return '';
     if (typeof f === 'string') return f;
-    return f.t === 'because' ? T.becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T.likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T.fromDiscover.replace('{name}', f.name) : '';
+    return f.t === 'because' ? T.becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T.likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T.fromDiscover.replace('{name}', f.name) : f.t === 'search' ? T.fromSearch.replace('{name}', f.name) : '';
   }
   /** A title's text: the one from its details (in the TV's language); a TMDB list's own text is English, so it waits. */
   function blurbOf(c, d) { return d ? d.overview || c.overview || '' : LANG === 'en' || c.src === 'anilist' ? c.overview || '' : ''; }
@@ -1362,7 +1373,7 @@
     var pid = profile.profileId, c = Recs.find(pid, params.id), here = stack[stack.length - 1];
     heroFollow = null;
     if (!c) return back();
-    var stickTitle = Recs.stickCheck()(c), addFrom = params.via ? { t: 'disc', name: params.via } : becauseOf(c, params.parent);
+    var stickTitle = Recs.stickCheck()(c), addFrom = params.via ? { t: 'disc', name: params.via } : params.q ? { t: 'search', name: params.q } : becauseOf(c, params.parent);
     function draw(d, failed) {
       var x = d || c, inL = Recs.inList(pid, c.id), img = x.backdrop || x.poster, lines = [];
       if (d && d.directors && d.directors.length) lines.push('<b>' + T.director + '</b>' + esc(d.directors.join(', ')));
@@ -1410,6 +1421,136 @@
       Diag.log('warn', 'suggestion page: ' + e.message);
       if (stack[stack.length - 1] === here && !Player.isOpen()) { Nav.remember('rec'); draw(null, true); Nav.restore('rec'); }
     });
+  };
+
+  // ---------- "Caută" (2026-12-13, variant B: the magnifier at the top, next to the profile) ----------
+  /* Letters on the screen (arrows and OK), or the remote's number keys / a USB keyboard. What is on the stick shows at
+   * once; what TMDB has (not on the stick) a moment after the typing stops, with the service it is on in Romania.
+   * The text stays in the page's params, so coming back from a title shows the same results with the focus where it was. */
+  var SR_KEYS = 'abcdefghijklmnopqrstuvwxyz1234567890'.split(''), SR_WAIT_MS = 450;
+  var searchKey = null;   // set while the search page is shown: the remote's keys type there
+  SCREENS.search = function (params) {
+    if (!profile) return back();
+    var pid = profile.profileId, here = stack[stack.length - 1], timer = null, gen = 0, failed = null;   // failed: TMDB's last answer when it could not be reached (not kept)
+    heroFollow = null;
+    params.q = HH.search.clean(params.q || '');
+    function q() { return params.q; }
+    function kindText(kind, year) { return (kind === 'anime' ? T.srAnime : kind === 'movie' ? T.srFilm : T.srSeries) + (year ? ' · ' + year : ''); }
+    function stickCard(t) {
+      var m = Meta.get(t.key), p = progressOf(t);
+      return '<div class="card" data-f data-id="ss:' + esc(t.key) + '" data-title="' + esc(t.key) + '"><div class="art-box">' + ph(t.title, t.key) +
+        (m && m.poster ? Meta.img(m.poster) : '') + '<span class="sr-stick">' + Icon.x('play') + ' ' + T.srOnStick + '</span>' + (p ? bar(p) : '') + '</div>' +
+        '<div class="cap">' + esc(t.title) + '</div><div class="cap2">' + esc(kindText(Meta.kindOf(t), (m && m.year) || t.year)) + '</div></div>';
+    }
+    function provBadge(w) {
+      if (!w) return '';
+      var p = w.key && HH.discover.provider(w.key);
+      return '<span class="sr-prov"><i style="background:' + (p ? p.color : '#9aa3b5') + '"></i>' + esc(w.name) + '</span>';
+    }
+    function netCard(c, row) {
+      return '<div class="card rec" data-f data-id="' + row + ':' + esc(c.id) + '" data-rec="' + esc(c.id) + '"><div class="art-box">' + ph(c.name, c.id) + recImg(c.poster) +
+        (Recs.inList(pid, c.id) ? '<span class="inlist">' + Icon.x('check') + ' ' + T.inList + '</span>' : '') + provBadge(Find.whereKnown(c.id)) + '</div>' +
+        '<div class="cap">' + esc(c.name) + '</div><div class="cap2">' + esc(kindText(c.kind, c.year)) + '</div></div>';
+    }
+    function section(title, hint, cards, empty) {
+      return '<div class="sr-sec"><div class="sr-h">' + esc(title) + (hint ? ' <small>' + esc(hint) + '</small>' : '') + '</div>' +
+        (cards ? '<div class="row sr-row"><div class="row-track">' + cards + '</div></div>' : '<div class="sr-empty">' + esc(empty || '') + '</div>') + '</div>';
+    }
+    function problemText(p) { return p.badKey ? T.srBadKey : p.noKey ? T.srNoKey : p.keyUnread ? T.srKeyUnread : p.offline ? T.srOffline : ''; }
+    /** The right side: the last searches and what is popular (nothing typed), else the stick's titles and TMDB's. */
+    function resultsHtml() {
+      var text = q().replace(/\s+$/, '');
+      if (!HH.search.norm(text)) {
+        var recent = Find.recent(pid), pop = Find.trendingKnown(), out = '';
+        if (recent.length) out += '<div class="sr-sec"><div class="sr-h">' + T.srRecent + '</div><div class="sr-chips">' + recent.map(function (r, i) {
+          return '<span class="dchip" data-f data-id="sr:' + i + '" data-recent="' + esc(r) + '">' + Icon.x('search') + ' ' + esc(r) + '</span>';
+        }).join('') + '</div></div>';
+        if (pop && pop.length) out += section(T.srPopular, '', pop.map(function (c) { return netCard(c, 'sp'); }).join(''));
+        return out || '<div class="sr-empty">' + esc(T.srHint) + '</div>';
+      }
+      var st = Find.stick(text, 40), net = Find.cached(text) || (failed && failed.text === text ? failed.res : null), out2 = '';
+      out2 += section(T.srOnStick, st.length ? (st.length === 1 ? T.srCount1 : T.srCountN.replace('{n}', st.length)) + ' · ' + T.srOnStickHint : '',
+        st.map(function (x) { return stickCard(x.t); }).join(''), T.srNothingStick.replace('{q}', text));
+      var note = net ? problemText(net.problems || {}) : '';
+      out2 += section(T.srNotOnStick, net && net.items.length ? T.srNotOnStickHint : '', net && net.items.length ? net.items.map(function (c) { return netCard(c, 'sn'); }).join('') : '',
+        !net ? T.srLooking : note || T.srNothing.replace('{q}', text));
+      return out2;
+    }
+    function fieldHtml() { return Icon.x('search') + (q() ? '<span class="sr-q">' + esc(q()) + '</span>' : '<span class="sr-ph">' + T.srType + '</span>') + '<span class="sr-cur"></span>'; }
+    function draw() {
+      var keys = SR_KEYS.map(function (k) { return '<span class="sr-k" data-f data-id="k:' + k + '" data-key="' + k + '">' + k.toUpperCase() + '</span>'; }).join('') +
+        '<span class="sr-k w2" data-f data-id="k:space" data-key=" ">' + T.srSpace + '</span>' +
+        '<span class="sr-k w2" data-f data-id="k:del" data-key="del">' + Icon.x('backspace') + ' ' + T.srDel + '</span>' +
+        '<span class="sr-k w2" data-f data-id="k:clear" data-key="clear">' + T.srClear + '</span>';
+      screenEl.innerHTML = '<div class="home search"><div class="sr-left" data-zone><div class="sr-field" id="sr-field">' + fieldHtml() + '</div><div class="sr-kb">' + keys + '</div>' +
+        '<div class="sr-hint">' + esc(T.srHint) + '</div></div><div class="sr-res" id="sr-res" data-zone>' + resultsHtml() + '</div>' + topbarHtml('search') + '</div>';
+      bindTopbar('search');
+      screenEl.firstChild.onclick = function (ev) {
+        var el = ev.target.closest && ev.target.closest('[data-key], [data-title], [data-rec], [data-recent]'); if (!el) return;
+        if (el.hasAttribute('data-key')) { type(el.getAttribute('data-key')); return; }
+        if (el.hasAttribute('data-recent')) { params.q = HH.search.clean(el.getAttribute('data-recent')); changed(); Nav.focus(screenEl.querySelector('[data-id="k:' + (params.q.slice(-1).toLowerCase() || 'a') + '"]') || screenEl.querySelector('.sr-k')); return; }
+        if (HH.search.norm(q())) Find.remember(pid, q());
+        Nav.remember('search');
+        if (el.hasAttribute('data-title')) go('detail', { key: el.dataset.title });
+        else go('rec', HH.search.norm(q()) ? { id: el.dataset.rec, q: q().replace(/\s+$/, '') } : { id: el.dataset.rec });
+      };
+    }
+    /** Draws the results again, keeping the focus on the same card (or the first one of its row) when it was there. */
+    function showResults() {
+      var box = document.getElementById('sr-res'); if (!box || stack[stack.length - 1] !== here || Player.isOpen()) return;
+      var cur = Nav.current(), inside = cur && box.contains(cur), id = inside && cur.getAttribute('data-id');
+      box.innerHTML = resultsHtml();
+      if (inside) Nav.focus(box.querySelector('[data-id="' + id + '"]') || box.querySelector('[data-f]') || screenEl.querySelector('[data-id="k:a"]'), { noScroll: false });
+      askWhere();
+    }
+    /** The service of the first titles from TMDB, put on their cards as the answers come (three at a time). */
+    function askWhere() {
+      var g = gen, todo = Array.prototype.map.call(document.querySelectorAll('#sr-res [data-rec]'), function (el) { return el.getAttribute('data-rec'); })
+        .filter(function (id, i, a) { return a.indexOf(id) === i && Find.whereKnown(id) === undefined; }).slice(0, 12);
+      var i = 0;
+      function next() {
+        if (i >= todo.length || g !== gen || stack[stack.length - 1] !== here || Player.isOpen()) return Promise.resolve();
+        var id = todo[i++], c = Recs.find(pid, id); if (!c) return next();
+        return Find.where(c).then(function (w) {
+          if (g !== gen || !w) return;
+          Array.prototype.forEach.call(document.querySelectorAll('#sr-res [data-rec="' + id + '"] .art-box'), function (b) { if (!b.querySelector('.sr-prov')) b.insertAdjacentHTML('beforeend', provBadge(w)); });
+        }, function () {}).then(next);
+      }
+      next(); next(); next();
+    }
+    function changed() {
+      gen++; clearTimeout(timer);
+      var f = document.getElementById('sr-field'); if (f) f.innerHTML = fieldHtml();
+      showResults();
+      var text = q().replace(/\s+$/, ''), g = gen;
+      if (HH.search.norm(text) && !Find.cached(text)) timer = setTimeout(function () {
+        if (g !== gen || Player.isOpen()) return;
+        Find.net(text).then(function (res) { if (g !== gen) return; failed = Find.cached(text) ? null : { text: text, res: res }; showResults(); });
+      }, SR_WAIT_MS);
+    }
+    function type(k) {
+      var cur = q();
+      if (k === 'del') params.q = cur.slice(0, -1);
+      else if (k === 'clear') params.q = '';
+      else if (k === ' ') { if (cur && !/ $/.test(cur)) params.q = cur + ' '; }
+      else if (cur.length < HH.search.MAX_QUERY) params.q = cur + k;
+      if (params.q !== cur) changed();
+    }
+    searchKey = function (e) {
+      var c = e.keyCode;
+      if (c >= 48 && c <= 57) type(String(c - 48));
+      else if (c >= 96 && c <= 105) type(String(c - 96));
+      else if (c >= 65 && c <= 90 && !e.ctrlKey && !e.altKey && !e.metaKey) type(String.fromCharCode(c + 32));
+      else if (c === 32) type(' ');
+      else if (c === Nav.KEY.BACKSPACE && q()) type('del');
+      else return false;
+      return true;
+    };
+    draw();
+    var text0 = q().replace(/\s+$/, '');
+    if (HH.search.norm(text0) && !Find.cached(text0)) changed();   // came back after the answers were forgotten
+    else askWhere();
+    if (!HH.search.norm(text0) && !Find.trendingKnown()) Find.trending().then(function () { if (!HH.search.norm(q())) showResults(); });
   };
 
   SCREENS.correct = function (params) {
@@ -1479,7 +1620,7 @@
   Meta.onChange(artworkChanged);
 
   // ---------- keys ----------
-  Nav.on('key', function (e) { return Player.onKey(e); });
+  Nav.on('key', function (e) { return Player.onKey(e) || (!!searchKey && !Player.isOpen() && searchKey(e)); });
   Nav.on('back', function () { if (Player.isOpen() || (discPanel && discPanel())) return; if (!homeBack()) back(); });
 
   // ---------- boot ----------

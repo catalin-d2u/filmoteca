@@ -167,6 +167,14 @@ var tmdbServer = http.createServer(function (req, res) {
   if ((m = /^\/(movie|tv)\/top_rated$/.exec(p))) return send(200, { results: (m[1] === 'movie' ? MOVIES : SHOWS).slice(4, 12).map(function (x) { return result(x, en); }) });
   if (p === '/movie/now_playing') return send(200, { results: [577922, 137113].map(function (id) { return result(byId('movie', id), en); }) });
   if (p === '/movie/upcoming') return send(200, { results: UPCOMING.map(function (u) { return Object.assign(result(byId('movie', u[0]), en), { release_date: day(u[1]) }); }) });
+  // "Caută" (tools/dev/ios-js-check.js): titles whose words start with the text, the popular ones, the service of one
+  if (p === '/search/multi') {
+    var sq = ' ' + (q.get('query') || '').toLowerCase();
+    return send(200, { results: MOVIES.map(function (x) { return Object.assign(result(x, en), { media_type: 'movie' }); }).concat(SHOWS.map(function (x) { return Object.assign(result(x, en), { media_type: 'tv' }); }))
+      .filter(function (x) { return (' ' + (x.title || x.name).toLowerCase()).indexOf(sq) >= 0; }).concat([{ media_type: 'person', id: 9, name: q.get('query') }]) });
+  }
+  if (p === '/trending/all/week') return send(200, { results: [Object.assign(result(byId('movie', 157336), en), { media_type: 'movie' }), Object.assign(result(byId('tv', 1396), en), { media_type: 'tv' })] });
+  if ((m = /^\/(movie|tv)\/(\d+)\/watch\/providers$/.exec(p))) return send(200, { id: +m[2], results: +m[2] === 60059 ? { RO: { flatrate: [{ provider_id: 8, provider_name: 'Netflix', display_priority: 1 }] } } : {} });
   if (/^\/search\//.test(p)) return send(200, { results: [] });
   send(404, { status_code: 34 });
 });

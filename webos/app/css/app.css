@@ -545,3 +545,41 @@ body.pointer [data-f] { cursor: pointer; }
 .st-binge .dz { margin-top: 34px; font-size: 24px; color: var(--muted); }
 .st-binge .dz b { display: inline; font-size: 24px; color: var(--accent); margin: 0; }
 .st-nr1 .ph, .card.stl.img .ph, .t5 .po .ph { color: transparent; }   /* the name is written next to it already */
+
+/* ---------- "Caută" (2026-12-13, variant B): the magnifier next to the profile, letters on the left, results on the right ---------- */
+.tb-btn.on { color: #fff; }
+.home.search .topbar { background: var(--bg); }
+.sr-left { position: absolute; left: 96px; top: 140px; width: 600px; }
+.sr-field { display: flex; align-items: center; gap: 16px; height: 84px; padding: 0 26px; border-radius: 16px; background: var(--card); border: 3px solid #2a3142; font-size: 40px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+.sr-field .ico { font-size: 36px; color: var(--muted); flex: none; }
+.sr-q { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.sr-ph { color: #6c7488; font-weight: 400; }
+.sr-cur { display: inline-block; flex: none; width: 3px; height: 44px; margin-left: -12px; background: var(--accent); animation: sr-blink 1.1s steps(1) infinite; }
+@keyframes sr-blink { 50% { opacity: 0; } }
+.sr-kb { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-top: 26px; }
+.sr-k { display: flex; align-items: center; justify-content: center; gap: 8px; height: 78px; border-radius: 12px; background: rgba(255,255,255,.08); font-size: 34px; font-weight: 600; border: 3px solid transparent; }
+.sr-k.w2 { grid-column: span 2; font-size: 24px; }
+.sr-k .ico { font-size: 28px; }
+.sr-k.focus { background: #fff; color: #0b0d12; }
+.sr-hint { margin-top: 26px; font-size: 22px; color: #7c869a; line-height: 1.45; }
+.sr-res { position: absolute; left: 760px; right: 0; top: 124px; bottom: 0; overflow: hidden; }
+.sr-sec { margin-bottom: 6px; }
+.sr-h { font-size: 32px; font-weight: 700; margin: 8px 0 0 20px; }
+.sr-h small { font-size: 21px; color: #7c869a; font-weight: 400; margin-left: 14px; }
+.sr-row { overflow: hidden; }
+.sr-row .row-track { gap: 22px; padding: 16px 20px 14px; }
+.sr-row .card { width: 190px; }
+.sr-row .card .art-box { height: 285px; }
+.sr-row .card .cap { font-size: 20px; color: var(--fg); font-weight: 700; }
+.sr-empty { margin: 14px 20px 30px; font-size: 25px; color: var(--muted); max-width: 1000px; line-height: 1.45; }
+.sr-chips { display: flex; flex-wrap: wrap; gap: 14px; margin: 16px 20px 26px; }
+.sr-chips .ico { font-size: 22px; }
+.sr-stick { position: absolute; left: 8px; top: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; background: var(--ok); color: #06140c; font-size: 17px; font-weight: 800; border-radius: 7px; padding: 2px 9px; }
+.sr-stick .ico { font-size: 16px; }
+.sr-prov { position: absolute; left: 8px; bottom: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 7px; max-width: calc(100% - 16px); background: rgba(0,0,0,.8); font-size: 16px; font-weight: 700; border-radius: 7px; padding: 3px 9px; white-space: nowrap; overflow: hidden; }
+.sr-prov i { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+.sr-row .card .inlist { top: 10px; bottom: auto; left: auto; right: 10px; }
+/* with the magnifier there are two buttons next to the profile: they are only their icons, so a little narrower */
+.home .topbar .tb-right { gap: 10px; }
+.home .topbar .tb-btn { padding: 9px 13px; }
+.home .topbar .tb-btn.focus .lbl { margin-right: 5px; }

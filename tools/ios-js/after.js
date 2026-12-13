@@ -34,7 +34,7 @@ var IOS = (function () {
   function fromText(f) {
     if (!f) return '';
     if (typeof f === 'string') return f;
-    return f.t === 'because' ? T().becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T().likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T().fromDiscover.replace('{name}', f.name) : '';
+    return f.t === 'because' ? T().becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T().likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T().fromDiscover.replace('{name}', f.name) : f.t === 'search' ? T().fromSearch.replace('{name}', f.name) : '';
   }
   function whenAdded(at) {
     var d = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
@@ -146,6 +146,21 @@ var IOS = (function () {
     return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || empty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: D.MAX_PAGES };
   }
 
+  // ---------- "Caută" (as webos/app/js/ui.js SCREENS.search writes it) ----------
+  function kindText(kind, year) { return (kind === 'anime' ? T().srAnime : kind === 'movie' ? T().srFilm : T().srSeries) + (year ? ' · ' + year : ''); }
+  function provOf(w) { if (!w) return null; var p = w.key && D.provider(w.key); return { name: w.name, color: p ? p.color : '#9aa3b5' }; }
+  function searchDress(pid, c, stick) {
+    var o = dress(pid, c, stick, false), w = Find.whereKnown(c.id);
+    o.ui.sub = kindText(c.kind, c.year); if (w) o.ui.prov = provOf(w);
+    return o;
+  }
+  function searchNote(p) { p = p || {}; return p.badKey ? T().srBadKey : p.noKey ? T().srNoKey : p.keyUnread ? T().srKeyUnread : p.offline ? T().srOffline : null; }
+  function netPage(pid, q, r) {
+    var stick = Recs.stickCheck(), text = String(q || '').replace(/\s+$/, '');
+    return { items: r.items.filter(function (c) { return !stick(c); }).map(function (c) { return searchDress(pid, c, stick); }),
+      note: searchNote(r.problems), empty: T().srNothing.replace('{q}', text) };
+  }
+
   // ---------- "Statisticile tale" texts (as webos/app/js/ui.js statsRow and statsPanel write them) ----------
   var SD = HH.stats.duration;
   function countText(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
@@ -223,7 +238,7 @@ var IOS = (function () {
     inList: function (pid, id) { return Recs.inList(pid, id); },
     find: function (pid, id) { return Recs.find(pid, id); },
     /** from: where an add from this page counts as made ({t: 'because'|'like'|'disc', name}). */
-    fromFor: function (c, parent, via) { return via ? { t: 'disc', name: via } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
+    fromFor: function (c, parent, via, q) { return via ? { t: 'disc', name: via } : q ? { t: 'search', name: q } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
     /** "Mai multe": the details with every text the page shows; similar titles without the ones left out for the profile. */
     details: function (pid, c) {
       return Recs.details(c).then(function (d) {
@@ -258,6 +273,21 @@ var IOS = (function () {
     setGenre: function (k) { Disc.setGenre(k || null); return Disc.genre(); },
     /** "Toate pe X": films and/or series (all|movie|tv), the order (pop|new|top|az); null keeps one. */
     setAll: function (type, sort) { Disc.setAll(type, sort); return Disc.all(); },
-    dayMonth: function (iso, long) { return D.dayMonth(iso, L(), !!long); }
+    dayMonth: function (iso, long) { return D.dayMonth(iso, L(), !!long); },
+    // Caută: the stick's titles at once (their keys, best first), TMDB's a moment later (searchNet), kept answers
+    // without asking (searchCached: null when not asked yet), the service of one title, the popular ones, the last searches
+    searchStick: function (q) {
+      return Find.stick(q, 40).map(function (x) {
+        var t = x.t, m = Meta.get(t.key), kind = t.kind === 'show' && m && m.isAnime ? 'anime' : t.kind;   // core/src/meta.js displayKind
+        return { key: t.key, sub: kindText(kind, (m && m.year) || t.year) };
+      });
+    },
+    searchCached: function (pid, q) { var r = Find.cached(q); return r ? netPage(pid, q, r) : null; },
+    searchNet: function (pid, q) { return Find.net(q).then(function (r) { return netPage(pid, q, r); }); },
+    searchWhere: function (pid, id) { var c = Recs.find(pid, id); return c ? Find.where(c).then(provOf, function () { return null; }) : null; },
+    searchPopular: function (pid) { return Find.trending().then(function (items) { var stick = Recs.stickCheck(); return items.filter(function (c) { return !stick(c); }).map(function (c) { return searchDress(pid, c, stick); }); }); },
+    searchRecent: function (pid) { return Find.recent(pid); },
+    searchRemember: function (pid, q) { return Find.remember(pid, q); },
+    searchTexts: function () { return { type: T().srType, recent: T().srRecent, popular: T().srPopular, onStick: T().srOnStick, notOnStick: T().srNotOnStick, looking: T().srLooking, cancel: T().cancel || '' }; }
   };
 })();

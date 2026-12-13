@@ -103,6 +103,7 @@ struct TabHeader: View {
                 HStack {
                     BrandPill()
                     Spacer()
+                    SearchButton()
                     Menu {
                         Button { model.profile = nil } label: { Label(L("Schimbă profilul", "Switch profile"), systemImage: "person.2") }
                     } label: {
@@ -301,6 +302,8 @@ struct RecDetailView: View {
     let c: Sugg
     var parent: String? = nil
     var via: String? = nil
+    /// Opened from "Caută": an add counts as found by this text.
+    var query: String? = nil
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var recs: RecsModel
     @Environment(\.horizontalSizeClass) var hsc
@@ -325,7 +328,7 @@ struct RecDetailView: View {
                         NavigationLink { TitleDetailView(title: t) } label: { Label(recs.t("openOnStick"), systemImage: "play.fill").frame(maxWidth: .infinity) }
                             .buttonStyle(PrimaryButtonStyle(fullWidth: true))
                     } else {
-                        Button { Task { inList = await recs.toggleList(c, model, parent: parent, via: via) } } label: {
+                        Button { Task { inList = await recs.toggleList(c, model, parent: parent, via: via, query: query) } } label: {
                             Label(inList ? recs.t("removeFromList") : recs.t("addToList"), systemImage: inList ? "checkmark" : "plus").frame(maxWidth: .infinity)
                         }.buttonStyle(PrimaryButtonStyle(fullWidth: true))
                     }

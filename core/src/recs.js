@@ -367,7 +367,7 @@
   var ANILIST_TRAILER = 'query($id:Int){Media(id:$id,type:ANIME){id trailer{id site}}}';
   /** TMDB paths the TV service may ask for (anything else is refused). */
   function tmdbPathOk(path) {
-    return /^\/(search\/(movie|tv)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/(recommendations|videos))?|discover\/(movie|tv)|trending\/(movie|tv)\/week|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers\/(movie|tv))$/.test(String(path || ''));
+    return /^\/(search\/(movie|tv|multi)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/(recommendations|videos|watch\/providers))?|discover\/(movie|tv)|trending\/(all|movie|tv)\/week|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers\/(movie|tv))$/.test(String(path || ''));
   }
   /** A title's text in another language, from a details answer with "translations" appended: {name, overview}. */
   function translationOf(d, lang) {

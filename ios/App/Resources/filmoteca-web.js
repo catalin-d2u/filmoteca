@@ -1,4 +1,4 @@
-/* made by tools/make-ios-js.js from tools/ios-js/prelude.js, core/src/sha256.js, core/src/store.js, core/src/recs.js, core/src/discover.js, core/src/stats.js, webos/app/js/i18n.js, webos/app/js/recs.js, webos/app/js/discover.js, webos/app/js/stats.js, tools/ios-js/after.js: do not edit here */
+/* made by tools/make-ios-js.js from tools/ios-js/prelude.js, core/src/sha256.js, core/src/store.js, core/src/recs.js, core/src/discover.js, core/src/stats.js, core/src/search.js, webos/app/js/i18n.js, webos/app/js/recs.js, webos/app/js/discover.js, webos/app/js/stats.js, webos/app/js/search.js, tools/ios-js/after.js: do not edit here */
 
 // ===== tools/ios-js/prelude.js
 /* The iOS app runs the TV's own "Pentru tine", "Lista mea" and "Descoperă" code (core/src recs.js and discover.js, and
@@ -743,7 +743,7 @@ function __run(id, fn, argsJson) {
   var ANILIST_TRAILER = 'query($id:Int){Media(id:$id,type:ANIME){id trailer{id site}}}';
   /** TMDB paths the TV service may ask for (anything else is refused). */
   function tmdbPathOk(path) {
-    return /^\/(search\/(movie|tv)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/(recommendations|videos))?|discover\/(movie|tv)|trending\/(movie|tv)\/week|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers\/(movie|tv))$/.test(String(path || ''));
+    return /^\/(search\/(movie|tv|multi)|find\/tt\d{7,10}|(movie|tv)\/\d{1,9}(\/(recommendations|videos|watch\/providers))?|discover\/(movie|tv)|trending\/(all|movie|tv)\/week|movie\/(now_playing|upcoming|top_rated)|tv\/top_rated|watch\/providers\/(movie|tv))$/.test(String(path || ''));
   }
   /** A title's text in another language, from a details answer with "translations" appended: {name, overview}. */
   function translationOf(d, lang) {
@@ -1483,10 +1483,98 @@ function __run(id, fn, argsJson) {
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.stats = api; }
 })(this);
 
+// ===== core/src/search.js
+/* "Caută" (2026-12-13, variant B: a magnifier at the top, next to the profile): one search over the titles on the stick
+ * and over TMDB (films and series, anime included), as the letters are typed.
+ *  - the stick answers at once and offline: its titles' names, and the names their pictures were found under;
+ *  - TMDB answers what is not on the stick (one /search/multi call per pause in typing), with the household's key;
+ *  - the last searches of a profile are kept on the device (never on the stick).
+ * Words match from their start, so "spy" finds "SPY x FAMILY" and "Bridge of Spies", accents and case do not count
+ * ("pădure" finds "Padure"), and letters typed without the spaces still find the title ("spyx" → "SPY x FAMILY"). */
+(function (g) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports;
+  var R = isNode ? require('./recs') : g.HH.recs;
+  var MAX_QUERY = 60, MAX_RECENT = 6, MAX_NET = 20;
+
+  /** Comparable form keeping the words apart: lower case, no accents, letters and digits only. */
+  function norm(s) {
+    var t = String(s == null ? '' : s).toLowerCase();
+    if (t.normalize) t = t.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    t = t.replace(/[şș]/g, 's').replace(/[ţț]/g, 't').replace(/&/g, ' and ').replace(/['’`]/g, '');
+    return t.replace(/[^a-z0-9]+/g, ' ').replace(/^\s+|\s+$/g, '');
+  }
+  /** The text typed, as it is searched for ('' when there is nothing to search). */
+  function clean(q) { return String(q == null ? '' : q).replace(/\s+/g, ' ').replace(/^\s+/, '').slice(0, MAX_QUERY); }
+
+  /** How well a name matches (lower is better), or -1: 0 the whole name, 1 its start, 2 the start of a later word,
+   *  3 the letters without their spaces, from the start of a word (3 letters or more). */
+  function score(name, q) {
+    var n = norm(name); if (!n || !q) return -1;
+    if (n === q) return 0;
+    if (n.indexOf(q) === 0) return 1;
+    if ((' ' + n).indexOf(' ' + q) >= 0) return 2;
+    // typed without the spaces: from the start of a word on ("spyx", "xfamily"), never from the middle of one
+    var cq = q.replace(/ /g, ''), words = n.split(' ');
+    if (cq.length < 3) return -1;
+    for (var i = 0; i < words.length; i++) if (words.slice(i).join('').indexOf(cq) === 0) return 3;
+    return -1;
+  }
+  /** The titles on the stick matching the text, best first: [{t (the library title), score}]. metaOf(key): what was
+   *  found about a title (its name there may differ from the folder's). */
+  function stick(lib, metaOf, query, max) {
+    var q = norm(clean(query)); if (!q) return [];
+    var out = [];
+    Object.keys((lib && lib.titles) || {}).forEach(function (k) {
+      var t = lib.titles[k], m = metaOf ? metaOf(t.key) : null, best = -1;
+      [t.title, m && m.name, m && m.original].forEach(function (n) { var s = score(n, q); if (s >= 0 && (best < 0 || s < best)) best = s; });
+      if (best >= 0) out.push({ t: t, score: best });
+    });
+    out.sort(function (a, b) { return a.score - b.score || (norm(a.t.title) < norm(b.t.title) ? -1 : norm(a.t.title) > norm(b.t.title) ? 1 : 0); });
+    return out.slice(0, max || 40);
+  }
+
+  /** The TMDB call for the text (titles in English, like everywhere else in the app), or null. */
+  function request(query) {
+    var q = clean(query).replace(/\s+$/, '');
+    if (!norm(q)) return null;
+    return { path: '/search/multi', query: { query: q, language: 'en-US', include_adult: 'false', page: 1 } };
+  }
+  /** TMDB's answer as suggestions, in its order: films and series only (no people), without the ones on the stick
+   *  (onStick(c) → truthy; they are shown from the stick) and without the nameless or unknown ones with no picture. */
+  function fromTmdb(answer, onStick, max) {
+    var seen = {}, out = [];
+    ((answer && answer.results) || []).forEach(function (r) {
+      if (!r || (r.media_type !== 'movie' && r.media_type !== 'tv')) return;
+      var c = R.fromTmdb(r, r.media_type);
+      if (!c || seen[c.id] || (!c.poster && !(c.votes >= 20)) || (onStick && onStick(c))) return;
+      seen[c.id] = 1; out.push(c);
+    });
+    return out.slice(0, max || MAX_NET);
+  }
+
+  /** The last searches with this one first (one per text, accents and case aside). */
+  function remember(list, query) {
+    var q = clean(query).replace(/\s+$/, ''), k = norm(q);
+    var rest = (Array.isArray(list) ? list : []).filter(function (x) { return typeof x === 'string' && norm(x) && norm(x) !== k; });
+    return (k ? [q] : []).concat(rest).slice(0, MAX_RECENT);
+  }
+
+  var api = { norm: norm, clean: clean, score: score, stick: stick, request: request, fromTmdb: fromTmdb, remember: remember, MAX_RECENT: MAX_RECENT, MAX_QUERY: MAX_QUERY };
+  if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.search = api; }
+})(this);
+
 // ===== webos/app/js/i18n.js
 /* UI strings in Romanian (the default) and English. The language is chosen per device in Settings (hh.settings.lang)
  * and applies after the app restarts. Subtitles keep their own language choice. */
 var RO = {
+  srTitle: 'Caută', srType: 'Scrie un titlu…', srSpace: 'Spațiu', srDel: 'Șterge', srClear: 'Golește',
+  srHint: 'Rezultatele apar pe măsură ce scrii: întâi ce e pe stick, apoi ce găsește TMDB. Merg și cifrele de pe telecomandă.',
+  srRecent: 'Căutate recent', srPopular: 'Populare săptămâna asta', srOnStick: 'Pe stick', srOnStickHint: 'OK deschide', srNotOnStick: 'Nu e pe stick',
+  srNotOnStickHint: 'de pe TMDB · OK: detalii, unde îl vezi, Lista mea', srNothingStick: 'Nimic pe stick cu „{q}”.', srNothing: 'Nimic găsit cu „{q}”.',
+  srLooking: 'Caut pe TMDB…', srNoKey: 'Pentru ce nu e pe stick e nevoie de cheia TMDB (tmdb-key.txt în HouseholdPlayer).', srOffline: 'Nu am putut ajunge la TMDB: vezi doar ce e pe stick.',
+  srBadKey: 'TMDB nu a acceptat cheia din tmdb-key.txt: vezi doar ce e pe stick.', srKeyUnread: 'Stick-ul nu a răspuns când am citit cheia TMDB: vezi doar ce e pe stick.',
+  srFilm: 'Film', srSeries: 'Serial', srAnime: 'Anime', fromSearch: 'Căutare · {name}', srCount1: '1 titlu', srCountN: '{n} titluri',
   statsRow: 'Statisticile tale', statsHint: 'OK deschide tot panoul', statsTitle: 'Statisticile lui {name}', statsAll: 'Tot timpul', statsNr1: 'Nr. 1 în {month}', statsNr1All: 'Nr. 1 din toate timpurile',
   statsWatched: 'timp văzut', statsEps: 'episoade', statsEp1: 'episod', statsMovies: 'filme', statsMovie1: 'film', statsSeasons: 'sezoane terminate', statsSeason1: 'sezon terminat',
   statsTop: 'Top 5', statsGenre: 'Gen preferat', statsHour: 'Ora preferată', statsBinge: 'Maraton', statsBingeDay: 'într-o zi: {day}', statsWeekday: 'Ziua preferată: ',
@@ -1580,6 +1668,13 @@ var RO = {
 };
 
 var EN = {
+  srTitle: 'Search', srType: 'Type a title…', srSpace: 'Space', srDel: 'Delete', srClear: 'Clear',
+  srHint: 'Results show as you type: first what is on the stick, then what TMDB finds. The number keys on the remote work too.',
+  srRecent: 'Recent searches', srPopular: 'Popular this week', srOnStick: 'On the stick', srOnStickHint: 'OK opens', srNotOnStick: 'Not on the stick',
+  srNotOnStickHint: 'from TMDB · OK: details, where to watch, My list', srNothingStick: 'Nothing on the stick for “{q}”.', srNothing: 'Nothing found for “{q}”.',
+  srLooking: 'Searching TMDB…', srNoKey: 'Titles not on the stick need the TMDB key (tmdb-key.txt in HouseholdPlayer).', srOffline: 'TMDB could not be reached: only what is on the stick.',
+  srBadKey: 'TMDB did not accept the key in tmdb-key.txt: only what is on the stick.', srKeyUnread: 'The stick did not answer when the TMDB key was read: only what is on the stick.',
+  srFilm: 'Film', srSeries: 'Series', srAnime: 'Anime', fromSearch: 'Search · {name}', srCount1: '1 title', srCountN: '{n} titles',
   statsRow: 'Your stats', statsHint: 'OK opens the full panel', statsTitle: '{name}\'s stats', statsAll: 'All time', statsNr1: 'No. 1 in {month}', statsNr1All: 'No. 1 of all time',
   statsWatched: 'watched', statsEps: 'episodes', statsEp1: 'episode', statsMovies: 'films', statsMovie1: 'film', statsSeasons: 'seasons finished', statsSeason1: 'season finished',
   statsTop: 'Top 5', statsGenre: 'Favourite genre', statsHour: 'Favourite time', statsBinge: 'Binge', statsBingeDay: 'in one day: {day}', statsWeekday: 'Favourite day: ',
@@ -2329,6 +2424,87 @@ document.documentElement.lang = window.LANG;
     playedMs: playedMs, doneId: doneId, pending: function () { return L() ? L().pending() : 0; } };
 })();
 
+// ===== webos/app/js/search.js
+/* "Caută" (variant B, 2026-12-13): what TMDB has for the text typed, where a title can be watched, the popular titles
+ * shown before anything is typed, and the profile's last searches. The rules are in core/src/search.js; the page is
+ * SCREENS.search in ui.js (the iPhone runs this file too, through tools/ios-js/after.js).
+ * Answers are kept for the app's session (10 minutes for a text), so typing a letter and deleting it asks nothing. */
+(function () {
+  'use strict';
+  var F = HH.search, NET_TTL = 10 * 60e3, MAX_KEEP = 60;
+  var answers = {}, order = [], whereOf = {}, whereVal = {}, popular = null;
+  function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
+  /** {noKey, badKey, keyUnread, offline} from a failed TMDB call. */
+  function problemOf(e) {
+    var c = e && e.code;
+    return c === 'HH_TMDB_KEY' ? { badKey: true } : c === 'HH_NO_KEY' ? { noKey: true } : c === 'HH_KEY_UNREAD' ? { keyUnread: true } : { offline: true };
+  }
+  function keep(k, v) {
+    if (!answers[k]) order.push(k);
+    answers[k] = v;
+    while (order.length > MAX_KEEP) delete answers[order.shift()];
+  }
+  /** What TMDB has for the text and is not on the stick, kept a while: {items, problems} or null (not asked yet). */
+  function cached(query) {
+    var k = F.norm(query), a = answers[k];
+    if (!a || Date.now() - a.at > NET_TTL) return null;
+    var stick = Recs.stickCheck();
+    return { items: a.items.filter(function (c) { return !stick(c); }), problems: a.problems };
+  }
+  /** Asks TMDB (or answers what was kept): Promise {items, problems}. Never rejects. */
+  function net(query) {
+    var r = F.request(query); if (!r) return Promise.resolve({ items: [], problems: {} });
+    var have = cached(query); if (have) return Promise.resolve(have);
+    var k = F.norm(query);
+    return Recs.tmdbGet(r.path, r.query).then(function (data) {
+      var items = F.fromTmdb(data, null);
+      items.forEach(function (c) { Recs.know(c); });   // its page ("Mai multe") finds it
+      keep(k, { at: Date.now(), items: items, problems: {} });
+      return cached(query);
+    }, function (e) {
+      var p = problemOf(e);
+      if (!p.offline) keep(k, { at: Date.now(), items: [], problems: p });   // a key problem: not asked again for every letter
+      log('warn', 'search: ' + e.message);
+      return { items: [], problems: p };
+    });
+  }
+  /** Where a title from TMDB is watched with a subscription in Romania (the first service), asked once per session:
+   *  Promise {name, key} or null. */
+  function where(c) {
+    if (!c || c.src !== 'tmdb' || !c.tmdbId) return Promise.resolve(null);
+    if (whereOf[c.id]) return whereOf[c.id];
+    var p = Recs.tmdbGet('/' + c.type + '/' + c.tmdbId + '/watch/providers', {}).then(function (wp) {
+      var w = HH.discover.where(wp, window.Disc ? Disc.providerIds() : null), s = w && w.sub[0];
+      return (whereVal[c.id] = s ? { name: s.name, key: s.key || null, region: s.region || null } : null);
+    }, function (e) { delete whereOf[c.id]; throw e; });
+    whereOf[c.id] = p;
+    return p;
+  }
+  /** "Populare săptămâna asta" before anything is typed (TMDB's trending films and series, not on the stick). */
+  function trending() {
+    if (popular && Date.now() - popular.at < 6 * 3600e3) return Promise.resolve(popular.items);
+    return Recs.tmdbGet('/trending/all/week', { language: 'en-US' }).then(function (data) {
+      var items = F.fromTmdb(data, Recs.stickCheck(), 14);
+      items.forEach(function (c) { Recs.know(c); });
+      popular = { at: Date.now(), items: items };
+      return items;
+    }, function (e) { log('warn', 'search, popular: ' + e.message); return popular ? popular.items : []; });
+  }
+  function recentKey(pid) { return 'hh.search.recent.' + pid; }
+
+  window.Find = {
+    stick: function (query, max) { return F.stick(Data.lib(), function (k) { return Meta.get(k); }, query, max); },
+    cached: cached, net: net, where: where, trending: trending,
+    /** The popular titles when they were asked already (null: not yet), without the ones put on the stick since. */
+    trendingKnown: function () { if (!popular) return null; var st = Recs.stickCheck(); return popular.items.filter(function (c) { return !st(c); }); },
+    /** The answer of where() when it came already (undefined: not yet). */
+    whereKnown: function (id) { return whereVal[id]; },
+    recent: function (pid) { var l = Data.lsGet(recentKey(pid), []); return Array.isArray(l) ? l.filter(function (x) { return typeof x === 'string'; }) : []; },
+    remember: function (pid, query) { var l = F.remember(window.Find.recent(pid), query); Data.lsSet(recentKey(pid), l); return l; },
+    forget: function (pid) { Data.lsSet(recentKey(pid), []); }
+  };
+})();
+
 // ===== tools/ios-js/after.js
 /* What the iOS screens (SwiftUI) ask of the TV's code: one call per screen action, plain data back. The texts are
  * made here from the TV's own strings and rules (webos/app/js/ui.js recMeta, whyChips, srcLine, subText, whereBox), as
@@ -2366,7 +2542,7 @@ var IOS = (function () {
   function fromText(f) {
     if (!f) return '';
     if (typeof f === 'string') return f;
-    return f.t === 'because' ? T().becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T().likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T().fromDiscover.replace('{name}', f.name) : '';
+    return f.t === 'because' ? T().becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T().likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T().fromDiscover.replace('{name}', f.name) : f.t === 'search' ? T().fromSearch.replace('{name}', f.name) : '';
   }
   function whenAdded(at) {
     var d = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
@@ -2478,6 +2654,21 @@ var IOS = (function () {
     return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || empty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: D.MAX_PAGES };
   }
 
+  // ---------- "Caută" (as webos/app/js/ui.js SCREENS.search writes it) ----------
+  function kindText(kind, year) { return (kind === 'anime' ? T().srAnime : kind === 'movie' ? T().srFilm : T().srSeries) + (year ? ' · ' + year : ''); }
+  function provOf(w) { if (!w) return null; var p = w.key && D.provider(w.key); return { name: w.name, color: p ? p.color : '#9aa3b5' }; }
+  function searchDress(pid, c, stick) {
+    var o = dress(pid, c, stick, false), w = Find.whereKnown(c.id);
+    o.ui.sub = kindText(c.kind, c.year); if (w) o.ui.prov = provOf(w);
+    return o;
+  }
+  function searchNote(p) { p = p || {}; return p.badKey ? T().srBadKey : p.noKey ? T().srNoKey : p.keyUnread ? T().srKeyUnread : p.offline ? T().srOffline : null; }
+  function netPage(pid, q, r) {
+    var stick = Recs.stickCheck(), text = String(q || '').replace(/\s+$/, '');
+    return { items: r.items.filter(function (c) { return !stick(c); }).map(function (c) { return searchDress(pid, c, stick); }),
+      note: searchNote(r.problems), empty: T().srNothing.replace('{q}', text) };
+  }
+
   // ---------- "Statisticile tale" texts (as webos/app/js/ui.js statsRow and statsPanel write them) ----------
   var SD = HH.stats.duration;
   function countText(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
@@ -2555,7 +2746,7 @@ var IOS = (function () {
     inList: function (pid, id) { return Recs.inList(pid, id); },
     find: function (pid, id) { return Recs.find(pid, id); },
     /** from: where an add from this page counts as made ({t: 'because'|'like'|'disc', name}). */
-    fromFor: function (c, parent, via) { return via ? { t: 'disc', name: via } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
+    fromFor: function (c, parent, via, q) { return via ? { t: 'disc', name: via } : q ? { t: 'search', name: q } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
     /** "Mai multe": the details with every text the page shows; similar titles without the ones left out for the profile. */
     details: function (pid, c) {
       return Recs.details(c).then(function (d) {
@@ -2590,6 +2781,21 @@ var IOS = (function () {
     setGenre: function (k) { Disc.setGenre(k || null); return Disc.genre(); },
     /** "Toate pe X": films and/or series (all|movie|tv), the order (pop|new|top|az); null keeps one. */
     setAll: function (type, sort) { Disc.setAll(type, sort); return Disc.all(); },
-    dayMonth: function (iso, long) { return D.dayMonth(iso, L(), !!long); }
+    dayMonth: function (iso, long) { return D.dayMonth(iso, L(), !!long); },
+    // Caută: the stick's titles at once (their keys, best first), TMDB's a moment later (searchNet), kept answers
+    // without asking (searchCached: null when not asked yet), the service of one title, the popular ones, the last searches
+    searchStick: function (q) {
+      return Find.stick(q, 40).map(function (x) {
+        var t = x.t, m = Meta.get(t.key), kind = t.kind === 'show' && m && m.isAnime ? 'anime' : t.kind;   // core/src/meta.js displayKind
+        return { key: t.key, sub: kindText(kind, (m && m.year) || t.year) };
+      });
+    },
+    searchCached: function (pid, q) { var r = Find.cached(q); return r ? netPage(pid, q, r) : null; },
+    searchNet: function (pid, q) { return Find.net(q).then(function (r) { return netPage(pid, q, r); }); },
+    searchWhere: function (pid, id) { var c = Recs.find(pid, id); return c ? Find.where(c).then(provOf, function () { return null; }) : null; },
+    searchPopular: function (pid) { return Find.trending().then(function (items) { var stick = Recs.stickCheck(); return items.filter(function (c) { return !stick(c); }).map(function (c) { return searchDress(pid, c, stick); }); }); },
+    searchRecent: function (pid) { return Find.recent(pid); },
+    searchRemember: function (pid, q) { return Find.remember(pid, q); },
+    searchTexts: function () { return { type: T().srType, recent: T().srRecent, popular: T().srPopular, onStick: T().srOnStick, notOnStick: T().srNotOnStick, looking: T().srLooking, cancel: T().cancel || '' }; }
   };
 })();

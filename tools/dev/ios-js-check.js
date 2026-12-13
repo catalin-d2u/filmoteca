@@ -163,6 +163,24 @@ function call(fn) {
   check(!!sp && (sp.panels.month.empty ? /Nimic văzut în/.test(sp.panels.month.empty) : sp.panels.month.nums.length === 4), 'stats: last month\'s panel (' + (sp && (sp.panels.month.empty || sp.panels.month.nums[0].value)) + ')');
   var cachedP = await call('statsCached', 'demo', progress);
   check(!!cachedP && cachedP.tiles[1].big === sp.tiles[1].big, 'stats: shown at once next time from what was read');
+  // "Caută": the stick at once, TMDB's titles not on the stick, kept answers, the service, the popular ones, the last searches
+  var ss = await call('searchStick', 'brea');
+  check(ss.length === 1 && ss[0].key === 'show:breaking-bad' && ss[0].sub === 'Serial · 2008', 'search: the stick answers ' + JSON.stringify(ss));
+  check((await call('searchCached', 'demo', 'better')) === null, 'search: nothing kept before TMDB was asked');
+  var sn = await call('searchNet', 'demo', 'better');
+  check(sn.items.length === 1 && sn.items[0].name === 'Better Call Saul' && sn.items[0].ui.sub === 'Serial · 2015' && !sn.note, 'search: TMDB, no people: ' + sn.items.map(function (c) { return c.name + ' / ' + c.ui.sub; }).join(', '));
+  var sb = await call('searchNet', 'demo', 'breaking');
+  check(sb.items.length === 0 && /Nimic găsit cu „breaking”/.test(sb.empty), 'search: a title on the stick is not listed as missing (' + sb.empty + ')');
+  var sw = await call('searchWhere', 'demo', sn.items[0].id);
+  check(sw && sw.name === 'Netflix' && /^#/.test(sw.color), 'search: the service in Romania ' + JSON.stringify(sw));
+  var sc = await call('searchCached', 'demo', 'better ');
+  check(sc && sc.items[0].ui.prov && sc.items[0].ui.prov.name === 'Netflix', 'search: kept, with the service, for the same text');
+  var from = await call('fromFor', sn.items[0], null, null, 'better');
+  check(from && from.t === 'search' && from.name === 'better', 'search: an add counts as found by the text');
+  var pop = await call('searchPopular', 'demo');
+  check(pop.length === 1 && pop[0].name === 'Interstellar', 'search: popular titles, without the ones on the stick (' + pop.map(function (c) { return c.name; }).join(', ') + ')');
+  await call('searchRemember', 'demo', 'better'); var rc = await call('searchRemember', 'demo', 'Breaking ');
+  check(JSON.stringify(await call('searchRecent', 'demo')) === JSON.stringify(rc) && rc.join('|') === 'Breaking|better', 'search: the last searches ' + JSON.stringify(rc));
   check(!logs.some(function (l) { return /TypeError|ReferenceError/.test(l); }), 'no script errors in the log' + (logs.length ? ' (' + logs.length + ' lines)' : ''));
   fx.tmdbServer.close(); fx.aniServer.close();
   console.log(failed ? failed + ' of ' + step + ' checks failed' : 'all ' + step + ' checks passed');
