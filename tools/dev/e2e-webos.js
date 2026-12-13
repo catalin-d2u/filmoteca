@@ -43,6 +43,14 @@ function hms(t) { return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60]
 function listen(s) { return new Promise(function (r) { if (s.listening) r(); else s.on('listening', r); }); }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 var results = [];
+async function installFaults(page) {   // again after each app reload
+  await page.evaluate(function () { var orig = Luna.svc; window.__hhFail = {}; window.__hhFailed = {};
+      Luna.svc = function (m, p, t) {
+        var pat = window.__hhFailPath && window.__hhFailPath[m];
+        if (window.__hhFail[m] > 0 && (!pat || (p && new RegExp(pat).test(p.path || p.url || '')))) { window.__hhFail[m]--; window.__hhFailed[m] = (window.__hhFailed[m] || 0) + 1; return Promise.reject(new Error('the router did not answer for 20 s')); }
+        return orig(m, p, t);
+      }; });
+}
 function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: detail || '' }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' — ' + detail : '')); }
 
 (async function main() {
@@ -65,6 +73,8 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.fill('#dev-label', 'LG test (browser)');
     // the setup form has no port field (routers use 445); inject the test port before saving
     await page.evaluate(function (port) { var orig = Luna.svc; Luna.svc = function (m, p, t) { if (p && p.cfg) p.cfg.port = port; return orig(m, p, t); }; }, cfg.port);
+    // a router that answers slowly for a while: the next __hhFail[method] calls (matching __hhFailPath, if set) fail
+    await installFaults(page);
     await page.click('#b-test'); await page.waitForSelector('#sh-status .ok', { timeout: 15000 });
     step('setup: SMB share test through JS service', true, await page.textContent('#sh-status'));
     await page.click('#b-save');
@@ -150,16 +160,19 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.screenshot({ path: path.join(shots, '04-detail.png') });
     var item = await page.evaluate(function () { return document.querySelector('[data-ep]').dataset.ep; });
     // ---- iPad leg (simulated by this browser as device 1): play, seek to 1:42, pause ----
+    await page.evaluate(function () { window.__hhFail.shareRead = 2; window.__hhFailPath = { shareRead: '\\.srt$' }; });   // the subtitle file is not read the first two times
     await page.click('[data-ep]');
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
     await page.evaluate(function () { document.getElementById('video').currentTime = 102; });
     await page.waitForFunction(function () { var v = document.getElementById('video'); return Math.abs(v.currentTime - 102) < 1.5 && !v.seeking; }, null, { timeout: 10000 });
     await page.evaluate(function () { document.getElementById('video').pause(); });
     await page.waitForFunction(function () { return /Salvat/.test(document.getElementById('osd-sync').textContent); }, null, { timeout: 10000 });
-    var subs = await page.evaluate(function () { var t = document.querySelector('#video track'); return t ? { label: t.label, cues: t.track.cues ? t.track.cues.length : 0 } : null; });
+    await page.waitForFunction(function () { var t = document.querySelector('#video track'); return t && t.track.cues && t.track.cues.length; }, null, { timeout: 20000 }).catch(function () {});
+    var subs = await page.evaluate(function () { var t = document.querySelector('#video track'); return t ? { label: t.label, cues: t.track.cues ? t.track.cues.length : 0, failedReads: window.__hhFailed.shareRead || 0 } : null; });
+    await page.evaluate(function () { window.__hhFail = {}; window.__hhFailPath = null; });
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
     await page.screenshot({ path: path.join(shots, '05-player-paused-saved.png') });
-    step('subtitles: Romanian sidecar (Windows-1250) attached as WebVTT track', !!subs && subs.cues > 30, JSON.stringify(subs));
+    step('subtitles: Romanian sidecar (Windows-1250) attached as WebVTT track, even when the stick did not answer the first two reads', !!subs && subs.cues > 30 && subs.failedReads === 2, JSON.stringify(subs));
     var rec = await core.store.Store.prototype.get.call(new core.store.Store(require('../../webos/service/test/adapter')(H, cfg), 'HouseholdPlayer', new core.store.Hlc('checker')), core.progress.collectionFor(A.profileId), item);
     step('save on pause: record on the share at ~00:01:42', rec && Math.abs(rec.positionMs - 102000) < 1500 && rec.event === 'pause', rec && (rec.positionMs + ' ms, event ' + rec.event + ', device ' + rec.device));
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
@@ -474,10 +487,14 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     assert.ok(embKey, 'Incorporate show in library');
     await page.evaluate(function (k) { App.go('detail', { key: k }); }, embKey);
     await page.waitForSelector('[data-ep]');
+    await installFaults(page);
+    await page.evaluate(function () { window.__hhFailed = {}; window.__hhFail = { probeUrl: 2, mkvText: 2 }; });   // the track list and the first reads inside the file fail
     await page.click('[data-ep]');
     await page.waitForFunction(function () { var v = document.getElementById('video'); return !document.getElementById('player').classList.contains('hidden') && v.readyState >= 2; }, null, { timeout: 20000 });
     await page.evaluate(function () { var v = document.getElementById('video'); v.pause(); v.currentTime = 2.5; });
-    var roLine = await page.waitForFunction(function () { var o = document.getElementById('subs-overlay'); return /Rând doi/.test(o.textContent) && o.innerHTML; }, null, { timeout: 20000 }).then(function (h) { return h.jsonValue(); }, function () { return null; });
+    var roLine = await page.waitForFunction(function () { var o = document.getElementById('subs-overlay'); return /Rând doi/.test(o.textContent) && o.innerHTML; }, null, { timeout: 40000 }).then(function (h) { return h.jsonValue(); }, function () { return null; });
+    var embFailed = await page.evaluate(function () { var f = window.__hhFailed; window.__hhFail = {}; return (f.probeUrl || 0) + '+' + (f.mkvText || 0); });
+    step('subtitles inside the MKV: they still come when the track list and the first reads in the file did not answer', !!roLine && embFailed === '2+2', 'failed reads (track list + file): ' + embFailed);
     await page.screenshot({ path: path.join(shots, '13-embedded-subtitles.png') });
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
     await page.click('[data-act="tracks"]');
@@ -508,6 +525,15 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     step('subtitles inside the MKV: reading stays ~5 min ahead of the picture, goes on as it plays, and a far seek reads there first',
       w1.resumeAt >= 120000 && w1.resumeAt <= 200000 && w1.lines >= 9 && w1.lines <= 13 && w2.lines > w1.lines && !!farLine,
       'at ' + w1.t.toFixed(0) + ' s: ' + w1.lines + ' lines, waits until ' + (w1.resumeAt / 1000).toFixed(0) + ' s; at 200 s: ' + w2.lines + ' lines, waits until ' + (w2.resumeAt / 1000).toFixed(0) + ' s; at 841 s: "' + farLine + '"');
+    // the stick stops answering for a while: after 5 misses reading rests, and a seek starts it again at the new spot
+    await installFaults(page);
+    await page.evaluate(function () { window.__hhFail = { mkvText: 5 }; var v = document.getElementById('video'); v.pause(); v.currentTime = 601.5; });
+    await page.waitForFunction(function () { var e = Player.embedded(); return (window.__hhFailed.mkvText || 0) >= 5 && e && !e.running && e.resumeAt !== null; }, null, { timeout: 30000 });
+    var rest = await page.evaluate(function () { var e = Player.embedded(); return { resumeAt: e.resumeAt, shown: document.getElementById('subs-overlay').textContent }; });
+    await page.evaluate(function () { document.getElementById('video').currentTime = 631.5; });
+    var backLine = await page.waitForFunction(function () { var o = document.getElementById('subs-overlay'); return /Linia 22 la 631/.test(o.textContent) && o.textContent; }, null, { timeout: 20000 }).then(function (h) { return h.jsonValue(); }, function () { return null; });
+    step('subtitles inside the MKV: after 5 unanswered reads in a row reading rests quietly, and goes on at the next seek',
+      Math.abs(rest.resumeAt - 631500) < 1000 && !/Linia 21/.test(rest.shown) && !!backLine, 'rests until ' + (rest.resumeAt / 1000).toFixed(1) + ' s; after the seek: "' + backLine + '"');
     await page.evaluate(function () { window.__hhEmbedChunk = 0; });
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await page.waitForSelector('#player.hidden', { state: 'attached' });
@@ -637,6 +663,21 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var ro = await page.evaluate(function () { return { lang: document.documentElement.lang, title: document.querySelector('.who-title').textContent }; });
     step('language: English picked in Settings restarts the app in English ("Who\'s watching?", Settings), Romanian again after picking Română',
       en.lang === 'en' && en.title === "Who's watching?" && /Settings/.test(en.btns) && enSetup === 'Settings' && ro.lang === 'ro' && ro.title === 'Cine se uită?', JSON.stringify([en, enSetup, ro]));
+    // ---- 0.3.30: retries of a subtitle the stick does not answer stop once the episode is closed ----
+    await installFaults(page);
+    await page.evaluate(function (pid) { document.querySelector('[data-pid="' + pid + '"]').click(); }, A.profileId); await page.waitForSelector('#b-scan');
+    await page.evaluate(function (k) { App.go('detail', { key: k }); }, keyPath);
+    await page.waitForSelector('[data-ep="' + item + '"]');
+    await page.evaluate(function () { window.__hhFail.shareRead = 99; window.__hhFailPath = { shareRead: '\\.srt$' }; });
+    await page.click('[data-ep="' + item + '"]');
+    await page.waitForFunction(function () { return (window.__hhFailed.shareRead || 0) >= 2; }, null, { timeout: 20000 });
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await page.waitForSelector('#player.hidden', { state: 'attached' });
+    var leak0 = await page.evaluate(function () { return window.__hhFailed.shareRead; });
+    await sleep(12000);   // the next retry was due 5 s (then 10 s) after the last miss
+    var leak1 = await page.evaluate(function () { return window.__hhFailed.shareRead; });
+    await page.evaluate(function () { window.__hhFail = {}; window.__hhFailPath = null; });
+    step('subtitles: a subtitle the stick does not answer is no longer asked for after the episode is closed', leak1 === leak0 && leak0 >= 2, 'misses when closed ' + leak0 + ', 12 s later ' + leak1);
   } catch (e) { step('unexpected error', false, e.stack); try { console.log('video state:', JSON.stringify(await page.evaluate(function () { var v = document.getElementById('video'); return { src: v.currentSrc, rs: v.readyState, ns: v.networkState, err: v.error && v.error.code, t: v.currentTime, paused: v.paused, playerHidden: document.getElementById('player').className, log: Data.lsGet('hh.diag.log', []).slice(-5) }; }))); await page.screenshot({ path: path.join(shots, 'zz-failure.png') }); } catch (e2) {} }
   finally {
     await browser.close(); dlna.close(); dev.close();

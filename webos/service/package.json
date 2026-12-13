@@ -1,6 +1,6 @@
 {
   "name": "com.household.player.service",
-  "version": "0.3.29",
+  "version": "0.3.31",
   "description": "Household player JS service: SSDP discovery, DLNA SOAP, SMB2/FTP access to the HouseholdPlayer folder",
   "main": "index.js",
   "private": true,

@@ -195,20 +195,42 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     private func attachSidecars(_ e: Entry, adapter: AppShare, gen: Int) async {
         let pick = Subtitles.pickSidecar(e.file.subtitles, remembered: rememberedSub)
+        var missed: [Int] = []
         for (i, t) in e.file.subtitles.enumerated() where t.kind != "bitmap" {
-            let path = (t.dir.map { $0.isEmpty ? "" : $0 + "/" } ?? "") + t.name
-            let got = try? await adapter.read(path)
+            let got = try? await adapter.read(Self.sidecarPath(t))
             guard gen == generation, !closing else { return }
-            guard let raw = got else { continue }
-            let utf8 = Subtitles.utf8ForPlayer(raw, format: t.format, lang: t.lang)
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subs-\(e.id)", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let label = t.lang == nil && t.label.isEmpty ? L("Extern \(i + 1)", "External \(i + 1)") : Subtitles.label(t.lang, t.flags, t.format, english: AppLanguage.isEnglish)
-            let tmp = dir.appendingPathComponent("\(label.replacingOccurrences(of: "/", with: "-")).\(t.format)")
-            try? utf8.data.write(to: tmp)
-            sidecarFiles.append(tmp)
-            player.addPlaybackSlave(tmp, type: .subtitle, enforce: i == pick)
+            if let raw = got { addSidecar(e, i, t, raw, enforce: i == pick) } else { missed.append(i) }
         }
+        guard !missed.isEmpty else { return }
+        // The stick answered too slowly (weak Wi-Fi): playback starts without them, and the missing files are asked for
+        // again a few times (about 4 minutes of waiting in all) while the same episode is open.
+        Task { [weak self] in
+            var left = missed
+            for wait in [2, 5, 10, 20, 30, 30, 30, 30, 30, 30] as [UInt64] {
+                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+                guard let self, gen == self.generation, !self.closing else { return }
+                var still: [Int] = []
+                for i in left {
+                    let t = e.file.subtitles[i]
+                    let got = try? await adapter.read(Self.sidecarPath(t))
+                    guard gen == self.generation, !self.closing else { return }
+                    if let raw = got { self.addSidecar(e, i, t, raw, enforce: i == pick && !self.userPickedSub) } else { still.append(i) }
+                }
+                left = still
+                if left.isEmpty { return }
+            }
+        }
+    }
+    private static func sidecarPath(_ t: SubtitleTrack) -> String { (t.dir.map { $0.isEmpty ? "" : $0 + "/" } ?? "") + t.name }
+    private func addSidecar(_ e: Entry, _ i: Int, _ t: SubtitleTrack, _ raw: Data, enforce: Bool) {
+        let utf8 = Subtitles.utf8ForPlayer(raw, format: t.format, lang: t.lang)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subs-\(e.id)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let label = t.lang == nil && t.label.isEmpty ? L("Extern \(i + 1)", "External \(i + 1)") : Subtitles.label(t.lang, t.flags, t.format, english: AppLanguage.isEnglish)
+        let tmp = dir.appendingPathComponent("\(label.replacingOccurrences(of: "/", with: "-")).\(t.format)")
+        try? utf8.data.write(to: tmp)
+        sidecarFiles.append(tmp)
+        player.addPlaybackSlave(tmp, type: .subtitle, enforce: enforce)
     }
     // MARK: delegate
     nonisolated func mediaPlayerStateChanged(_ n: Notification) { Task { @MainActor in self.stateChanged() } }

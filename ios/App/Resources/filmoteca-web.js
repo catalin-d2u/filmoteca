@@ -235,6 +235,8 @@ function __run(id, fn, argsJson) {
     if (this.counter > 9999) { this.wall++; this.counter = 0; }
     return formatHlc(this.wall, this.counter, this.device);
   };
+  /** The clock's time now, on its own scale (never before anything it has seen), without advancing it. */
+  Hlc.prototype.peek = function () { return Math.max(this.now(), this.wall); };
   Hlc.prototype.observe = function (hlcStr) {
     var p = parseHlc(hlcStr); if (!p) return;
     if (p.wall > this.wall || (p.wall === this.wall && p.counter >= this.counter)) { this.wall = p.wall; this.counter = p.counter; }
