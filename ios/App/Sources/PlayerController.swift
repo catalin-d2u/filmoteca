@@ -51,7 +51,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published private(set) var applyingSize = false
     private var playerScale: Double
     private weak var videoView: UIView?
-    private var mediaURL: URL?, mediaOpts: [String] = [], sidecarFiles: [URL] = []
+    private var mediaURL: URL?, mediaOpts: [String] = []
+    private(set) var sidecarFiles: [URL] = []   // read by the self-test
     /// Track names to pick again after a restart (ids can differ between player instances); "off" = no subtitles.
     private var restoreSub: String?, restoreAudio: String?, restoreUntil = Date.distantPast, pauseAfterStart = false
     private var sizeTask: Task<Void, Never>?

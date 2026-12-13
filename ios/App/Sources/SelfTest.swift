@@ -56,6 +56,7 @@ final class SelfTest: ObservableObject {
         await check("scan started twice walks the stick once") { await self.scanTwice() }
         await check("scan keeps the files of a folder that does not answer") { await self.scanFailingFolder() }
         await check("a clip plays and its spot is saved") { await self.playsAndSaves() }
+        await check("a subtitle file the stick does not answer at first: the episode starts anyway and the file comes a few seconds later") { await self.lateSidecar() }
         await check("Back while an episode is starting: nothing plays after") { await self.leaveWhileStarting() }
         await check("Back while the next episode is starting: nothing plays after") { await self.nextThenLeave() }
         await check("next episode tapped twice opens it once") { await self.doubleNext() }
@@ -436,6 +437,27 @@ final class SelfTest: ObservableObject {
         guard p.opens == 1 else { return "\(p.opens) opens" }
         return nil
     }
+    /// 0.3.17: a .srt next to the episode whose first two reads fail (weak Wi-Fi) is read again once the video plays.
+    func lateSidecar() async -> String? {
+        guard clip != nil else { return "no clip in Documents" }
+        UserDefaults.standard.removeObject(forKey: "hh.ids"); UserDefaults.standard.removeObject(forKey: "hh.library")
+        let share = FakeShare(clip: clip)
+        for p in Self.episodes { share.put(p, Self.bytes(p, 3000)) }
+        let srt = "Seriale/Serial Test/Season 1/Serial.Test.S01E01.ro.srt"
+        share.put(srt, Data("1\n00:00:00,500 --> 00:00:04,000\nPrima replică\n\n".utf8))
+        let m = await makeModel(share)
+        _ = try? await m.scan { _ in }
+        guard let e = episode(m, 1) else { return "library" }
+        guard e.file.subtitles.count == 1 else { return "the scan found \(e.file.subtitles.count) subtitle files" }
+        share.failFirstReads = [srt: 2]
+        let p = await newPlayer()
+        defer { p.leave() }
+        await p.open(e, model: m, meta: nil, fromStart: false)
+        guard await waitFor(12, { p.timeMs >= 500 }) else { return "the clip did not play while the subtitle file was missing" }
+        guard await waitFor(20, { !p.sidecarFiles.isEmpty }) else { return "the subtitle file never came (left to fail: \(share.failFirstReads[srt] ?? -1))" }
+        guard share.failFirstReads[srt] == 0, p.sidecarFiles.count == 1 else { return "reads: \(share.failFirstReads), files: \(p.sidecarFiles.count)" }
+        return nil
+    }
     func ratingsAndOldLookups() async -> String? {
         // a lookup saved by 0.3.6 (no years, no IMDb id) still reads, is looked up once more, and is kept if that finds nothing
         let old: Record = ["v": 2, "source": "tvmaze", "name": "Bleach", "year": 2004, "genres": ["Anime"], "isAnime": true, "episodes": [String: Any](),
@@ -634,7 +656,7 @@ final class SelfTest: ObservableObject {
 final class FakeShare: AppShare, @unchecked Sendable {
     private let lock = NSLock()
     private var files: [String: Data] = [:]
-    private var _delayMs = 0, _offline = false, _failDirs = Set<String>(), _failReads = Set<String>(), _rangeReads = 0
+    private var _delayMs = 0, _offline = false, _failDirs = Set<String>(), _failReads = Set<String>(), _rangeReads = 0, _failFirst: [String: Int] = [:]
     let clip: URL?
     init(clip: URL?) { self.clip = clip }
     var delayMs: Int { get { lock.withLock { _delayMs } } set { lock.withLock { _delayMs = newValue } } }
@@ -642,6 +664,8 @@ final class FakeShare: AppShare, @unchecked Sendable {
     var failDirs: Set<String> { get { lock.withLock { _failDirs } } set { lock.withLock { _failDirs = newValue } } }
     var failReads: Set<String> { get { lock.withLock { _failReads } } set { lock.withLock { _failReads = newValue } } }
     var rangeReads: Int { lock.withLock { _rangeReads } }
+    /// path → how many of the next read() calls fail as if the stick did not answer
+    var failFirstReads: [String: Int] { get { lock.withLock { _failFirst } } set { lock.withLock { _failFirst = newValue } } }
     func put(_ path: String, _ data: Data) { lock.withLock { files[path] = data } }
 
     private func wait() async throws {
@@ -662,6 +686,11 @@ final class FakeShare: AppShare, @unchecked Sendable {
     }
     func read(_ path: String) async throws -> Data {
         try await wait()
+        let failNow = lock.withLock { () -> Bool in
+            guard let n = _failFirst[path], n > 0 else { return false }
+            _failFirst[path] = n - 1; return true
+        }
+        if failNow { throw CoreError.offline("the stick did not answer (self-test)") }
         guard let d = lock.withLock({ files[path] }) else { throw CoreError.notFound("NOT_FOUND \(path)") }
         return d
     }
