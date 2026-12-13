@@ -211,6 +211,12 @@ final class FuzzTests: XCTestCase {
                 cur = nx; steps += 1
                 if steps > files.count { XCTFail("next episode loops from \(e.file.path)"); break }
             }
+            cur = e; steps = 0   // and "previous" only ever moves back
+            while let pv = lib.previousEpisode(before: cur.id) {
+                XCTAssertLessThan(pv.sortKey, cur.sortKey)
+                cur = pv; steps += 1
+                if steps > files.count { XCTFail("previous episode loops from \(e.file.path)"); break }
+            }
         }
     }
     func testEpisodeLabelsAfterOddCorrections() {
@@ -259,8 +265,9 @@ final class FuzzTests: XCTestCase {
     }
     func testProgressRulesWithAbsurdNumbers() {
         for (p, d) in [(Int64.max, Int64.max), (Int64.min, Int64.max), (Int64.max, 1), (-1, Int64.min), (0, 0)] { _ = ProgressRules.isWatched(p, d) }
-        let odd: [String: Record] = ["a": ["positionMs": 1e300, "hlc": "x"], "b": ["positionMs": "12"], "c": ["positionMs": Int64.min, "watched": "yes"],
-                                     "d": ["positionMs": 6000, "hlc": "001795300000000-0000-tv1"], "e": [:], "f": ["positionMs": Double.nan]]
+        let odd: [String: Record] = ["a": ["itemId": "a", "positionMs": 1e300, "hlc": "x"], "b": ["itemId": "b", "positionMs": "12"],
+                                     "c": ["itemId": "c", "positionMs": Int64.min, "watched": "yes"], "d": ["itemId": "d", "positionMs": 6000, "hlc": "001795300000000-0000-tv1"],
+                                     "e": [:], "f": ["itemId": "f", "positionMs": Double.nan], "g": ["positionMs": 6000]]   // "g": no item id, left out like on the TV
         XCTAssertEqual(ProgressSession.continueWatching(odd).count, 2)
         XCTAssertEqual(ProgressRules.resumePoint(["positionMs": 1e300]), Num.maxSafe)
         XCTAssertEqual(ProgressRules.resumePoint(["positionMs": -7]), 0)
@@ -294,16 +301,25 @@ final class FuzzTests: XCTestCase {
         for _ in 0..<Fz.rounds {
             var results = [[String: Any]]()
             for _ in 0..<r.int(4) {
-                results.append(["skipType": r.pick(["op", "ed", "mixed-op", "x"]), "interval": ["startTime": r.pick(nums), "endTime": r.pick(nums)] as [String: Any], "episodeLength": r.pick(nums)])
+                results.append(["skipType": r.pick(["op", "ed", "mixed-op", "recap", "mixed-recap", "x"]), "interval": ["startTime": r.pick(nums), "endTime": r.pick(nums)] as [String: Any], "episodeLength": r.pick(nums)])
             }
             let items = Skips.parseAniskip(["results": results])
             let dur = Int64(r.pick([0, 1_440_000, 120_000, Int(Int32.max)]))
             let marks: [String: Any] = ["intro": [r.pick(nums), r.pick(nums)] as [Any], "creditsLeft": r.pick(nums),
                                         "items": ["f1_x": ["intro": [r.pick(nums), r.pick(nums)] as [Any], "credits": r.pick(nums)] as [String: Any]] as [String: Any]]
             var chapters = [Skips.Chapter]()
-            for _ in 0..<r.int(4) { chapters.append(Skips.Chapter(start: Int64(r.int(3_000_000)) - 1000, end: r.chance(0.5) ? Int64(r.int(3_000_000)) : nil, name: r.pick(["Opening", "Ending", "Preview", "", "OP"]))) }
-            let t = Skips.resolve(itemId: "f1_x", marks: marks, chapters: chapters, aniskip: items, durationMs: dur)
-            _ = Skips.inIntro(t, Int64(r.int(3_000_000)))
+            for _ in 0..<r.int(4) { chapters.append(Skips.Chapter(start: Int64(r.int(3_000_000)) - 1000, end: r.chance(0.5) ? Int64(r.int(3_000_000)) : nil, name: r.pick(["Opening", "Ending", "Preview", "", "OP", "Recap", "Previously on"]))) }
+            var db: [String: Any] = [:]
+            for k in ["intro", "recap", "credits", "outro"] where r.chance(0.6) {
+                let one: [String: Any] = ["start_ms": r.pick(nums), "end_ms": r.pick(nums), "start_sec": r.pick(nums)]
+                db[k] = r.chance(0.5) ? one : [one, one] as [Any]
+            }
+            let segs = Skips.parseTheIntroDb(db) + Skips.parseIntroDb(db)
+            let t = Skips.resolve(itemId: "f1_x", marks: marks, chapters: chapters, aniskip: items, segs: segs, durationMs: dur)
+            if let rc = t.recap { XCTAssertLessThan(rc.start, rc.end) }
+            _ = Skips.inIntro(t, Int64(r.int(3_000_000))); _ = Skips.inRecap(t, Int64(r.int(3_000_000)))
+            let srec = Skips.mergeSegs(nil, titleKey: "show:x", imdbId: "tt0944947", found: ["s1e1": (t: segs, i: nil)], now: 1)
+            _ = Skips.segsList(srec, imdbId: "tt0944947", key: "s1e1")
             if let at = Skips.upNextAt(t, durationMs: dur) { XCTAssertLessThanOrEqual(at, dur) }
             let rec = Skips.mergeAniskip(nil, titleKey: "anime:x", malId: 1, found: [1: items], now: 1)
             _ = Skips.aniskipList(rec, malId: 1, episode: 1)

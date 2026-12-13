@@ -56,6 +56,7 @@ final class SelfTest: ObservableObject {
         await check("scan started twice walks the stick once") { await self.scanTwice() }
         await check("scan keeps the files of a folder that does not answer") { await self.scanFailingFolder() }
         await check("a clip plays and its spot is saved") { await self.playsAndSaves() }
+        await check("a subtitle file the stick does not answer at first: the episode starts anyway and the file comes a few seconds later") { await self.lateSidecar() }
         await check("Back while an episode is starting: nothing plays after") { await self.leaveWhileStarting() }
         await check("Back while the next episode is starting: nothing plays after") { await self.nextThenLeave() }
         await check("next episode tapped twice opens it once") { await self.doubleNext() }
@@ -63,16 +64,51 @@ final class SelfTest: ObservableObject {
         await check("stick gone while watching: the spot is saved when it returns") { await self.stickGoneAndBack() }
         await check("play after pause does not wait for a slow stick") { await self.playDoesNotWait() }
         await check("skip intro tapped: the button goes away, more taps do nothing, going back brings it again") { await self.skipIntroOnce() }
+        await check("recap from the first second, then the intro: one tap each, a quick second tap does not skip the intro") { await self.skipRecapThenIntro() }
         await check("IMDb: ratings file unpacked on the phone, shared record read from the stick, 0.3.6 lookups still read") { await self.ratingsAndOldLookups() }
         await check("profile faces: every face is in the app, old animal ids draw their face, a new profile gets an unused one") { self.avatarFaces() }
         await check("edit a profile over what the stick has; a deleted one leaves the list and its record stays") { await self.editAndDeleteProfile() }
         await check("an episode marked seen and not seen; \"Scoate din Continuă\" keeps the spot and playing brings it back") { await self.marks() }
         await check("looks for new episodes by itself after 6 hours, and waits 30 minutes after a scan that failed") { await self.quietRescan() }
         await check("signature expiry read from the provisioning profile; the notice shows only on the last day") { self.signingExpiry() }
+        await check("Pentru tine, Descoperă, Lista mea: the TV's code runs in JavaScriptCore (texts, categories, the stick, no key file)") { await self.jsCore() }
+        await check("away from home: a cold start shows the kept profiles at once and never waits for the stick") { await self.awayFromHome() }
+        await check("app language: Română by default, English after picking it in Settings, back to Română") { self.language() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
 
     // MARK: helpers
+    func jsCore() async -> String? {
+        let js = JSCore.shared
+        do {
+            _ = try await js.call("setLang", ["ro"])
+            guard let all = try await js.call("strings") as? [String: Any], (all["ro"] as? [String: Any])?["forYou"] as? String == "Pentru tine",
+                  (all["en"] as? [String: Any])?["forYou"] as? String == "For you" else { return "texts" }
+            guard let s = try await js.call("discSetup") as? [String: Any], let chips = s["chips"] as? [[String: Any]], chips.count >= 5,
+                  chips.contains(where: { $0["label"] as? String == "Netflix" }), (s["genres"] as? [Any])?.count ?? 0 >= 10 else { return "categories" }
+            guard (try await js.call("listCount", ["selftest1"]) as? NSNumber)?.intValue == 0 else { return "list count" }
+            guard (try await js.call("arrived", ["selftest1"]) as? [Any])?.isEmpty == true else { return "arrived" }
+            guard (try await js.call("myList", ["selftest1"]) as? [Any])?.isEmpty == true else { return "my list" }
+            // nothing watched and no tmdb-key.txt: the page says so, without asking the internet
+            guard let p = try await js.call("forYouCompute", ["selftest1", [String: Any]()]) as? [String: Any], (p["empty"] as? String)?.isEmpty == false else { return "empty page" }
+            do { _ = try await js.call("noSuchCall"); return "a missing call answered" } catch {}
+        } catch { return "error: \(error.localizedDescription)" }
+        return nil
+    }
+    func language() -> String? {
+        let before = AppLanguage.code
+        defer { AppLanguage.set(before) }
+        AppLanguage.set("ro")
+        let m = AppModel()
+        guard m.language == "ro", L("Continuă vizionarea", "Continue watching") == "Continuă vizionarea", formatRemaining(15 * 60_000) == "15 min rămase" else { return "not Romanian by default" }
+        m.language = "en"
+        guard AppLanguage.isEnglish, UserDefaults.standard.string(forKey: AppLanguage.key) == "en" else { return "English not saved" }
+        guard L("Continuă vizionarea", "Continue watching") == "Continue watching", formatRemaining(15 * 60_000) == "15 min left" else { return "texts still Romanian" }
+        guard HomeRows.rows([], kind: { _ in "show" }).isEmpty else { return "rows" }
+        m.language = "ro"
+        guard !AppLanguage.isEnglish, L("Redă", "Play") == "Redă" else { return "not back to Romanian" }
+        return nil
+    }
     func makeModel(_ share: FakeShare) async -> AppModel {
         let m = AppModel()
         await m.use(share: share)
@@ -169,7 +205,7 @@ final class SelfTest: ObservableObject {
         _ = try? await sess.start(); _ = try? await sess.pause(400_000)
         await m.refreshProgress()
         let lib = m.library
-        func row() -> [String] { ProgressSession.continueWatching(m.progress, groupOf: { lib.byItem[$0]?.titleKey }).compactMap { $0["itemId"] as? String } }
+        func row() -> [String] { AppModel.continueRow(m.progress, lib).compactMap { $0["itemId"] as? String } }
         guard row() == [e2.id] else { return "row before: \(row())" }
         do { try await m.mark(e2, "hide") } catch { return "hide: \(error)" }
         guard row().isEmpty else { return "still in the row: \(row())" }
@@ -213,6 +249,42 @@ final class SelfTest: ObservableObject {
         return nil
     }
 
+    func awayFromHome() async -> String? {
+        let d = UserDefaults.standard
+        defer { Reach.shared.simulate(away: nil); for key in ["hh.share", "hh.profiles"] { d.removeObject(forKey: key) } }
+        // the network rule: mobile data, a VPN over mobile data and no network are away; Wi-Fi, a cable, a VPN over Wi-Fi are home
+        guard Reach.isAway(satisfied: true, wifi: false, wired: false, other: false, cellular: true),
+              Reach.isAway(satisfied: true, wifi: false, wired: false, other: true, cellular: true),
+              Reach.isAway(satisfied: false, wifi: true, wired: false, other: false, cellular: false),
+              !Reach.isAway(satisfied: true, wifi: true, wired: false, other: false, cellular: false),
+              !Reach.isAway(satisfied: true, wifi: true, wired: false, other: true, cellular: false),
+              !Reach.isAway(satisfied: true, wifi: false, wired: true, other: false, cellular: false) else { return "network rule" }
+        // a router that never answers (TEST-NET address): the attempt used to keep the screen on "Se conectează la stick…"
+        d.set(try? JSONEncoder().encode(AppModel.ShareSettings(host: "192.0.2.1", share: "g")), forKey: "hh.share")
+        d.set(JSON.data([["profileId": "p1", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"], ["profileId": "p2", "name": "Ana", "avatar": "cat", "color": "#d6409f"]]), forKey: "hh.profiles")
+        Reach.shared.simulate(away: true)
+        let m = AppModel()
+        var t0 = Date()
+        await m.loadProfiles()
+        guard Date().timeIntervalSince(t0) < 1 else { return "waited \(Date().timeIntervalSince(t0)) s for the stick on mobile data" }
+        guard m.profiles.count == 2, !m.connecting, !m.isConnected else { return "kept profiles not shown (\(m.profiles.count)), connecting \(m.connecting)" }
+        guard m.away, m.status == m.awayText else { return "away not said on the profile screen: \(m.status)" }
+        await m.select(m.profiles[0])
+        guard m.profile?["name"] as? String == "Cătălin" else { return "a kept profile could not be picked" }
+        // on Wi-Fi the attempt starts; leaving the Wi-Fi meanwhile ends the wait at once (the attempt alone would take 12 s)
+        Reach.shared.simulate(away: false)
+        let m2 = AppModel()
+        t0 = Date()
+        let waiting = Task { await m2.ensureConnected() }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard m2.connecting else { return "no attempt on Wi-Fi" }
+        Reach.shared.simulate(away: true); m2.reachChanged(true)
+        let ok = await waiting.value
+        guard !ok, Date().timeIntervalSince(t0) < 2.5 else { return "the attempt kept waiting after leaving the Wi-Fi (\(Date().timeIntervalSince(t0)) s)" }
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !m2.connecting, m2.status == m2.awayText else { return "still connecting after leaving the Wi-Fi" }
+        return nil
+    }
     func damagedSettings() async -> String? {
         let d = UserDefaults.standard
         d.set("junk", forKey: "hh.share"); d.set(Data([0xFF, 0x00, 0x7B]), forKey: "hh.library"); d.set(42, forKey: "hh.dlna")
@@ -365,6 +437,42 @@ final class SelfTest: ObservableObject {
         guard p.opens == 1 else { return "\(p.opens) opens" }
         return nil
     }
+    /// 0.3.17: a .srt next to the episode whose first two reads fail (weak Wi-Fi) is read again once the video plays.
+    func lateSidecar() async -> String? {
+        guard clip != nil else { return "no clip in Documents" }
+        UserDefaults.standard.removeObject(forKey: "hh.ids"); UserDefaults.standard.removeObject(forKey: "hh.library")
+        let share = FakeShare(clip: clip)
+        for p in Self.episodes { share.put(p, Self.bytes(p, 3000)) }
+        let srt = "Seriale/Serial Test/Season 1/Serial.Test.S01E01.ro.srt"
+        share.put(srt, Data("1\n00:00:00,500 --> 00:00:04,000\nPrima replică\n\n".utf8))
+        let m = await makeModel(share)
+        _ = try? await m.scan { _ in }
+        guard let e = episode(m, 1) else { return "library" }
+        guard e.file.subtitles.count == 1 else { return "the scan found \(e.file.subtitles.count) subtitle files" }
+        share.failFirstReads = [srt: 2]
+        let p = await newPlayer()
+        defer { p.leave() }
+        await p.open(e, model: m, meta: nil, fromStart: false)
+        guard p.sidecarFiles.isEmpty else { return "open() waited for the subtitle retries" }   // the first retry is 2 s after play()
+        guard await waitFor(12, { p.timeMs >= 500 }) else { return "the clip did not play while the subtitle file was missing" }
+        guard await waitFor(20, { !p.sidecarFiles.isEmpty }) else { return "the subtitle file never came (left to fail: \(share.failFirstReads[srt] ?? -1))" }
+        guard share.failFirstReads[srt] == 0, p.sidecarFiles.count == 1 else { return "reads: \(share.failFirstReads), files: \(p.sidecarFiles.count)" }
+        // Back: no more reads after it, and the spot reaches this share before the next check builds a new one (a save
+        // still pending would be copied there by flushLeftovers and look like a spot for an episode that never played)
+        p.leave()
+        guard await waitFor(5, { !self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot was not saved after Back" }
+        // the file never answers this time: after Back it is not asked for any more
+        share.failFirstReads = [srt: 99]
+        let p2 = await newPlayer()
+        await p2.open(e, model: m, meta: nil, fromStart: false)
+        guard await waitFor(12, { p2.timeMs >= 500 }) else { return "the clip did not play the second time" }
+        p2.leave()
+        guard await waitFor(5, { !self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot was not saved after the second Back" }
+        let leftAtBack = share.failFirstReads[srt] ?? 0
+        await sleep(7000)   // past the 2 s and 5 s retries
+        guard share.failFirstReads[srt] == leftAtBack, p2.sidecarFiles.isEmpty else { return "the subtitle file was asked for again after Back (\(leftAtBack) → \(share.failFirstReads[srt] ?? -1))" }
+        return nil
+    }
     func ratingsAndOldLookups() async -> String? {
         // a lookup saved by 0.3.6 (no years, no IMDb id) still reads, is looked up once more, and is kept if that finds nothing
         let old: Record = ["v": 2, "source": "tvmaze", "name": "Bleach", "year": 2004, "genres": ["Anime"], "isAnime": true, "episodes": [String: Any](),
@@ -418,6 +526,25 @@ final class SelfTest: ObservableObject {
         guard await waitFor(6, { p.timeMs >= 15_500 }) else { return "did not play on after the intro (time \(p.timeMs) ms)" }
         p.seek(by: -10_000)
         guard await waitFor(6, { p.offersSkipIntro }) else { return "going back into the intro did not bring the button back (time \(p.timeMs) ms)" }
+        p.leave()
+        return nil
+    }
+    func skipRecapThenIntro() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await libraryModel(), let e = episode(f.m, 1) else { return "library" }
+        let p = await newPlayer()
+        await p.open(e, model: f.m, meta: nil, fromStart: true)
+        p.useChaptersForTest([Skips.Chapter(start: 0, end: 6000, name: "Previously on"), Skips.Chapter(start: 6000, end: 15000, name: "Opening"),
+                              Skips.Chapter(start: 15000, end: nil, name: "Episode")])
+        guard p.skipTimes?.recap?.end == 6000, p.skipTimes?.intro?.start == 6000 else { return "times: \(String(describing: p.skipTimes))" }
+        guard await waitFor(10, { p.offeredSkip == "recap" }) else { return "no recap button at the start (time \(p.timeMs) ms, offered \(String(describing: p.offeredSkip)))" }
+        let before = p.seeksForTest.count
+        p.skipIntro(); await sleep(150); p.skipIntro()   // a double tap
+        guard Array(p.seeksForTest.dropFirst(before)) == [6000] else { return "jumps after a double tap: \(Array(p.seeksForTest.dropFirst(before)))" }
+        guard await waitFor(6, { p.offeredSkip == "intro" }) else { return "the intro button did not follow (time \(p.timeMs) ms)" }
+        await sleep(1100)
+        p.skipIntro()
+        guard Array(p.seeksForTest.dropFirst(before)) == [6000, 15000] else { return "jumps: \(Array(p.seeksForTest.dropFirst(before)))" }
         p.leave()
         return nil
     }
@@ -544,7 +671,7 @@ final class SelfTest: ObservableObject {
 final class FakeShare: AppShare, @unchecked Sendable {
     private let lock = NSLock()
     private var files: [String: Data] = [:]
-    private var _delayMs = 0, _offline = false, _failDirs = Set<String>(), _failReads = Set<String>(), _rangeReads = 0
+    private var _delayMs = 0, _offline = false, _failDirs = Set<String>(), _failReads = Set<String>(), _rangeReads = 0, _failFirst: [String: Int] = [:]
     let clip: URL?
     init(clip: URL?) { self.clip = clip }
     var delayMs: Int { get { lock.withLock { _delayMs } } set { lock.withLock { _delayMs = newValue } } }
@@ -552,6 +679,8 @@ final class FakeShare: AppShare, @unchecked Sendable {
     var failDirs: Set<String> { get { lock.withLock { _failDirs } } set { lock.withLock { _failDirs = newValue } } }
     var failReads: Set<String> { get { lock.withLock { _failReads } } set { lock.withLock { _failReads = newValue } } }
     var rangeReads: Int { lock.withLock { _rangeReads } }
+    /// path → how many of the next read() calls fail as if the stick did not answer
+    var failFirstReads: [String: Int] { get { lock.withLock { _failFirst } } set { lock.withLock { _failFirst = newValue } } }
     func put(_ path: String, _ data: Data) { lock.withLock { files[path] = data } }
 
     private func wait() async throws {
@@ -572,6 +701,11 @@ final class FakeShare: AppShare, @unchecked Sendable {
     }
     func read(_ path: String) async throws -> Data {
         try await wait()
+        let failNow = lock.withLock { () -> Bool in
+            guard let n = _failFirst[path], n > 0 else { return false }
+            _failFirst[path] = n - 1; return true
+        }
+        if failNow { throw CoreError.offline("the stick did not answer (self-test)") }
         guard let d = lock.withLock({ files[path] }) else { throw CoreError.notFound("NOT_FOUND \(path)") }
         return d
     }

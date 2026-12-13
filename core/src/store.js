@@ -41,16 +41,21 @@
     if (this.counter > 9999) { this.wall++; this.counter = 0; }
     return formatHlc(this.wall, this.counter, this.device);
   };
+  /** The clock's time now, on its own scale (never before anything it has seen), without advancing it. */
+  Hlc.prototype.peek = function () { return Math.max(this.now(), this.wall); };
   Hlc.prototype.observe = function (hlcStr) {
     var p = parseHlc(hlcStr); if (!p) return;
     if (p.wall > this.wall || (p.wall === this.wall && p.counter >= this.counter)) { this.wall = p.wall; this.counter = p.counter; }
   };
 
   // ---------- record codec ----------
+  /** The text the checksum covers. It leaves out what JSON leaves out (a field set to undefined, a function), so a record
+   *  written with such a field still reads back as valid: the file holds the JSON text, without that field. */
   function canonical(obj) {
-    if (obj === null || typeof obj !== 'object') return JSON.stringify(obj);
+    if (obj === null || typeof obj !== 'object') { var s = JSON.stringify(obj); return s === undefined ? 'null' : s; }
     if (Array.isArray(obj)) return '[' + obj.map(canonical).join(',') + ']';
-    return '{' + Object.keys(obj).sort().map(function (k) { return JSON.stringify(k) + ':' + canonical(obj[k]); }).join(',') + '}';
+    return '{' + Object.keys(obj).filter(function (k) { return obj[k] !== undefined && typeof obj[k] !== 'function'; }).sort()
+      .map(function (k) { return JSON.stringify(k) + ':' + canonical(obj[k]); }).join(',') + '}';
   }
   function encode(rec) {
     var body = {}; for (var k in rec) if (k !== 'crc') body[k] = rec[k];

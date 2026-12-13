@@ -18,9 +18,13 @@ final class AppModel: ObservableObject {
     private var progressOf = ""
     @Published var status: String = ""
     @Published var pendingCount = 0
+    /// "ro" or "en": the language of this device's app (Settings). The whole screen is drawn again when it changes.
+    @Published var language = AppLanguage.code { didSet { AppLanguage.set(language) } }
     /// True once the stick answered; the profile screen waits for it instead of showing an empty list.
     @Published private(set) var isConnected = false
     @Published private(set) var connecting = false
+    /// Away from the home network (mobile data, no Wi-Fi): the stick can't be reached, so it is not waited for.
+    @Published private(set) var away = false
     private var connectTask: Task<Bool, Never>?
     let deviceId: String
     private(set) var store: RecordStore?
@@ -40,6 +44,10 @@ final class AppModel: ObservableObject {
         }
         if let data = d.data(forKey: "hh.library"), let files = try? JSONDecoder().decode([MediaFile].self, from: data) { library = Library(files: files) }
         if AppModel.isDemo { loadDemo() }
+        #if DEBUG
+        if SelfTestFlag.on { return }   // the self-test's share is in memory
+        #endif
+        if !AppModel.isDemo { Reach.shared.start() }
     }
 
     /// Launch argument used only by the CI screenshot test: a fake library so the screens can be checked without a router.
@@ -56,8 +64,9 @@ final class AppModel: ObservableObject {
         profile = ["profileId": "demo0001", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"]
         progress = ["f1_demo0": ["itemId": "f1_demo0", "positionMs": 535_000, "durationMs": 1_400_000, "hlc": "001795300000000-0000-demo", "watched": false],
                     "f1_demo1": ["itemId": "f1_demo1", "positionMs": 1_400_000, "durationMs": 1_400_000, "hlc": "001795200000000-0000-demo", "watched": true]]   // a green mark on the detail page
-        if ["profiles", "addprofile", "manage", "editprofile"].contains(AppModel.demoScreen ?? "") {   // the profile screens, with a few profiles
-            profile = nil; isConnected = true
+        if (AppModel.demoScreen ?? "").hasSuffix("away") { away = true; status = awayText }   // "profilesaway", "homeaway": on mobile data
+        if ["profiles", "addprofile", "manage", "editprofile", "profilesaway"].contains(AppModel.demoScreen ?? "") {   // the profile screens, with a few profiles
+            profile = nil; isConnected = AppModel.demoScreen != "profilesaway"
             profiles = [["profileId": "d1", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"], ["profileId": "d2", "name": "Ana", "avatar": "cat", "color": "#d6409f"],
                         ["profileId": "d3", "name": "Copii", "avatar": "bear", "color": "#ffc53d"], ["profileId": "d4", "name": "Bunica", "avatar": "owl", "color": "#46a758"]]   // Bunica: an old animal id, drawn as its face
         }
@@ -79,6 +88,7 @@ final class AppModel: ObservableObject {
         await ArtCache.shared.setShare(a)
         store = RecordStore(adapter: a, hlc: HLC(device: deviceId))
         isConnected = true
+        JSCore.shared.attach(store: store)   // Pentru tine, Lista mea, Descoperă: the same records as the TV
         if dlnaLocation.isEmpty, let cfg = try? await store?.get("config", "dlna"), let loc = cfg["location"] as? String { dlnaLocation = loc }
         await flushLeftovers()
     }
@@ -94,6 +104,9 @@ final class AppModel: ObservableObject {
     /// Connects if needed, retrying a few times: on first launch iOS asks for Local Network access,
     /// and the attempt made while that question is on screen fails.
     func ensureConnected() async -> Bool {
+        await Reach.shared.ready()   // a cold start on mobile data: know it before the router is tried
+        if Reach.shared.known && away != Reach.shared.away { reachChanged(Reach.shared.away) }   // its first answer may come before anyone listened
+        if Reach.shared.away { if store == nil { status = awayText }; return false }   // the stick is only on the home Wi-Fi
         if store != nil { return true }
         guard isConfigured, !AppModel.isDemo else { return false }
         if let t = connectTask { return await t.value }
@@ -101,9 +114,16 @@ final class AppModel: ObservableObject {
             connecting = true
             defer { connecting = false; connectTask = nil }
             for attempt in 0..<4 {
-                do { try await connect(); status = ""; return true } catch {
-                    status = "Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))"
-                    if attempt < 3 { try? await Task.sleep(for: .seconds(2 + attempt * 2)) }
+                if Reach.shared.away { status = awayText; return false }   // went onto mobile data meanwhile
+                do {
+                    guard try await connectUnlessAway() else { status = awayText; return false }
+                    status = ""; return true
+                } catch {
+                    status = L("Nu mă pot conecta la stick: \(Redact.redact(error.localizedDescription))", "Cannot connect to the stick: \(Redact.redact(error.localizedDescription))")
+                    if attempt < 3 {   // the pause before the next try ends at once when the phone leaves the Wi-Fi
+                        let until = Date().addingTimeInterval(TimeInterval(2 + attempt * 2))
+                        while Date() < until && !Reach.shared.away { try? await Task.sleep(for: .milliseconds(200)) }
+                    }
                 }
             }
             return false
@@ -111,7 +131,38 @@ final class AppModel: ObservableObject {
         connectTask = t
         return await t.value
     }
+    /// One attempt to reach the stick that stops waiting as soon as the phone leaves the home Wi-Fi (an attempt to reach
+    /// the router from mobile data can hang far longer than its timeout). False: went away first; the attempt itself
+    /// finishes on its own and, if it ever answers, is used.
+    private func connectUnlessAway() async throws -> Bool {
+        final class Box { var result: Result<Void, Error>? }
+        let box = Box()
+        Task { @MainActor in do { try await self.connect(); box.result = .success(()) } catch { box.result = .failure(error) } }
+        while box.result == nil {
+            if Reach.shared.away { return false }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        try box.result!.get()
+        return true
+    }
+    /// The network changed (from Reach, on the main actor). Back on Wi-Fi the caller tries the stick again.
+    func reachChanged(_ isAway: Bool) {
+        away = isAway
+        if isAway { status = store == nil ? awayText : "" }
+        else if status == awayText { status = "" }
+    }
+    /// Said on the profile screen on mobile data.
+    var awayText: String { L("Ești departe de casă: filmele de pe stick merg doar acasă, pe Wi-Fi. Descoperă, Pentru tine și Lista mea merg și acum.",
+                             "You are away from home: the stick's videos play only at home, on Wi-Fi. Discover, For you and My list work now too.") }
+    /// Said on the profile screen when away and no profile was ever kept on this device.
+    var noCachedProfilesText: String { L("Profilurile vin de pe stick. Deschide aplicația o dată acasă, pe Wi-Fi, și de atunci le vei avea și pe drum.",
+                                         "The profiles come from the stick. Open the app once at home, on Wi-Fi, and from then on you will have them on the go too.") }
+    /// The profiles kept on this device, shown at once (before the stick answers, or away from home).
+    func cachedProfiles() {
+        if profiles.isEmpty, let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
+    }
     func loadProfiles() async {
+        cachedProfiles()
         guard await ensureConnected(), let s = store else {
             if profiles.isEmpty, let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
             return
@@ -121,12 +172,12 @@ final class AppModel: ObservableObject {
             profiles = all.values.filter { ($0["deleted"] as? Bool) != true }.sorted { ($0["createdAt"] as? String ?? "") < ($1["createdAt"] as? String ?? "") }
             defaults.set(JSON.data(profiles), forKey: "hh.profiles")
         } catch {
-            status = "Folderul partajat nu răspunde: \(error.localizedDescription)"
+            status = L("Folderul partajat nu răspunde: \(error.localizedDescription)", "The shared folder is not answering: \(error.localizedDescription)")
             if let d = defaults.data(forKey: "hh.profiles"), let p = try? JSONSerialization.jsonObject(with: d) as? [Record] { profiles = p }
         }
     }
     func createProfile(name: String, avatar: String, color: String) async throws {
-        guard await ensureConnected(), let s = store else { throw CoreError.invalid("Nu sunt conectat la stick") }
+        guard await ensureConnected(), let s = store else { throw CoreError.invalid(L("Nu sunt conectat la stick", "Not connected to the stick")) }
         let id = ProgressRules.randId(12)
         _ = try await s.put("profiles", id, ["profileId": id, "name": name, "avatar": avatar, "color": color, "createdAt": ISO8601DateFormatter().string(from: Date())])
         await loadProfiles()
@@ -134,18 +185,18 @@ final class AppModel: ObservableObject {
     /// Name, face or colour changed (or `deleted: true`): merged over the record on the stick as it is now, so a change
     /// made meanwhile on another device (its subtitle choice, say) is kept. Same rules as ProfileStore.update on the TV.
     func updateProfile(_ id: String, _ changes: Record) async throws {
-        guard await ensureConnected(), let s = store else { throw CoreError.invalid("Nu sunt conectat la stick") }
+        guard await ensureConnected(), let s = store else { throw CoreError.invalid(L("Nu sunt conectat la stick", "Not connected to the stick")) }
         let cur = try await s.get("profiles", id) ?? profiles.first(where: { $0["profileId"] as? String == id }) ?? [:]
         var b = cur.filter { ["profileId", "name", "avatar", "color", "createdAt", "prefs", "deleted"].contains($0.key) }
         for (k, v) in changes { b[k] = v }
         b["profileId"] = id
         if let n = changes["name"] as? String {
             let t = String(n.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-            guard !t.isEmpty else { throw CoreError.invalid("Numele lipsește") }
+            guard !t.isEmpty else { throw CoreError.invalid(L("Numele lipsește", "The name is missing")) }
             b["name"] = t
         }
         if let a = changes["avatar"] as? String { b["avatar"] = Avatars.resolve(a) }
-        guard case .written(let saved) = try await s.put("profiles", id, b) else { throw CoreError.invalid("Nu s-a putut salva") }
+        guard case .written(let saved) = try await s.put("profiles", id, b) else { throw CoreError.invalid(L("Nu s-a putut salva", "Could not save")) }
         if profile?["profileId"] as? String == id { profile = (saved["deleted"] as? Bool) == true ? nil : saved }
         await loadProfiles()
     }
@@ -156,7 +207,7 @@ final class AppModel: ObservableObject {
     func select(_ p: Record) async { profile = p; await refreshProgress() }
     /// "Marchează ca văzut / nevăzut" and "Scoate din Continuă" ("hide"): one save of the episode's record, at the spot it has.
     func mark(_ e: Entry, _ event: String) async throws {
-        guard let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline("Neconectat") }
+        guard !away, let s = store, let pid = profile?["profileId"] as? String else { throw CoreError.offline(away ? L("Merge doar acasă, pe Wi-Fi", "Works only at home, on Wi-Fi") : L("Neconectat", "Not connected")) }
         let r = progress[e.id]
         let sess = try ProgressSession(store: s, profileId: pid, itemId: e.id, durationMs: ProgressRules.int64(r?["durationMs"]))
         _ = try await sess.start()
@@ -171,7 +222,7 @@ final class AppModel: ObservableObject {
     var scannedAt: Date? { defaults.object(forKey: "hh.scannedAt") as? Date }
     private var autoFailedAt = Date.distantPast
     func autoScanDue(now: Date = Date()) -> Bool {
-        guard !AppModel.isDemo, !scanning, store != nil, now.timeIntervalSince(autoFailedAt) > Self.autoRetryAfter else { return false }
+        guard !AppModel.isDemo, !scanning, !away, store != nil, now.timeIntervalSince(autoFailedAt) > Self.autoRetryAfter else { return false }
         return now.timeIntervalSince(scannedAt ?? .distantPast) > Self.autoScanAfter
     }
     /// The quiet scan: how many new files it found, nil when it did not run or failed.
@@ -190,13 +241,15 @@ final class AppModel: ObservableObject {
         return Signing.expiry(provision: d)
     }
     /// "Aplicația expiră mâine la 14:20. …" during the last day, nil before.
-    var expiryNotice: String? { Signing.notice(expiry: signingExpiry, now: Date()) }
+    var expiryNotice: String? { Signing.notice(expiry: signingExpiry, now: Date(), english: AppLanguage.isEnglish) }
     /// Demo screenshots: the notice of the last day.
     static var demoExpiry: Date? { ["home", "profiles"].contains(demoScreen ?? "") ? Date().addingTimeInterval(20 * 3600) : nil }
     func refreshProgress() async {
-        guard let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
+        guard !Reach.shared.away, let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
         // records that did not change since the last refresh are not read again (thousands of files on a big library)
         if let all = try? await s.getAll(col, known: progressOf == pid ? progress : [:]) { progress = all; progressOf = pid }
+        // what the profile watched, kept for "Pentru tine" (it waits 20 s and never runs while a video plays, as on the TV)
+        if JSON.data(progress) != nil { _ = try? await JSCore.shared.call("remember", [pid, progress]) }
     }
     func loadCorrections() async -> [String: Correction] {
         guard let s = store, let all = try? await s.getAll("corrections") else { return [:] }
@@ -215,10 +268,11 @@ final class AppModel: ObservableObject {
     // MARK: scan (SMB walk + fingerprint; reuses the shared index so known files need no reads)
     func scan(progress report: @escaping (String) -> Void) async throws {
         guard !scanning else { return }
-        guard let a = adapter, let s = store else { throw CoreError.offline("Neconectat") }
+        guard !away else { throw CoreError.offline(L("Biblioteca se scanează doar acasă, pe Wi-Fi", "The library is scanned only at home, on Wi-Fi")) }
+        guard let a = adapter, let s = store else { throw CoreError.offline(L("Neconectat", "Not connected")) }
         scanning = true
         defer { scanning = false }
-        report("Se citește structura folderelor…")
+        report(L("Se citește structura folderelor…", "Reading the folders…"))
         let result = try await a.walk("", maxDepth: 8)
         let walked = result.entries
         let videos = walked.filter { Naming.isVideo($0.path) }
@@ -235,7 +289,7 @@ final class AppModel: ObservableObject {
         var files = [MediaFile](), done = 0, seen = Set<String>()
         let byDir = Dictionary(grouping: walked.filter { !Naming.isVideo($0.path) }) { ($0.path as NSString).deletingLastPathComponent }
         for v in videos {
-            done += 1; if done % 5 == 0 { report("Identificare \(done)/\(videos.count)") }
+            done += 1; if done % 5 == 0 { report(L("Identificare \(done)/\(videos.count)", "Identifying \(done)/\(videos.count)")) }
             let k = "\(v.path)|\(v.size)"
             let id: String
             if let hit = known[k] { id = hit } else {
@@ -260,7 +314,7 @@ final class AppModel: ObservableObject {
         library = Library(files: files, corrections: await loadCorrections())
         _ = try? await s.put("index", "library", ["files": files.map { ["itemId": $0.itemId, "path": $0.path, "size": $0.size, "mtime": $0.mtime ?? NSNull()] as Record }, "scannedBy": deviceLabel])
         let missed = result.failedDirs.count + unreadable
-        report(missed == 0 ? "✓ \(files.count) fișiere" : "✓ \(files.count) fișiere (\(missed) nu au răspuns, rămân cele de dinainte)")
+        report(missed == 0 ? L("✓ \(files.count) fișiere", "✓ \(files.count) files") : L("✓ \(files.count) fișiere (\(missed) nu au răspuns, rămân cele de dinainte)", "✓ \(files.count) files (\(missed) did not answer, the earlier ones are kept)"))
     }
 
     // MARK: pending saves after an abrupt exit
@@ -287,4 +341,12 @@ final class AppModel: ObservableObject {
 /// such as an infinite number in a damaged record; this checks first.
 enum JSON {
     static func data(_ o: Any) -> Data? { JSONSerialization.isValidJSONObject(o) ? try? JSONSerialization.data(withJSONObject: o) : nil }
+}
+
+extension AppModel {
+    /// "Continuă vizionarea": one card per series, the episode played last, or after a finished one the next one not
+    /// watched yet (core/src/progress.js continueWatching with groupOf + nextOf, as on the TV).
+    nonisolated static func continueRow(_ progress: [String: Record], _ lib: Library, limit: Int = 30) -> [Record] {
+        ProgressSession.continueWatching(progress, limit: limit, groupOf: { lib.byItem[$0]?.titleKey }, nextOf: { lib.nextEpisode(after: $0)?.id })
+    }
 }

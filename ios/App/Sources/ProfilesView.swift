@@ -33,7 +33,7 @@ struct ProfilePickerView: View {
                 let l = Self.layout(width: g.size.width, count: model.profiles.count + (managing ? 0 : 1), wide: wide)
                 ScrollView {
                     VStack(spacing: 0) {
-                        Text(managing ? "Gestionează profilurile" : "Cine se uită?").font(.system(size: wide ? 46 : 30, weight: .medium)).foregroundStyle(.white)
+                        Text(managing ? L("Gestionează profilurile", "Manage profiles") : L("Cine se uită?", "Who's watching?")).font(.system(size: wide ? 46 : 30, weight: .medium)).foregroundStyle(.white)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(l.tile), spacing: l.gap, alignment: .top), count: l.cols), spacing: wide ? 36 : 26) {
                             ForEach(model.profiles.map { ProfileItem(record: $0) }) { item in
                                 let p = item.record
@@ -41,12 +41,12 @@ struct ProfilePickerView: View {
                                     ProfileTile(face: p["avatar"] as? String, tint: color(p["color"] as? String), name: p["name"] as? String ?? "", size: l.tile, editing: managing)
                                 }
                                 .buttonStyle(ProfileButtonStyle())
-                                .accessibilityHint(Text(managing ? "Editează profilul" : ""))
+                                .accessibilityHint(Text(managing ? L("Editează profilul", "Edit profile") : ""))
                             }
                             if !managing {
                                 Button { creating = true } label: { AddProfileTile(size: l.tile) }
                                     .buttonStyle(ProfileButtonStyle())
-                                    .disabled(!model.isConnected).opacity(model.isConnected ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
+                                    .disabled(!model.isConnected || model.away).opacity(model.isConnected && !model.away ? 1 : 0.4)   // a new profile must go to the stick, so every device sees it
                             }
                         }
                         .padding(.top, wide ? 44 : 30)
@@ -56,12 +56,12 @@ struct ProfilePickerView: View {
                         let actions = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 12))   // one under the other on the phone
                         actions {
                             if managing {
-                                Button("Gata") { managing = false }.buttonStyle(OutlineButtonStyle(solid: true))
+                                Button(L("Gata", "Done")) { managing = false }.buttonStyle(OutlineButtonStyle(solid: true))
                             } else {
-                                if model.isConnected && !model.profiles.isEmpty {
-                                    Button("Gestionează profilurile") { managing = true }.buttonStyle(OutlineButtonStyle())
+                                if model.isConnected && !model.away && !model.profiles.isEmpty {
+                                    Button(L("Gestionează profilurile", "Manage profiles")) { managing = true }.buttonStyle(OutlineButtonStyle())
                                 }
-                                NavigationLink { DiagnosticsView() } label: { Text("Diagnostic") }
+                                NavigationLink { DiagnosticsView() } label: { Text(L("Diagnostic", "Diagnostics")) }
                                     .buttonStyle(OutlineButtonStyle())
                             }
                         }
@@ -102,19 +102,39 @@ struct ProfilePickerView: View {
     }
 
     @ViewBuilder var connection: some View {
-        if !model.isConnected {
+        if model.away {
+            awayNote
+        } else if !model.isConnected {
             if model.connecting {
-                HStack(spacing: 10) { ProgressView(); Text("Se conectează la stick…") }.foregroundStyle(ProfileScreen.grey)
+                HStack(spacing: 10) { ProgressView(); Text(L("Se conectează la stick…", "Connecting to the stick…")) }.foregroundStyle(ProfileScreen.grey)
             } else {
                 VStack(spacing: 12) {
-                    Text("Profilurile sunt pe stick. Nu m-am putut conecta încă.").font(.footnote).foregroundStyle(ProfileScreen.grey).multilineTextAlignment(.center)
-                    Button("Reîncearcă") { Task { await model.loadProfiles() } }.buttonStyle(OutlineButtonStyle())
+                    Text(L("Profilurile sunt pe stick. Nu m-am putut conecta încă.", "The profiles are on the stick. I could not connect yet.")).font(.footnote).foregroundStyle(ProfileScreen.grey).multilineTextAlignment(.center)
+                    Button(L("Reîncearcă", "Try again")) { Task { await model.loadProfiles() } }.buttonStyle(OutlineButtonStyle())
                 }
             }
         }
-        if !model.status.isEmpty && !model.connecting {
+        if !model.status.isEmpty && !model.connecting && !model.away {
             Text(model.status).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center).padding(.top, 8)
         }
+    }
+}
+
+extension ProfilePickerView {
+    /// Away from home: the profiles kept on this device can be picked; the stick's videos wait for the home Wi-Fi.
+    var awayNote: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "house.slash").foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(model.awayText)
+                if model.profiles.isEmpty { Text(model.noCachedProfilesText).foregroundStyle(.white.opacity(0.7)) }
+                else { Text(L("Profilurile noi se adaugă doar acasă.", "New profiles can be added only at home.")).foregroundStyle(.white.opacity(0.7)) }
+            }
+            .font(.footnote).foregroundStyle(.white.opacity(0.9)).multilineTextAlignment(.leading)
+        }
+        .padding(14).frame(maxWidth: 460, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.14)))
+        .padding(.horizontal, 24)
     }
 }
 
@@ -166,7 +186,7 @@ struct AddProfileTile: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "plus.circle").font(.system(size: size * 0.5, weight: .light)).frame(width: size, height: size)
-            Text("Profil nou").font(.system(size: size > 130 ? 19 : 16)).lineLimit(1)
+            Text(L("Profil nou", "Add profile")).font(.system(size: size > 130 ? 19 : 16)).lineLimit(1)
         }
     }
 }
@@ -275,14 +295,14 @@ struct ProfileFormView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(editing == nil ? "Adaugă profil" : "Editează profilul").font(.system(size: 32, weight: .medium)).foregroundStyle(.white)
-                Text(editing == nil ? "Adaugă un profil pentru altcineva care se uită." : "Schimbă numele, fața sau culoarea. Istoricul rămâne la fel.")
+                Text(editing == nil ? L("Adaugă profil", "Add profile") : L("Editează profilul", "Edit profile")).font(.system(size: 32, weight: .medium)).foregroundStyle(.white)
+                Text(editing == nil ? L("Adaugă un profil pentru altcineva care se uită.", "Add a profile for someone else who watches.") : L("Schimbă numele, fața sau culoarea. Istoricul rămâne la fel.", "Change the name, face or colour. The history stays the same."))
                     .font(.subheadline).foregroundStyle(ProfileScreen.grey).padding(.top, 6)
                 Rectangle().fill(Color(white: 0.2)).frame(height: 1).padding(.vertical, 22)
                 HStack(alignment: .top, spacing: 18) {
                     AvatarSquare(face: chosenFace, tint: color(chosenColor), size: 96)
                         .animation(.easeOut(duration: 0.2), value: chosenFace)
-                    TextField("", text: $name, prompt: Text("Nume").foregroundColor(Color(white: 0.8)))
+                    TextField("", text: $name, prompt: Text(L("Nume", "Name")).foregroundColor(Color(white: 0.8)))
                         .font(.title3).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 12)
                         .background(Color(white: 0.4))
                         .overlay(Rectangle().stroke(nameFocused ? Color.white : Color.clear, lineWidth: 2))
@@ -296,7 +316,7 @@ struct ProfileFormView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(a == chosenFace ? Color.white : Color.clear, lineWidth: 2.5).padding(-3))
                         }
                         .buttonStyle(CardButtonStyle())
-                        .accessibilityLabel(Avatars.names[a] ?? a)
+                        .accessibilityLabel(AppLanguage.isEnglish ? a : Avatars.names[a] ?? a)
                         .accessibilityAddTraits(a == chosenFace ? .isSelected : [])
                     }
                 }
@@ -313,12 +333,12 @@ struct ProfileFormView: View {
                 Rectangle().fill(Color(white: 0.2)).frame(height: 1).padding(.vertical, 22)
                 if let e = error { Text(e).font(.footnote).foregroundStyle(.orange).padding(.bottom, 12) }
                 HStack(spacing: 14) {
-                    Button(saving ? "Se salvează…" : (editing == nil ? "Creează" : "Salvează")) { Task { await save() } }
+                    Button(saving ? L("Se salvează…", "Saving…") : (editing == nil ? L("Creează", "Create") : L("Salvează", "Save"))) { Task { await save() } }
                         .buttonStyle(OutlineButtonStyle(solid: true)).disabled(trimmed.isEmpty || saving).opacity(trimmed.isEmpty ? 0.5 : 1)
-                    Button("Renunță") { dismiss() }.buttonStyle(OutlineButtonStyle())
+                    Button(L("Renunță", "Cancel")) { dismiss() }.buttonStyle(OutlineButtonStyle())
                 }
                 if editing != nil {
-                    Button { confirmDelete = true } label: { Label("Șterge profilul", systemImage: "trash") }
+                    Button { confirmDelete = true } label: { Label(L("Șterge profilul", "Delete profile"), systemImage: "trash") }
                         .buttonStyle(OutlineButtonStyle(danger: true)).disabled(saving).padding(.top, 26)
                 }
             }
@@ -327,11 +347,11 @@ struct ProfileFormView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(ProfileScreen.bg.ignoresSafeArea())
         .presentationBackground(ProfileScreen.bg)
-        .confirmationDialog("Ștergi profilul?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Șterge profilul", role: .destructive) { Task { await remove() } }
-            Button("Păstrează", role: .cancel) {}
+        .confirmationDialog(L("Ștergi profilul?", "Delete this profile?"), isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button(L("Șterge profilul", "Delete profile"), role: .destructive) { Task { await remove() } }
+            Button(L("Păstrează", "Keep"), role: .cancel) {}
         } message: {
-            Text("„\(profileName)” nu mai apare pe niciun dispozitiv. Ce a văzut rămâne salvat pe stick.")
+            Text(L("„\(profileName)” nu mai apare pe niciun dispozitiv. Ce a văzut rămâne salvat pe stick.", "“\(profileName)” will disappear from every device. What it watched stays saved on the stick."))
         }
         .onAppear {
             if let p = editing {
@@ -355,12 +375,12 @@ struct ProfileFormView: View {
             }
             dismiss()
         }
-        catch { self.error = "Nu s-a putut salva pe stick: \(Redact.redact(error.localizedDescription))"; saving = false }
+        catch { self.error = L("Nu s-a putut salva pe stick: \(Redact.redact(error.localizedDescription))", "Could not save on the stick: \(Redact.redact(error.localizedDescription))"); saving = false }
     }
     func remove() async {
         guard let id = editing?["profileId"] as? String, !saving else { return }
         saving = true; error = nil
         do { try await model.deleteProfile(id); dismiss() }
-        catch { self.error = "Nu s-a putut șterge: \(Redact.redact(error.localizedDescription))"; saving = false }
+        catch { self.error = L("Nu s-a putut șterge: \(Redact.redact(error.localizedDescription))", "Could not delete: \(Redact.redact(error.localizedDescription))"); saving = false }
     }
 }

@@ -19,12 +19,20 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var currentAudio: Int32 = -1
     @Published var currentSub: Int32 = -1
     @Published var ended = false
-    /// Intro and end credits of this episode, found by the app itself (chapters in the file, AniSkip).
+    /// Recap, intro and end credits of this episode, found by the app itself (chapters, AniSkip, TheIntroDB/IntroDB).
     @Published private(set) var skipTimes: Skips.Times? = nil
-    /// "Sari peste intro" was tapped: the button stays away until the viewer seeks back themselves. VLC keeps reporting
-    /// the old spot for a moment while it seeks, so the button used to come back, and each tap jumped to the intro's end again.
-    @Published private(set) var introSkipped = false
-    var offersSkipIntro: Bool { !introSkipped && Skips.inIntro(skipTimes, timeMs) }
+    /// "Sari peste rezumat" / "Sari peste intro" tapped ("recap", "intro"): that button stays away until the viewer seeks
+    /// back themselves. VLC keeps reporting the old spot for a moment while it seeks, so a button used to come back, and
+    /// each tap jumped to its end again.
+    @Published private(set) var skipped = Set<String>()
+    private var lastSkipAt = Date.distantPast
+    /// The part a "Sari peste …" button is offered for now: "recap", "intro" or nil.
+    var offeredSkip: String? {
+        if !skipped.contains("recap"), Skips.inRecap(skipTimes, timeMs) { return "recap" }
+        if !skipped.contains("intro"), Skips.inIntro(skipTimes, timeMs) { return "intro" }
+        return nil
+    }
+    var offersSkipIntro: Bool { offeredSkip != nil }
     #if DEBUG
     private(set) var seeksForTest: [Int64] = []
     #endif
@@ -43,7 +51,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published private(set) var applyingSize = false
     private var playerScale: Double
     private weak var videoView: UIView?
-    private var mediaURL: URL?, mediaOpts: [String] = [], sidecarFiles: [URL] = []
+    private var mediaURL: URL?, mediaOpts: [String] = []
+    private(set) var sidecarFiles: [URL] = []   // read by the self-test
     /// Track names to pick again after a restart (ids can differ between player instances); "off" = no subtitles.
     private var restoreSub: String?, restoreAudio: String?, restoreUntil = Date.distantPast, pauseAfterStart = false
     private var sizeTask: Task<Void, Never>?
@@ -71,6 +80,33 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// Back was pressed or the screen went away: nothing may start playing in this player any more.
     private(set) var left = false
     private var goingNext = false, resumeToken = 0
+    // "Statisticile tale": the time really played (steps of the picture's clock up to 3 s; a jump or a stall adds nothing),
+    // handed to the TV's code (webos/app/js/stats.js) every 15 s, and when the picture pauses, ends or closes
+    private var statPos: Int64?, statMs: Int64 = 0, statItem: (pid: String, id: String)?, statSentAt = Date()
+    private var statChain: Task<Void, Never>?   // reports run one after the other, in the order they were made
+    private func statStep() {
+        guard player.isPlaying, !closing, let e = entry, let pid = model?.profile?["profileId"] as? String else { statPos = nil; return }
+        if statItem?.id != e.id || statItem?.pid != pid { sendStats(); statItem = (pid, e.id); statPos = nil }
+        if let p = statPos { let d = timeMs - p; if d > 0 && d <= 3000 { statMs += d } }
+        statPos = timeMs
+        if statMs > 0 && Date().timeIntervalSince(statSentAt) > 15 { sendStats() }
+    }
+    /// One more episode or film for the file playing now (what was played of another file is reported first).
+    private func statsDone() {
+        if statItem?.id == entry?.id { sendStats(done: true, flush: true) }
+        else if let e = entry, let pid = model?.profile?["profileId"] as? String { sendStats(); statItem = (pid, e.id); sendStats(done: true, flush: true) }
+    }
+    private func sendStats(done: Bool = false, flush: Bool = false) {
+        let ms = statMs, it = statItem; statMs = 0; statSentAt = Date(); statPos = nil
+        guard let it else { return }
+        let prev = statChain
+        statChain = Task {
+            await prev?.value
+            if ms > 0 { _ = try? await JSCore.shared.call("statsPlayed", [it.pid, it.id, ms]) }
+            if done { _ = try? await JSCore.shared.call("statsDone", [it.pid, it.id]) }
+            if flush { _ = try? await JSCore.shared.call("statsFlush") }
+        }
+    }
     /// Episodes opened by this player (the self-test counts them).
     private(set) var opens = 0
     /// Saved delay for a title, kept in the range the panel offers (a damaged value used to overflow and stop the app).
@@ -118,11 +154,13 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         opens += 1
         model = m; entry = e; current = e; closing = false; sampled = false; ended = false; startWall = Date()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
-        titleMeta = meta; chapters = []; chapterTries = 0; completed = false; introSkipped = false
+        titleMeta = meta; chapters = []; chapterTries = 0; completed = false; skipped = []
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
-        guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter else { syncText = "Neconectat"; return }
+        guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter, !m.away else {
+            syncText = m.away ? L("Filmele de pe stick pornesc doar acasă, pe Wi-Fi", "The stick's videos play only at home, on Wi-Fi") : L("Neconectat", "Not connected"); return
+        }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         subPref = localPref("hh.subPref.\(pid).\(e.titleKey)")
         if let c = try? Subtitles.prefCollection(pid), let r = try? await store.get(c, Subtitles.prefKey(e.titleKey)) { subPref = Self.newerPref(subPref, r) }
@@ -131,15 +169,15 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         session = s
         let key = pid + "|" + e.id
         s?.persistQueue = { [weak m] l, obs in Task { @MainActor in m?.persistPending(key, l, obs) } }
-        s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = st.superseded ? "Progres mai nou de pe alt dispozitiv păstrat" : st.error != nil ? "Se așteaptă sincronizarea…" : st.waitingToSync ? "Se salvează…" : "✓ Salvat" } }
+        s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = st.superseded ? L("Progres mai nou de pe alt dispozitiv păstrat", "Kept newer progress from another device") : st.error != nil ? L("Se așteaptă sincronizarea…", "Waiting to sync…") : st.waitingToSync ? L("Se salvează…", "Saving…") : "✓ Salvat" } }
         var resume: Int64 = 0
-        do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = "Folderul partajat nu răspunde – se continuă local"; resume = ProgressRules.resumePoint(m.progress[e.id]) }
+        do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = L("Folderul partajat nu răspunde – se continuă local", "The shared folder is not answering – carrying on locally"); resume = ProgressRules.resumePoint(m.progress[e.id]) }
         guard gen == generation, !closing else { return }
         if fromStart { resume = 0; if (m.progress[e.id].map { ProgressRules.int64($0["positionMs"]) } ?? 0) > 0 { _ = try? await s?.startOver() } }
         guard gen == generation, !closing else { return }
         targetMs = resume
         guard let pb = try? adapter.playback(e.file.smbPath ?? e.file.path, user: m.share.username, password: m.password, domain: m.share.domain) else {
-            syncText = "Adresa fișierului nu e bună"; return
+            syncText = L("Adresa fișierului nu e bună", "The file address is not valid"); return
         }
         mediaURL = pb.0; mediaOpts = pb.1
         if playerScale != subScale { retire(player); install(Self.makePlayer(scale: subScale), scale: subScale) }
@@ -158,20 +196,61 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     private func attachSidecars(_ e: Entry, adapter: AppShare, gen: Int) async {
         let pick = Subtitles.pickSidecar(e.file.subtitles, remembered: rememberedSub)
+        var missed: [Int] = []
         for (i, t) in e.file.subtitles.enumerated() where t.kind != "bitmap" {
-            let path = (t.dir.map { $0.isEmpty ? "" : $0 + "/" } ?? "") + t.name
-            let got = try? await adapter.read(path)
+            let got = await Self.readSidecar(t, adapter)
             guard gen == generation, !closing else { return }
-            guard let raw = got else { continue }
-            let utf8 = Subtitles.utf8ForPlayer(raw, format: t.format, lang: t.lang)
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subs-\(e.id)", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let label = t.label.isEmpty ? "Extern \(i + 1)" : t.label
-            let tmp = dir.appendingPathComponent("\(label.replacingOccurrences(of: "/", with: "-")).\(t.format)")
-            try? utf8.data.write(to: tmp)
-            sidecarFiles.append(tmp)
-            player.addPlaybackSlave(tmp, type: .subtitle, enforce: i == pick)
+            switch got {
+            case .data(let raw): addSidecar(e, i, t, raw, enforce: i == pick)
+            case .gone: break   // deleted or renamed since the scan: nothing to wait for
+            case .noAnswer: missed.append(i)
+            }
         }
+        guard !missed.isEmpty else { return }
+        // The stick answered too slowly (weak Wi-Fi): playback starts without them, and the missing files are asked for
+        // again a few times (about 4 minutes of waiting in all) while the same episode is open.
+        Diagnostics.shared.log("Subtitle file(s) not read yet, trying again while the episode plays: " + missed.map { e.file.subtitles[$0].name }.joined(separator: ", "))
+        Task { [weak self, missed] in
+            var waiting = missed
+            for wait in [2, 5, 10, 20, 30, 30, 30, 30, 30, 30] as [UInt64] {
+                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+                guard let self, gen == self.generation, !self.closing else { return }
+                var still: [Int] = []
+                for i in waiting {
+                    let t = e.file.subtitles[i]
+                    let got = await Self.readSidecar(t, adapter)
+                    guard gen == self.generation, !self.closing else { return }
+                    switch got {
+                    case .data(let raw):
+                        self.addSidecar(e, i, t, raw, enforce: i == pick && !self.userPickedSub)
+                        Diagnostics.shared.log("Subtitle file read on a later try: " + t.name)
+                    case .gone: break
+                    case .noAnswer: still.append(i)
+                    }
+                }
+                waiting = still
+                if waiting.isEmpty { return }
+            }
+            Diagnostics.shared.log("Subtitle file(s) still not read after 4 minutes: " + waiting.map { e.file.subtitles[$0].name }.joined(separator: ", "))
+        }
+    }
+    private enum SidecarRead { case data(Data), gone, noAnswer }
+    private static func readSidecar(_ t: SubtitleTrack, _ adapter: AppShare) async -> SidecarRead {
+        do { return .data(try await adapter.read(sidecarPath(t))) }
+        catch let e as POSIXError where e.code == .ENOENT { return .gone }
+        catch CoreError.notFound { return .gone }
+        catch { return .noAnswer }
+    }
+    private static func sidecarPath(_ t: SubtitleTrack) -> String { (t.dir.map { $0.isEmpty ? "" : $0 + "/" } ?? "") + t.name }
+    private func addSidecar(_ e: Entry, _ i: Int, _ t: SubtitleTrack, _ raw: Data, enforce: Bool) {
+        let utf8 = Subtitles.utf8ForPlayer(raw, format: t.format, lang: t.lang)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("subs-\(e.id)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let label = t.lang == nil && t.label.isEmpty ? L("Extern \(i + 1)", "External \(i + 1)") : Subtitles.label(t.lang, t.flags, t.format, english: AppLanguage.isEnglish)
+        let tmp = dir.appendingPathComponent("\(label.replacingOccurrences(of: "/", with: "-")).\(t.format)")
+        try? utf8.data.write(to: tmp)
+        sidecarFiles.append(tmp)
+        player.addPlaybackSlave(tmp, type: .subtitle, enforce: enforce)
     }
     // MARK: delegate
     nonisolated func mediaPlayerStateChanged(_ n: Notification) { Task { @MainActor in self.stateChanged() } }
@@ -187,6 +266,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             applyDelay()
             readChapters()
         case .paused:
+            sendStats(flush: true)
             if !closing { Task { try? await session?.pause(Int64(player.time.intValue)) } }
         case .ended:
             if !closing, lengthMs > 0, timeMs > 0, lengthMs - timeMs > 30_000, reopenCount < 2 {
@@ -198,7 +278,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
                 return
             }
             ended = true
-            if !completed { completed = true; Task { try? await session?.complete() } }
+            if !completed { completed = true; sendStats(done: true, flush: true); Task { try? await session?.complete() } }
         case .error:
             if !closing, timeMs > 0, reopenCount < 2 {
                 reopenCount += 1
@@ -206,7 +286,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
                 reopen(at: timeMs, playing: !inBackground)
                 return
             }
-            syncText = "Redarea a eșuat"
+            syncText = L("Redarea a eșuat", "Playback failed")
         default: break
         }
     }
@@ -221,6 +301,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             Diagnostics.shared.sample(itemId: entry?.id ?? "", targetMs: targetMs, observedMs: timeMs, firstFrameMs: firstFrameMs ?? 0)
         }
         if player.isPlaying { Task { try? await session?.tick(timeMs) } }
+        statStep()
         // VLC finds embedded and sidecar tracks a little after playback starts: keep the lists current
         if Int(player.numberOfAudioTracks) != audioTracks.count + (audioTracks.isEmpty ? 0 : 1) || Int(player.numberOfSubtitlesTracks) != subtitleTracks.count { refreshTracks() }
     }
@@ -228,7 +309,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let a = zip(player.audioTrackIndexes as? [NSNumber] ?? [], player.audioTrackNames as? [String] ?? []).map { Track(id: $0.int32Value, name: $1) }
         audioTracks = a.filter { $0.id >= 0 }   // VLC lists "Disable" as -1; muting is not a track choice here
         subtitleTracks = zip(player.videoSubTitlesIndexes as? [NSNumber] ?? [], player.videoSubTitlesNames as? [String] ?? [])
-            .map { Track(id: $0.int32Value, name: $0.int32Value < 0 ? "Dezactivate" : Self.prettyTrack($1)) }
+            .map { Track(id: $0.int32Value, name: $0.int32Value < 0 ? L("Dezactivate", "Off") : Self.prettyTrack($1)) }
         currentAudio = player.currentAudioTrackIndex; currentSub = player.currentVideoSubTitleIndex
         if restoreSub != nil || restoreAudio != nil { restoreChoices() } else { applyDefaultSubtitle() }
     }
@@ -283,16 +364,16 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     /// The viewer's own seeks (±10 s, the seek bar, from the start): going back into the intro offers the button again.
     func seek(by deltaMs: Int64) { scrub(to: max(0, timeMs + deltaMs)) }
-    func scrub(to ms: Int64) { introSkipped = false; seek(to: ms, save: true) }
+    func scrub(to ms: Int64) { skipped = []; seek(to: ms, save: true) }
     func seek(to ms: Int64, save: Bool) {
         #if DEBUG
         seeksForTest.append(ms)
         #endif
         player.time = VLCTime(int: Int32(clamping: ms))
-        timeMs = ms
+        timeMs = ms; statPos = nil
         if save { Task { try? await session?.seeked(ms) } }
     }
-    func startOver() { introSkipped = false; seek(to: 0, save: false); Task { try? await session?.startOver() } }
+    func startOver() { skipped = []; seek(to: 0, save: false); Task { try? await session?.startOver() } }
     func setAudio(_ i: Int32) { player.currentAudioTrackIndex = i; currentAudio = i }
     func setSubtitle(_ i: Int32) {
         player.currentVideoSubTitleIndex = i; currentSub = i; userPickedSub = true
@@ -392,10 +473,16 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         Diagnostics.shared.log("Capitole: " + list.map { "\($0.name) \(formatClock($0.start))" }.joined(separator: ", "))
         updateSkips()
     }
+    /// Skips the recap or the intro playing now. A recap that ends where the intro starts hands the button over to
+    /// "Sari peste intro"; a second tap within a second (still the same press, or VLC still jumping) does nothing,
+    /// so it never skips the intro too.
     func skipIntro() {
-        guard !introSkipped, let i = skipTimes?.intro else { return }
-        introSkipped = true
-        seek(to: i.end, save: true)
+        guard let seg = offeredSkip, Date().timeIntervalSince(lastSkipAt) > 1.0 else { return }
+        let part = seg == "recap" ? skipTimes?.recap : skipTimes?.intro
+        guard let p = part else { return }
+        skipped.insert(seg); lastSkipAt = Date()
+        if seg == "intro" { skipped.insert("recap") }   // past the intro: a recap before it is behind us too
+        seek(to: p.end, save: true)
     }
     #if DEBUG
     func useChaptersForTest(_ c: [Skips.Chapter]) { chapters = c; updateSkips() }
@@ -404,10 +491,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func markCompleted() async {
         guard !completed else { return }
         completed = true
+        statsDone()
         _ = try? await session?.complete()
     }
 
-    func background() { inBackground = true; if player.isPlaying { player.pause() }; Task { try? await session?.background(Int64(player.time.intValue)) } }
+    func background() { inBackground = true; if player.isPlaying { player.pause() }; sendStats(flush: true); Task { try? await session?.background(Int64(player.time.intValue)) } }
     func foreground() {
         inBackground = false
         guard !closing else { return }
@@ -423,9 +511,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// player was already closed.
     private func shutDown() -> (pos: Int64, session: ProgressSession?, save: Bool)? {
         guard !closing else { return nil }
+        let pos = Int64(player.time.intValue)
+        // stopped in the last seconds (the file counts as watched): one more episode or film in the statistics too
+        if sampled, !completed, !ended, ProgressRules.isWatched(pos, lengthMs) { statsDone() } else { sendStats(flush: true) }
         closing = true; generation &+= 1
         sizeTask?.cancel(); resumeToken &+= 1
-        let pos = Int64(player.time.intValue)
         player.stop()
         isPlaying = false
         let s = session; session = nil
@@ -481,6 +571,7 @@ struct PlayerView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var meta: MetaService
     @StateObject private var pc = PlayerController()
+    @StateObject private var levels = SwipeLevels()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var showControls = true
@@ -492,12 +583,18 @@ struct PlayerView: View {
     @State private var upNextLeft: Int? = nil
     @State private var upNextAuto = true
     @State private var upNextDismissed = false
+    /// "Redă acum" (or the countdown) was used and this episode is still being saved: the card must not come back meanwhile.
+    @State private var startingNext = false
+    /// When the last episode change finished: the new episode shows its controls with "Următorul" in the same place,
+    /// so a quick second tap would skip one more episode (seen on the TV).
+    @State private var switchedAt = Date.distantPast
     @State private var upNextTask: Task<Void, Never>? = nil
     @State private var demoSkip = false
 
     init(entry: Entry, fromStart: Bool) { _entry = State(initialValue: entry); self.fromStart = fromStart }
 
     var next: Entry? { model.library.nextEpisode(after: entry.id) }
+    var previous: Entry? { model.library.previousEpisode(before: entry.id) }
     var titleText: String { meta.meta(key: entry.titleKey)?.name ?? entry.parsed.title }
     var subtitleText: String? {
         guard entry.kind != "movie" else { return nil }
@@ -510,7 +607,9 @@ struct PlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VLCVideoView(pc: pc).ignoresSafeArea()
+            HiddenVolumeView(levels: levels).frame(width: 1, height: 1).allowsHitTesting(false)
             tapLayer
+            if let k = levels.shown { SwipeLevelBar(kind: k, level: levels.level).transition(.opacity) }
             if skipFlash != 0 { skipBadge.transition(.opacity) }
             if showControls { controls.transition(.opacity) }
             if showSkipIntro { skipIntroButton.transition(.opacity) }
@@ -526,16 +625,18 @@ struct PlayerView: View {
         .preferredColorScheme(.dark)
         .task {
             Orientation.landscapeForPlayback()
+            levels.fallbackVolume = { [weak pc] v in pc?.player.audio?.volume = Int32((v * 100).rounded()) }
             await pc.open(entry, model: model, meta: meta.meta(key: entry.titleKey), fromStart: fromStart)
             scheduleHide()
             await demo()
         }
-        .onChange(of: phase) { _, p in if p == .background { pc.background() } else if p == .active { pc.foreground() } }
+        .onChange(of: phase) { _, p in if p == .background { levels.restoreBrightness(); pc.background() } else if p == .active { pc.foreground() } }
         .onChange(of: pc.isPlaying) { _, playing in if playing { scheduleHide() } else { withAnimation { showControls = true } } }
         .onChange(of: pc.timeMs) { _, _ in evaluateUpNext() }
         .onChange(of: pc.ended) { _, ended in if ended { upNextDismissed = false; evaluateUpNext() } }
         .onChange(of: pc.current) { _, c in if let c, c.id != entry.id { entry = c; upNextDismissed = false } }
-        .onDisappear { upNextTask?.cancel(); Orientation.restore(); pc.leave() }
+        .onAppear { JSCore.shared.playerOpen = true }   // suggestions work stops while a video plays, as on the TV
+        .onDisappear { JSCore.shared.playerOpen = false; upNextTask?.cancel(); levels.restoreBrightness(); Orientation.restore(); pc.leave() }
     }
 
     /// Screens for the CI screenshots (launch arguments -demoLibrary -demoScreen tracks|upnext).
@@ -545,6 +646,7 @@ struct PlayerView: View {
         if screen == "tracks" { showTracks = true }
         if screen == "upnext", next != nil { demoSkip = false; upNextAuto = true; upNextLeft = 7 }
         if screen == "player" { demoSkip = true }
+        if screen == "swipe" { withAnimation { showControls = false }; levels.level = 0.7; levels.shown = .brightness }
         // subtitle size check on a real clip: "subsize" plays at the saved size, "subsize2" goes to 200% while playing
         if screen.hasPrefix("subsize"), let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("subsize.mkv"),
            FileManager.default.fileExists(atPath: url.path) {
@@ -557,14 +659,24 @@ struct PlayerView: View {
     }
 
     // MARK: gestures
+    /// Tap = show/hide controls, double tap = ±10 s, vertical swipe: left half = volume, right half = brightness.
     var tapLayer: some View {
-        HStack(spacing: 0) {
-            Color.clear.contentShape(Rectangle())
-                .gesture(TapGesture(count: 2).onEnded { skip(-1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
-            Color.clear.contentShape(Rectangle())
-                .gesture(TapGesture(count: 2).onEnded { skip(1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
+        GeometryReader { g in
+            HStack(spacing: 0) {
+                Color.clear.contentShape(Rectangle())
+                    .gesture(TapGesture(count: 2).onEnded { skip(-1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
+                    .simultaneousGesture(levelSwipe(.volume, height: g.size.height))
+                Color.clear.contentShape(Rectangle())
+                    .gesture(TapGesture(count: 2).onEnded { skip(1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
+                    .simultaneousGesture(levelSwipe(.brightness, height: g.size.height))
+            }
         }
         .ignoresSafeArea()
+    }
+    func levelSwipe(_ kind: SwipeKind, height: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { levels.changed($0, kind: kind, height: height) }
+            .onEnded { _ in levels.ended() }
     }
     func toggleControls() {
         PlayerController.autoChain = 0
@@ -608,11 +720,16 @@ struct PlayerView: View {
                     demoSkip = false
                     pc.skipIntro()
                 } label: {
-                    Label("Sari peste intro", systemImage: "forward.fill")
+                    // amber with a thick white ring, as on the TV (0.3.26, variant A): stands out from the other buttons
+                    Label(pc.offeredSkip == "recap" ? L("Sari peste rezumat", "Skip recap") : L("Sari peste intro", "Skip intro"), systemImage: "forward.fill")
                         .font(.headline).foregroundStyle(.black)
                         .padding(.horizontal, 20).padding(.vertical, 13)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white, lineWidth: 3))
+                        .shadow(color: Theme.accent.opacity(0.55), radius: 14)
                         .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
+                        .contentTransition(.opacity)
+                        .animation(.easeInOut(duration: 0.2), value: pc.offeredSkip)
                 }
                 .buttonStyle(CardButtonStyle())
             }
@@ -624,7 +741,7 @@ struct PlayerView: View {
 
     // MARK: next-episode card
     func evaluateUpNext() {
-        guard !AppModel.isDemo, let nx = next else { return }
+        guard !AppModel.isDemo, !startingNext, let nx = next else { return }
         let t = pc.timeMs, at = Skips.upNextAt(pc.skipTimes, durationMs: pc.lengthMs)
         if !pc.ended, let at, t < at - 2000 {   // before the credits (or seeked back): no card
             if upNextLeft != nil { cancelUpNext() }
@@ -676,17 +793,17 @@ struct PlayerView: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .top) {
-                            Text("EPISODUL URMĂTOR").font(.caption.weight(.heavy)).tracking(1).foregroundStyle(Theme.accent)
+                            Text(L("EPISODUL URMĂTOR", "NEXT EPISODE")).font(.caption.weight(.heavy)).tracking(1).foregroundStyle(Theme.accent)
                             Spacer()
                             Button { upNextDismissed = true; cancelUpNext() } label: {
                                 Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
                                     .frame(width: 26, height: 26).background(.white.opacity(0.15), in: Circle())
                             }
-                            .accessibilityLabel("Închide")
+                            .accessibilityLabel(L("Închide", "Close"))
                         }
                         Text(label).font(.headline).lineLimit(2)
                         Button { goNext(nx, auto: false) } label: {
-                            Label("Redă acum", systemImage: "play.fill")
+                            Label(L("Redă acum", "Play now"), systemImage: "play.fill")
                                 .font(.headline).foregroundStyle(.black)
                                 .frame(maxWidth: .infinity).padding(.vertical, 11)
                                 .background(alignment: .leading) {
@@ -697,7 +814,7 @@ struct PlayerView: View {
                         }
                         .buttonStyle(CardButtonStyle())
                         if upNextAuto, let left = upNextLeft {
-                            Text("Începe în \(left) s").font(.caption).foregroundStyle(.white.opacity(0.75))
+                            Text(L("Începe în \(left) s", "Starts in \(left) s")).font(.caption).foregroundStyle(.white.opacity(0.75))
                         }
                     }
                     .padding(14)
@@ -790,13 +907,14 @@ struct PlayerView: View {
                 Text("−" + formatClock(max(0, pc.lengthMs - Int64(shown)))).font(.caption.monospacedDigit())
             }
             HStack(spacing: 10) {
-                pill("captions.bubble.fill", "Audio și subtitrări") {
+                pill("captions.bubble.fill", L("Audio și subtitrări", "Audio and subtitles")) {
                     pc.refreshTracks(); hideTask?.cancel()
                     withAnimation(.easeInOut(duration: 0.2)) { showTracks = true }
                 }
-                pill("arrow.counterclockwise", "De la început") { pc.startOver(); scheduleHide() }
+                pill("arrow.counterclockwise", L("De la început", "From the beginning")) { pc.startOver(); scheduleHide() }
                 Spacer(minLength: 0)
-                if let nx = next { pill("forward.end.fill", Theme.isPhone ? "Următorul" : "Episodul următor") { playNext(nx) } }
+                if let pv = previous { pill("backward.end.fill", Theme.isPhone ? L("Anterior", "Previous") : L("Episodul anterior", "Previous episode")) { playNext(pv) } }
+                if let nx = next { pill("forward.end.fill", Theme.isPhone ? L("Următorul", "Next") : L("Episodul următor", "Next episode")) { playNext(nx) } }
             }
         }
     }
@@ -817,10 +935,17 @@ struct PlayerView: View {
 
     /// The player saves this episode, opens the next one and the screen follows it (see pc.current). A second tap while
     /// it starts, or Back meanwhile, never opens a second episode or one behind a closed screen.
+    /// The card used to come back a moment after "Redă acum": the credits kept playing while the stick saved this
+    /// episode, and the next time update showed it again with a fresh countdown.
     func playNext(_ nx: Entry, markWatched: Bool = false) {
+        guard !startingNext, Date().timeIntervalSince(switchedAt) > 1.5 else { return }
         cancelUpNext()
+        startingNext = true
         Task {
-            guard await pc.playNext(nx, meta: meta.meta(key: nx.titleKey), markWatched: markWatched) else { return }
+            let ok = await pc.playNext(nx, meta: meta.meta(key: nx.titleKey), markWatched: markWatched)
+            startingNext = false
+            guard ok else { return }
+            switchedAt = Date()
             upNextDismissed = false
             withAnimation { showControls = true }
             scheduleHide()
@@ -838,7 +963,7 @@ struct TrackPanel: View {
             Color.black.opacity(0.6).ignoresSafeArea().onTapGesture(perform: close)
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("Audio și subtitrări").font(.title3.bold())
+                    Text(L("Audio și subtitrări", "Audio and subtitles")).font(.title3.bold())
                     Spacer()
                     Button(action: close) {
                         Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
@@ -866,22 +991,22 @@ struct TrackPanel: View {
         }
     }
     var audioColumn: some View {
-        column("Audio", icon: "speaker.wave.2.fill", tracks: pc.audioTracks, selected: pc.currentAudio, empty: "O singură pistă audio") { pc.setAudio($0) }
+        column("Audio", icon: "speaker.wave.2.fill", tracks: pc.audioTracks, selected: pc.currentAudio, empty: L("O singură pistă audio", "Only one audio track")) { pc.setAudio($0) }
     }
     var subtitleColumn: some View {
-        column("Subtitrări", icon: "captions.bubble.fill", tracks: pc.subtitleTracks, selected: pc.currentSub, empty: "Nicio subtitrare găsită") { pc.setSubtitle($0) }
+        column(L("Subtitrări", "Subtitles"), icon: "captions.bubble.fill", tracks: pc.subtitleTracks, selected: pc.currentSub, empty: L("Nicio subtitrare găsită", "No subtitles found")) { pc.setSubtitle($0) }
     }
     var delayText: String {
-        let s = String(format: "%.1f", Double(pc.subDelayMs) / 1000).replacingOccurrences(of: ".", with: ",").replacingOccurrences(of: "-", with: "−")
+        let s = String(format: "%.1f", Double(pc.subDelayMs) / 1000).replacingOccurrences(of: ".", with: AppLanguage.isEnglish ? "." : ",").replacingOccurrences(of: "-", with: "−")
         return (pc.subDelayMs > 0 ? "+" : "") + s + " s"
     }
     var adjustments: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Reglaje subtitrare", systemImage: "slider.horizontal.3").font(.subheadline.weight(.bold)).foregroundStyle(Theme.accent)
-            stepper("Mărime", icon: "textformat.size", value: "\(Int((pc.subScale * 100).rounded()))%", minus: "A−", plus: "A+",
+            Label(L("Reglaje subtitrare", "Subtitle settings"), systemImage: "slider.horizontal.3").font(.subheadline.weight(.bold)).foregroundStyle(Theme.accent)
+            stepper(L("Mărime", "Size"), icon: "textformat.size", value: "\(Int((pc.subScale * 100).rounded()))%", minus: "A−", plus: "A+",
                     canMinus: pc.subScale > PlayerController.sizes.first!, canPlus: pc.subScale < PlayerController.sizes.last!) { pc.changeSize($0) }
-            stepper("Decalaj", icon: "clock", value: delayText, minus: "−0,5", plus: "+0,5", canMinus: pc.subDelayMs > -60_000, canPlus: pc.subDelayMs < 60_000) { pc.changeDelay($0) }
-            Text(pc.applyingSize ? "Se aplică noua mărime…" : "+ înseamnă că subtitrarea apare mai târziu, − mai devreme. Decalajul se ține minte pentru acest serial. Subtitrările cu stil (ASS) își păstrează mărimea lor.")
+            stepper(L("Decalaj", "Delay"), icon: "clock", value: delayText, minus: L("−0,5", "−0.5"), plus: L("+0,5", "+0.5"), canMinus: pc.subDelayMs > -60_000, canPlus: pc.subDelayMs < 60_000) { pc.changeDelay($0) }
+            Text(pc.applyingSize ? L("Se aplică noua mărime…", "Applying the new size…") : L("+ înseamnă că subtitrarea apare mai târziu, − mai devreme. Decalajul se ține minte pentru acest serial. Subtitrările cu stil (ASS) își păstrează mărimea lor.", "+ means the subtitles appear later, − earlier. The delay is remembered for this show. Styled (ASS) subtitles keep their own size."))
                 .font(.caption).foregroundStyle(pc.applyingSize ? Theme.accent : .secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

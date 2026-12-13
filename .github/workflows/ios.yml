@@ -10,16 +10,17 @@ on:
       mode: { type: choice, options: [unsigned, simulator, device], default: unsigned }
       export_method: { type: choice, options: [development, release-testing], default: development }
       upload_testflight: { type: boolean, default: false }
-      screens: { type: string, default: "home detail player tracks upnext subsize subsize2", description: "simulator mode: demo screens to capture (subsize* run on iPhone only; empty = none)" }
+      screens: { type: string, default: "home detail player tracks upnext subsize subsize2", description: "simulator mode: demo screens to capture (subsize* run on iPhone only; add -en for English, e.g. home-en; settings = Settings page; empty = none)" }
+# a newer run on the same branch replaces an older one still running
+concurrency:
+  group: ios-${{ github.ref }}-${{ inputs.mode }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 40   # protects the free monthly macOS allowance
     steps:
       - uses: actions/checkout@v4
-      - name: Core tests (Swift, same JSON vectors as the JS core; the Linux job in ci.yml runs them on every push)
-        if: inputs.mode == 'simulator'
-        run: cd ios/HouseholdCore && swift test
       - name: Tools
         run: brew install xcodegen
       - name: Fetch MobileVLCKit (official VideoLAN binary, LGPLv2.1)
@@ -86,7 +87,8 @@ jobs:
             for screen in $SCREENS; do
               case "$2-$screen" in ipad-subsize*) continue;; esac
               xcrun simctl terminate "$1" "$BID" || true
-              xcrun simctl launch "$1" "$BID" -demoLibrary -demoScreen "$screen" -hh.subScale 1
+              base="${screen%-en}"; lang=ro; [ "$base" != "$screen" ] && lang=en   # "home-en": the same screen with the app in English
+              xcrun simctl launch "$1" "$BID" -demoLibrary -demoScreen "$base" -hh.subScale 1 -hh.lang "$lang"
                 sleep 24
               echo "== demo $2 $screen running?"; xcrun simctl spawn "$1" launchctl list | grep -i filmoteca || echo "APP NOT RUNNING ($2 $screen)"
               xcrun simctl io "$1" screenshot "shot-$2-$screen.png"
@@ -125,6 +127,7 @@ jobs:
             f="$APP/Frameworks/${dep#@rpath/}"; if [ -f "$f" ]; then echo "embedded: $dep"; else echo "::error::missing in bundle: $dep"; missing=1; fi
           done
           [ $missing = 0 ]
+          echo "version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"))"
           rm -rf build/ipa && mkdir -p build/ipa/Payload && cp -R "$APP" build/ipa/Payload/
           (cd build/ipa && zip -qry ../../Filmoteca-unsigned.ipa Payload)
           ls -lh Filmoteca-unsigned.ipa

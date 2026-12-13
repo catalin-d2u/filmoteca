@@ -94,6 +94,8 @@ final class VectorTests: XCTestCase {
                                   MediaFile(itemId: "f1_b", path: "TV Shows/Lost/Season 1/Episode 02.mkv", size: 1),
                                   MediaFile(itemId: "f1_c", path: "TV Shows/Other/Season 1/Episode 01.mkv", size: 1)])
         XCTAssertEqual(lib.nextEpisode(after: "f1_a")?.id, "f1_b")
+        XCTAssertEqual(lib.previousEpisode(before: "f1_b")?.id, "f1_a")
+        XCTAssertNil(lib.previousEpisode(before: "f1_a"))
         XCTAssertNotEqual(lib.byItem["f1_a"]?.titleKey, lib.byItem["f1_c"]?.titleKey)
     }
 }

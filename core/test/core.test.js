@@ -70,6 +70,10 @@ test('records are tamper-evident (crc)', function () {
   var t = core.store.encode({ a: 1, key: 'k', hlc: 'x' });
   assert.ok(core.store.decode(t));
   assert.strictEqual(core.store.decode(t.replace('"a":1', '"a":2')), null);
+  // a field left undefined is not in the file, and the record still reads back (it used to be taken for a damaged one)
+  var u = core.store.encode({ a: 1, b: undefined, c: [1, undefined], d: { e: undefined, f: 2 }, key: 'k', hlc: 'x' });
+  assert.deepStrictEqual(core.store.decode(u), JSON.parse(u));
+  assert.ok(!/"b"|"e"/.test(u));
 });
 test('profile isolation: progress collections are per profile', function () {
   var share = new MemShare(), v = share.view('x'), st = new core.store.Store(v, '/HP', new core.store.Hlc('tv'));
@@ -134,6 +138,10 @@ test('library groups, keeps unmatched files, applies corrections, finds next epi
   assert.notStrictEqual(lib.byItem.f1_a.titleKey, lib.byItem.f1_c.titleKey);
   assert.strictEqual(core.library.nextEpisode(lib, 'f1_a').itemId, 'f1_b');
   assert.strictEqual(core.library.nextEpisode(lib, 'f1_d').itemId, 'f1_e', 'multi-episode file skips to E03');
+  assert.strictEqual(core.library.previousEpisode(lib, 'f1_b').itemId, 'f1_a');
+  assert.strictEqual(core.library.previousEpisode(lib, 'f1_a'), null, 'nothing before the first episode');
+  assert.strictEqual(core.library.previousEpisode(lib, 'f1_e').itemId, 'f1_d', 'E03 goes back to the E01–E02 file');
+  assert.strictEqual(core.library.previousEpisode(lib, 'f1_f'), null, 'films have no previous episode');
   assert.strictEqual(core.library.episodeLabel(lib.byItem.f1_d), 'S01E01–E02');
   assert.ok(lib.movies.some(function (t) { return t.entries[0].itemId === 'f1_f'; }), 'unmatched file browsable');
   assert.strictEqual(lib.anime[0].title, 'Frieren: Beyond Journey\'s End');
@@ -252,24 +260,123 @@ test('continue watching: one card per series, the episode watched last; movies a
   var recs = {
     e1: { itemId: 'e1', positionMs: 600000, durationMs: 1400000, watched: false, hlc: h(1) },
     e2: { itemId: 'e2', positionMs: 300000, durationMs: 1400000, watched: false, hlc: h(3) },
-    e3: { itemId: 'e3', positionMs: 900000, durationMs: 1400000, watched: true, hlc: h(5) },   // finished: not offered
-    e4: { itemId: 'e4', positionMs: 1000, durationMs: 1400000, watched: false, hlc: h(6) },    // barely started: not offered
+    e3: { itemId: 'e3', positionMs: 900000, durationMs: 1400000, watched: true, hlc: h(5) },   // finished
+    e4: { itemId: 'e4', positionMs: 1000, durationMs: 1400000, watched: false, hlc: h(6) },    // barely started: decides nothing
     m1: { itemId: 'm1', positionMs: 500000, durationMs: 7000000, watched: false, hlc: h(2) },
     a1: { itemId: 'a1', positionMs: 200000, durationMs: 1400000, watched: false, hlc: h(4) },
     gone: { itemId: 'gone', positionMs: 200000, durationMs: 1400000, watched: false, hlc: h(7) }
   };
   var title = { e1: 'show:bleach', e2: 'show:bleach', e3: 'show:bleach', e4: 'show:bleach', m1: 'movie:matrix', a1: 'anime:fairy tail' };
   var ids = function (l) { return l.map(function (r) { return r.itemId; }); };
-  assert.deepStrictEqual(ids(P.continueWatching(recs, 20, function (id) { return title[id]; })), ['a1', 'e2', 'm1']);
-  assert.deepStrictEqual(ids(P.continueWatching(recs, 2, function (id) { return title[id]; })), ['a1', 'e2']);
+  var order = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'], next = function (id) { var i = order.indexOf(id); return i >= 0 && i < order.length - 1 ? order[i + 1] : null; };
+  // e3 was finished last (e4 only opened): the series offers e4, not the older unfinished e1/e2 (user, 2026-11-29)
+  var row = P.continueWatching(recs, 20, function (id) { return title[id]; }, next);
+  assert.deepStrictEqual(ids(row), ['e4', 'a1', 'm1']);
+  assert.deepStrictEqual(row[0], { itemId: 'e4', positionMs: 1000, durationMs: 1400000, watched: false, hlc: h(5), upNext: true }, 'the next one keeps its spot and sorts by the finished one');
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 1, function (id) { return title[id]; }, next)), ['e4']);
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 20, function (id) { return title[id]; })), ['a1', 'm1'], 'no nextOf: a finished series has no card');
+  // the last episode on the stick finished: no card
+  assert.deepStrictEqual(ids(P.continueWatching(recs, 20, function (id) { return title[id]; }, function () { return null; })), ['a1', 'm1']);
+  // an episode watched again after a later one: the first one not watched yet (e4 seen already → e5); none left: no card
+  var w4 = Object.assign({}, recs, { e4: Object.assign({}, recs.e4, { watched: true, hlc: h(4) }) });
+  assert.deepStrictEqual(ids(P.continueWatching(w4, 20, function (id) { return title[id]; }, next)), ['e5', 'a1', 'm1']);
+  var w6 = Object.assign({}, w4, { e5: { itemId: 'e5', positionMs: 0, durationMs: 1, watched: true, hlc: h(1) }, e6: { itemId: 'e6', positionMs: 0, durationMs: 1, watched: true, hlc: h(1) } });
+  assert.deepStrictEqual(ids(P.continueWatching(w6, 20, function (id) { return title[id]; }, next)), ['a1', 'm1']);
+  // an older episode watched again partway after a newer one: the series offers the one played last
+  var back = Object.assign({}, recs, { e1: Object.assign({}, recs.e1, { hlc: h(9) }) });
+  assert.deepStrictEqual(ids(P.continueWatching(back, 20, function (id) { return title[id]; }, next)), ['e1', 'a1', 'm1']);
+  // only e4 opened, nothing before it: nothing to offer for the series
+  assert.deepStrictEqual(ids(P.continueWatching({ e4: recs.e4 }, 20, function (id) { return title[id]; }, next)), []);
   assert.deepStrictEqual(ids(P.continueWatching(recs, 20)), ['gone', 'a1', 'e2', 'm1', 'e1'], 'without groupOf: every open item, as before');
   // "Scoate din Continuă vizionarea": the series' newest record is hidden, so its older open episode stays out too
   var hid = Object.assign({}, recs, { e2: Object.assign({}, recs.e2, { hidden: true }) });
-  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; })), ['a1', 'm1']);
+  hid.e3 = Object.assign({}, recs.e3, { hlc: h(1) }); hid.e4 = Object.assign({}, recs.e4, { hlc: h(1) });
+  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; }, next)), ['a1', 'm1']);
   assert.deepStrictEqual(ids(P.continueWatching(hid, 20)), ['gone', 'a1', 'm1', 'e1']);
+  // the next-episode card hidden: the hide record (spot 0) is the newest and keeps the series out
+  var hn = Object.assign({}, recs, { e4: { itemId: 'e4', positionMs: 0, durationMs: 1400000, watched: false, hidden: true, hlc: h(7) } });
+  assert.deepStrictEqual(ids(P.continueWatching(hn, 20, function (id) { return title[id]; }, next)), ['a1', 'm1']);
   // playing another episode afterwards brings the series back with that one
   hid.e5 = { itemId: 'e5', positionMs: 400000, durationMs: 1400000, watched: false, hlc: h(8) }; title.e5 = 'show:bleach';
-  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; })), ['e5', 'a1', 'm1']);
+  assert.deepStrictEqual(ids(P.continueWatching(hid, 20, function (id) { return title[id]; }, next)), ['e5', 'a1', 'm1']);
+});
+test('continue watching: a save that reached the stick late does not count as played last (iPad/TV, 2026-12-10)', function () {
+  // E18 stopped at 3:32 on the tablet while the stick did not answer: the save stays queued. E19 is then played to 15:23 on
+  // the TV. The tablet opens later and delivers its leftover: that must not put E18 back in front of E19.
+  var share = new MemShare(), tab = share.view('tab'), tv = share.view('tv'), clock = 1795300000000;
+  function now() { return clock; }
+  var stTab = new core.store.Store(tab, '/HP', new core.store.Hlc('ipad', now)), stTv = new core.store.Store(tv, '/HP', new core.store.Hlc('tv', now));
+  var P = core.progress, col = P.collectionFor('profilea'), kept = null;
+  var s18 = new P.ProgressSession({ store: stTab, now: now, persistQueue: function (l) { kept = l.length ? l : null; } }, 'profilea', 'e18', 2600000);
+  var title = function () { return 'show:dh'; }, next = function (id) { return { e17: 'e18', e18: 'e19', e19: 'e20' }[id] || null; };
+  return s18.start().then(function () { clock += 200000; return s18.tick(200000); })
+    .then(function () { clock += 12000; tab.online = false; return s18.stop(212000).catch(function () {}); })
+    .then(function () {
+      assert.ok(kept, 'the stop is queued');
+      clock += 3600000;   // an hour later on the TV
+      var s19 = new P.ProgressSession({ store: stTv, now: now }, 'profilea', 'e19', 2600000);
+      return s19.start().then(function () { clock += 923000; return s19.stop(923000); });
+    })
+    .then(function () {
+      clock += 600000; tab.online = true;   // the tablet opens: its leftover is delivered now
+      var left = new P.ProgressSession({ store: stTab, now: now, sessionId: s18.sessionId }, 'profilea', 'e18');
+      left.restoreQueue(kept, s18.observed);
+      return left.flush();
+    })
+    .then(function (written) {
+      assert.strictEqual(written, true, 'the spot in E18 is still kept');
+      return stTab.getAll(col);
+    })
+    .then(function (all) {
+      assert.strictEqual(all.e18.positionMs, 212000);
+      assert.deepStrictEqual(P.continueWatching(all, 20, title, next).map(function (r) { return r.itemId; }), ['e19'], 'E19 was played last');
+      assert.ok(P.playedAt(all.e19) > P.playedAt(all.e18));
+      assert.ok(core.store.parseHlc(all.e18.hlc).wall - all.e18.at >= 3600000, 'it keeps when it was made');
+      // records from before this version (no "at"): the clock in the version name, as before; a leftover queued by an older
+      // version says how long it waited
+      assert.strictEqual(P.playedAt({ hlc: '001795300000123-0000-tv' }), 1795300000123);
+      assert.strictEqual(P.playedAt({ hlc: '001795300000123-0000-tv', late: 123 }), 1795300000000);
+      assert.strictEqual(P.playedAt({ hlc: '001795300000123-0000-tv', at: 1795300000100 }), 1795300000100);
+      assert.strictEqual(P.playedAt({ hlc: '001795300000123-0000-tv', at: 1795300009999 }), 1795300000123, 'never after its version name');
+      assert.strictEqual(P.playedAt({ hlc: '001795300000123-0000-tv', late: 'x', at: -5 }), 1795300000123, 'damaged values are ignored');
+    });
+});
+test('continue watching: a late save still sorts right when another device\'s clock is ahead', function () {
+  // the tablet has read a record from a TV whose clock is an hour ahead: its version clock stays there for an hour, so
+  // its own saves all carry that hour; an on-time E18 and a late E19 must still come out E19 first
+  var share = new MemShare(), tab = share.view('tab'), clock = 1795300000000, ahead = clock + 3600000;
+  function now() { return clock; }
+  var hlc = new core.store.Hlc('ipad', now), st = new core.store.Store(tab, '/HP', hlc), P = core.progress, col = P.collectionFor('profilea');
+  hlc.observe(core.store.formatHlc(ahead, 0, 'tv'));
+  var s18 = new P.ProgressSession({ store: st, now: now }, 'profilea', 'e18', 2600000), s19;
+  return s18.start().then(function () { clock += 100000; return s18.stop(100000); })
+    .then(function () { clock += 600000; s19 = new P.ProgressSession({ store: st, now: now }, 'profilea', 'e19', 2600000); return s19.start(); })
+    .then(function () { clock += 300000; tab.online = false; return s19.stop(300000).catch(function () {}); })
+    .then(function () { clock += 30000; tab.online = true; return s19.flush(); })
+    .then(function () { return st.getAll(col); })
+    .then(function (all) {
+      assert.deepStrictEqual(P.continueWatching(all, 20, function () { return 'show:dh'; }, function () { return null; }).map(function (r) { return r.itemId; }), ['e19']);
+    });
+});
+test('continue watching: a leftover queued by an older version (no "at") says how long it waited', function () {
+  var share = new MemShare(), v = share.view('x'), clock = 1795300000000;
+  function now() { return clock; }
+  var st = new core.store.Store(v, '/HP', new core.store.Hlc('ipad', now)), P = core.progress;
+  var s = new P.ProgressSession({ store: st, now: now }, 'profilea', 'e18', 2600000);
+  return s.start().then(function () {
+    clock += 600000;
+    var body = { profileId: 'profilea', itemId: 'e18', positionMs: 212000, durationMs: 2600000, event: 'stop', watched: false, sessionId: 'old', basis: '' };
+    var left = new P.ProgressSession({ store: st, now: now, sessionId: 'old' }, 'profilea', 'e18');
+    left.restoreQueue([{ body: body, createdAt: clock - 500000 }], '');
+    return left.flush();
+  }).then(function () { return st.get(P.collectionFor('profilea'), 'e18'); })
+    .then(function (r) { assert.strictEqual(r.late, 500000); assert.strictEqual(r.at, undefined); assert.ok(P.playedAt(r) <= clock - 500000); });
+});
+test('hlc: peek is the clock now on its own scale and does not advance it', function () {
+  var t = 1000, h = new core.store.Hlc('a', function () { return t; });
+  assert.strictEqual(h.peek(), 1000); h.observe(core.store.formatHlc(5000, 3, 'b')); assert.strictEqual(h.peek(), 5000);
+  assert.strictEqual(h.tick(), core.store.formatHlc(5000, 4, 'a'));
+  t = 9000; assert.strictEqual(h.peek(), 9000);
 });
 test('progress: "hide" keeps the spot and leaves the row; the next save of any kind shows it again', function () {
   var share = new MemShare(), st = new core.store.Store(share.view('x'), '/HP', new core.store.Hlc('tv'));

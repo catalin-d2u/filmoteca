@@ -33,14 +33,17 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
     init(host: String, share: String, root: String, user: String, password: String, domain: String) throws {
         let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard SMBShareAdapter.isHost(h), let u = URL(string: "smb://\(h)"), u.host != nil else {
-            throw CoreError.invalid("Adresa routerului nu e bună: scrie doar adresa, de exemplu 192.168.0.1")
+            throw CoreError.invalid(L("Adresa routerului nu e bună: scrie doar adresa, de exemplu 192.168.0.1", "The router address is not valid: type only the address, for example 192.168.0.1"))
         }
         self.host = h; self.shareName = share; self.root = root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         cred = URLCredential(user: user.isEmpty ? "guest" : user, password: password, persistence: .forSession)
         self.domain = domain; url = u
-        guard let m = SMB2Manager(url: u, domain: domain, credential: cred) else { throw CoreError.invalid("Adresa routerului nu e bună") }
+        guard let m = SMB2Manager(url: u, domain: domain, credential: cred) else { throw CoreError.invalid(L("Adresa routerului nu e bună", "The router address is not valid")) }
+        m.timeout = Self.timeout
         _manager = m
     }
+    /// Seconds an answer of the router may take (AMSMB2 waits 60 by default: away from home that was minutes of waiting).
+    static let timeout: TimeInterval = 12
     /// A host name, an IPv4 address or a bracketed IPv6 address, optionally with a port; nothing else.
     static func isHost(_ h: String) -> Bool {
         h.range(of: #"^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]{2,45}\])(:[0-9]{1,5})?$"#, options: .regularExpression) != nil
@@ -49,7 +52,7 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
     func reset() {
         lock.withLock {
             connected = false
-            if let m = SMB2Manager(url: url, domain: domain, credential: cred) { _manager = m }
+            if let m = SMB2Manager(url: url, domain: domain, credential: cred) { m.timeout = Self.timeout; _manager = m }
         }
     }
     private func full(_ p: String) -> String {
@@ -124,7 +127,7 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
     }
     func playback(_ path: String, user: String, password: String, domain: String) throws -> (URL, [String]) {
         let enc = (shareName + "/" + full(path)).split(separator: "/").map { String($0).addingPercentEncoding(withAllowedCharacters: Self.segment) ?? "" }.joined(separator: "/")
-        guard let u = URL(string: "smb://\(host)/\(enc)") else { throw CoreError.invalid("Adresa fișierului nu e bună") }
+        guard let u = URL(string: "smb://\(host)/\(enc)") else { throw CoreError.invalid(L("Adresa fișierului nu e bună", "The file address is not valid")) }
         return (u, [":smb-user=\(user)", ":smb-pwd=\(password)", ":smb-domain=\(domain)"])
     }
     /// Characters left as they are inside one path segment; everything else (also ?, # and %) is percent-encoded.

@@ -16,7 +16,7 @@
   lsSet('hh.settings', settings);
 
   // ---------- share adapter over the JS service ----------
-  function cfg() { var s = settings.share; if (!s || !s.host) throw new Error('Folderul partajat nu este configurat'); return s; }
+  function cfg() { var s = settings.share; if (!s || !s.host) throw new Error(T.shareNotSet); return s; }
   /** Share call that always answers with a promise (a TV set up with only the media server gets a rejection, not a throw). */
   function sh(method, params) {
     try { params.cfg = cfg(); } catch (e) { return Promise.reject(e); }
@@ -102,10 +102,10 @@
     function next() {
       if (!queue.length || visited > 2000 || out.length > 10000) { out.failed = failed; return Promise.resolve(out); }
       var c = queue.shift(); visited++;
-      if (onProgress) onProgress('DLNA: ' + visited + ' foldere, ' + out.length + ' video');
+      if (onProgress) onProgress('DLNA: ' + visited + ' ' + T.folders + ', ' + out.length + ' video');
       return page(c, 0).catch(function (e) {
         // the media server itself not answering must not empty the library: the scan stops and the old one stays
-        if (c.id === '0') { var e2 = new Error('Serverul media nu răspunde (' + e.message + ')'); e2.code = 'HH_DLNA_DOWN'; throw e2; }
+        if (c.id === '0') { var e2 = new Error(T.dlnaDown + ' (' + e.message + ')'); e2.code = 'HH_DLNA_DOWN'; throw e2; }
         failed++; if (window.Diag) Diag.log('warn', 'DLNA folder "' + (c.path || '/') + '" not readable: ' + e.message);
       }).then(next);
     }
@@ -135,7 +135,7 @@
       .then(function (d) {
         dlna = d;
         var total = smbFiles.length + dlna.length, done = 0;
-        function tick() { done++; if (onProgress && done % 5 === 0) onProgress('Identificare fișiere ' + done + '/' + total); }
+        function tick() { done++; if (onProgress && done % 5 === 0) onProgress(T.identifying + ' ' + done + '/' + total); }
         return mapLimit(smbFiles, 2, function (f) {
           return idFor({ kind: 'smb', path: f.path, size: f.size, mtime: f.mtime }, function () { return Luna.svc('shareFingerprint', { cfg: settings.share, path: f.path, size: f.size }).then(function (r) { return r.itemId; }); })
             .then(function (id) { tick(); f.itemId = id; }, function (e) { if (window.Diag) Diag.log('bad', 'SMB fingerprint failed for ' + f.path + ': ' + e.message); throw e; });
@@ -218,8 +218,8 @@
   function maintain(profileIds, busy) {
     if (!(settings.share && settings.share.host)) return Promise.resolve(0);
     var last = lsGet('hh.maint', {}), now = Date.now(), cols = [];
-    profileIds.forEach(function (id) { try { cols.push(HH.progress.collectionFor(id), HH.subtitles.prefCollection(id)); } catch (e) { /* not a valid id */ } });
-    cols.push('meta', 'ratings');   // every new lookup of a title and every weekly IMDb download is one more version
+    profileIds.forEach(function (id) { try { cols.push(HH.progress.collectionFor(id), HH.subtitles.prefCollection(id), 'recs/' + id, 'stats/' + id); } catch (e) { /* not a valid id */ } });   // recs/<id>: "Pentru tine", "Lista mea"; stats/<id>: "Statisticile tale"
+    cols.push('meta', 'ratings', 'skips', 'segs');   // every new lookup of a title, weekly IMDb download or intro-time batch is one more version
     cols = cols.filter(function (c) { return !(last[c] > now - MAINT_MS && last[c] <= now); });
     var removed = 0;
     return cols.reduce(function (p, c) {

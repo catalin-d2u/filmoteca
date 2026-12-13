@@ -281,6 +281,8 @@ test('library.nextEpisode: following "next" from any episode ends', function () 
   Object.keys(lib.byItem).forEach(function (id) {
     var seen = {}, cur = id, n = 0;
     while (cur && n < 500) { assert.ok(!seen[cur], 'no loop from ' + id); seen[cur] = 1; var nx = L.nextEpisode(lib, cur); cur = nx && nx.itemId; n++; }
+    seen = {}; cur = id; n = 0;   // and "previous" only ever moves back
+    while (cur && n < 500) { assert.ok(!seen[cur], 'no loop back from ' + id); seen[cur] = 1; var pv = L.previousEpisode(lib, cur); if (pv) assert.ok(pv.sortKey < lib.byItem[cur].sortKey); cur = pv && pv.itemId; n++; }
   });
 });
 
@@ -359,9 +361,14 @@ test('skips: odd chapter lists and durations', function () {
   for (var i = 0; i < ROUNDS; i++) {
     var ch = []; for (var j = 0; j < int(8); j++) ch.push({ start: pick([int(3e6), -5, NaN, null, 0, 1e15]), end: pick([null, int(3e6), -1]), name: pick(['Opening', 'OP', 'Intro', 'Ending', 'ED', 'Preview', 'Chapter 1', '', null, 'Generic']) });
     var dur = pick([0, null, NaN, 1440000, 2700000, -1, 1e12]);
-    var res = clean(function () { return K.resolve({ parsed: {} }, { chapters: ch, aniskip: null, marks: null, durationMs: dur }); }, 'resolve #' + i);
+    var segs = []; for (var q = 0; q < int(5); q++) segs.push([pick(['intro', 'recap', 'credits', 'x', null]), pick([int(3e6), -5, NaN, null, 0]), pick([null, int(3e6), -1, 1e15]), pick([null, 'from-start']), pick(['t', 'i', null])]);
+    ch.forEach(function (c) { if (Math.random() < 0.3) c.name = pick(['Recap', 'Previously', 'Rezumat', 'Résumé de l\'épisode']); });
+    var res = clean(function () { return K.resolve({ parsed: {} }, { chapters: ch, aniskip: pick([null, [['recap', int(3e5), int(6e5), 0]]]), segs: pick([null, segs]), marks: null, durationMs: dur }); }, 'resolve #' + i);
     if (res instanceof Error || !res) continue;
     if (res.intro) assert.ok(res.intro.end > res.intro.start, 'intro ends after it starts');
+    if (res.recap) assert.ok(res.recap.end - res.recap.start >= 5000, 'recap at least 5 s');
+    if (res.recap && res.intro) assert.ok(res.recap.end <= res.intro.start || res.recap.start >= res.intro.end, 'recap and intro do not overlap: ' + JSON.stringify(res));
+    clean(function () { return K.inRecap(res, int(3e6)); }, 'inRecap');
     clean(function () { return K.inIntro(res, int(3e6)); }, 'inIntro');
     var at = clean(function () { return K.upNextAt(res, dur); }, 'upNextAt');
     assert.ok(at === null || isFinite(at), 'up-next time is a number or none: ' + at);

@@ -49,12 +49,13 @@ public enum Subtitles {
         return out.sorted { $0.score != $1.score ? $0.score > $1.score : $0.name < $1.name }
     }
     static func split(_ s: String) -> [String] { s.components(separatedBy: CharacterSet(charactersIn: "._ -[]()")) }
-    static func label(_ lang: String?, _ flags: [String], _ format: String) -> String {
-        var s = lang.flatMap { names[$0] } ?? "Limbă necunoscută"
-        if flags.contains("forced") { s += " (forțate)" }
+    /// The name shown for a subtitle file, in Romanian or (english) in English.
+    public static func label(_ lang: String?, _ flags: [String], _ format: String, english: Bool = false) -> String {
+        var s = lang.flatMap { names[$0] } ?? (english ? "Unknown language" : "Limbă necunoscută")
+        if flags.contains("forced") { s += english ? " (forced)" : " (forțate)" }
         if flags.contains("sdh") { s += " (SDH)" }
-        if format == "ass" || format == "ssa" { s += " · stilizate" }
-        if kindOf(format) == "bitmap" { s += " · imagine (nu se poate converti)" }
+        if format == "ass" || format == "ssa" { s += english ? " · styled" : " · stilizate" }
+        if kindOf(format) == "bitmap" { s += english ? " · picture (cannot be converted)" : " · imagine (nu se poate converti)" }
         return s
     }
     public static func pickDefault(_ tracks: [SubtitleTrack], prefs: [String] = ["ro", "en"]) -> Int? {

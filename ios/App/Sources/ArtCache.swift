@@ -22,10 +22,11 @@ actor ArtCache {
 
     nonisolated func cached(_ url: String) -> UIImage? { memory.object(forKey: url as NSString) }
 
-    func image(_ url: String) async -> UIImage? {
+    /// share false: this device only (suggestions from TMDB/AniList: many, and not the household's own titles).
+    func image(_ url: String, share useShare: Bool = true) async -> UIImage? {
         if let i = memory.object(forKey: url as NSString) { return i }
         if let t = inflight[url] { return await t.value }
-        let t = Task<UIImage?, Never> { await self.load(url) }
+        let t = Task<UIImage?, Never> { await self.load(url, useShare: useShare) }
         inflight[url] = t
         let img = await t.value
         inflight[url] = nil
@@ -33,7 +34,8 @@ actor ArtCache {
         return img
     }
 
-    private func load(_ url: String) async -> UIImage? {
+    private func load(_ url: String, useShare: Bool) async -> UIImage? {
+        let share = useShare ? self.share : nil
         let name = String(SHA256Hasher.hex(url).prefix(32)) + ".jpg"
         let file = dir.appendingPathComponent(name)
         if let d = try? Data(contentsOf: file), let i = Self.decode(d) { return i }
@@ -57,11 +59,12 @@ actor ArtCache {
 /// Async image backed by ArtCache, with a fade-in and a placeholder.
 struct ArtImage<Placeholder: View>: View {
     let url: String?
+    var share = true
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var image: UIImage?
 
-    init(url: String?, @ViewBuilder placeholder: @escaping () -> Placeholder) {
-        self.url = url; self.placeholder = placeholder
+    init(url: String?, share: Bool = true, @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.url = url; self.share = share; self.placeholder = placeholder
         _image = State(initialValue: url.flatMap { ArtCache.shared.cached($0) })
     }
 
@@ -71,13 +74,16 @@ struct ArtImage<Placeholder: View>: View {
         Color.clear
             .overlay { placeholder() }
             .overlay {
-                if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity) }
+                // a picture wider or taller than its frame is clipped when drawn, but would still take touches outside
+                // the frame (the Descoperă cover took the swipes meant for the row of services above it)
+                if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity).allowsHitTesting(false) }
             }
             .clipped()
+            .contentShape(Rectangle())
         .task(id: url) {
             guard let url else { image = nil; return }
             if image != nil, ArtCache.shared.cached(url) === image { return }
-            let img = await ArtCache.shared.image(url)
+            let img = await ArtCache.shared.image(url, share: share)
             withAnimation(.easeOut(duration: 0.25)) { image = img }
         }
     }
