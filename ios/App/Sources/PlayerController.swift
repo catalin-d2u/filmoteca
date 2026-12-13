@@ -198,29 +198,48 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let pick = Subtitles.pickSidecar(e.file.subtitles, remembered: rememberedSub)
         var missed: [Int] = []
         for (i, t) in e.file.subtitles.enumerated() where t.kind != "bitmap" {
-            let got = try? await adapter.read(Self.sidecarPath(t))
+            let got = await Self.readSidecar(t, adapter)
             guard gen == generation, !closing else { return }
-            if let raw = got { addSidecar(e, i, t, raw, enforce: i == pick) } else { missed.append(i) }
+            switch got {
+            case .data(let raw): addSidecar(e, i, t, raw, enforce: i == pick)
+            case .gone: break   // deleted or renamed since the scan: nothing to wait for
+            case .noAnswer: missed.append(i)
+            }
         }
         guard !missed.isEmpty else { return }
         // The stick answered too slowly (weak Wi-Fi): playback starts without them, and the missing files are asked for
         // again a few times (about 4 minutes of waiting in all) while the same episode is open.
-        Task { [weak self] in
-            var left = missed
+        Diagnostics.shared.log("Subtitle file(s) not read yet, trying again while the episode plays: " + missed.map { e.file.subtitles[$0].name }.joined(separator: ", "))
+        Task { [weak self, missed] in
+            var waiting = missed
             for wait in [2, 5, 10, 20, 30, 30, 30, 30, 30, 30] as [UInt64] {
                 try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
                 guard let self, gen == self.generation, !self.closing else { return }
                 var still: [Int] = []
-                for i in left {
+                for i in waiting {
                     let t = e.file.subtitles[i]
-                    let got = try? await adapter.read(Self.sidecarPath(t))
+                    let got = await Self.readSidecar(t, adapter)
                     guard gen == self.generation, !self.closing else { return }
-                    if let raw = got { self.addSidecar(e, i, t, raw, enforce: i == pick && !self.userPickedSub) } else { still.append(i) }
+                    switch got {
+                    case .data(let raw):
+                        self.addSidecar(e, i, t, raw, enforce: i == pick && !self.userPickedSub)
+                        Diagnostics.shared.log("Subtitle file read on a later try: " + t.name)
+                    case .gone: break
+                    case .noAnswer: still.append(i)
+                    }
                 }
-                left = still
-                if left.isEmpty { return }
+                waiting = still
+                if waiting.isEmpty { return }
             }
+            Diagnostics.shared.log("Subtitle file(s) still not read after 4 minutes: " + waiting.map { e.file.subtitles[$0].name }.joined(separator: ", "))
         }
+    }
+    private enum SidecarRead { case data(Data), gone, noAnswer }
+    private static func readSidecar(_ t: SubtitleTrack, _ adapter: AppShare) async -> SidecarRead {
+        do { return .data(try await adapter.read(sidecarPath(t))) }
+        catch let e as POSIXError where e.code == .ENOENT { return .gone }
+        catch CoreError.notFound { return .gone }
+        catch { return .noAnswer }
     }
     private static func sidecarPath(_ t: SubtitleTrack) -> String { (t.dir.map { $0.isEmpty ? "" : $0 + "/" } ?? "") + t.name }
     private func addSidecar(_ e: Entry, _ i: Int, _ t: SubtitleTrack, _ raw: Data, enforce: Bool) {

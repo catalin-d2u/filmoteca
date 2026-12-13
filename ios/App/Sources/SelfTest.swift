@@ -453,9 +453,24 @@ final class SelfTest: ObservableObject {
         let p = await newPlayer()
         defer { p.leave() }
         await p.open(e, model: m, meta: nil, fromStart: false)
+        guard p.sidecarFiles.isEmpty else { return "open() waited for the subtitle retries" }   // the first retry is 2 s after play()
         guard await waitFor(12, { p.timeMs >= 500 }) else { return "the clip did not play while the subtitle file was missing" }
         guard await waitFor(20, { !p.sidecarFiles.isEmpty }) else { return "the subtitle file never came (left to fail: \(share.failFirstReads[srt] ?? -1))" }
         guard share.failFirstReads[srt] == 0, p.sidecarFiles.count == 1 else { return "reads: \(share.failFirstReads), files: \(p.sidecarFiles.count)" }
+        // Back: no more reads after it, and the spot reaches this share before the next check builds a new one (a save
+        // still pending would be copied there by flushLeftovers and look like a spot for an episode that never played)
+        p.leave()
+        guard await waitFor(5, { !self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot was not saved after Back" }
+        // the file never answers this time: after Back it is not asked for any more
+        share.failFirstReads = [srt: 99]
+        let p2 = await newPlayer()
+        await p2.open(e, model: m, meta: nil, fromStart: false)
+        guard await waitFor(12, { p2.timeMs >= 500 }) else { return "the clip did not play the second time" }
+        p2.leave()
+        guard await waitFor(5, { !self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot was not saved after the second Back" }
+        let leftAtBack = share.failFirstReads[srt] ?? 0
+        await sleep(7000)   // past the 2 s and 5 s retries
+        guard share.failFirstReads[srt] == leftAtBack, p2.sidecarFiles.isEmpty else { return "the subtitle file was asked for again after Back (\(leftAtBack) → \(share.failFirstReads[srt] ?? -1))" }
         return nil
     }
     func ratingsAndOldLookups() async -> String? {
