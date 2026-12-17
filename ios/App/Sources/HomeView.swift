@@ -98,7 +98,7 @@ struct HomeView: View {
             if screen == "search" { demoSearch = true }
             if screen == "detail" { openDetail = model.library.titles.values.first { $0.title == "Bleach" } }
             if screen == "autoscan" { scanning = true; scanText = L("Caut episoade noi…", "Looking for new episodes…") }
-            if ["player", "tracks", "upnext", "swipe"].contains(screen) || screen.hasPrefix("subsize") { demoPlayer = model.library.byItem["f1_demo0"] }
+            if ["player", "tracks", "upnext", "swipe", "episodes", "speed", "doubletap", "scrub", "locked"].contains(screen) || screen.hasPrefix("subsize") { demoPlayer = model.library.byItem["f1_demo0"] }
         }
         .navigationDestination(item: $openDetail) { t in TitleDetailView(title: t) }
         .navigationDestination(item: $demoPlayer) { e in PlayerView(entry: e, fromStart: false) }
