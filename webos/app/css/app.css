@@ -626,7 +626,7 @@ body.pointer [data-f] { cursor: pointer; }
 .pausescr { position: absolute; inset: 0; z-index: 6; pointer-events: none; display: block !important; opacity: 0; visibility: hidden; transition: opacity .3s ease, visibility 0s linear .3s;
   background: linear-gradient(90deg, rgba(4,5,8,.9) 0%, rgba(4,5,8,.7) 42%, rgba(4,5,8,.25) 75%, rgba(4,5,8,.1) 100%); }
 .pausescr.on { opacity: 1; visibility: visible; transition: opacity .8s ease, visibility 0s; }
-.pausescr .q { position: absolute; left: 140px; top: 320px; width: 1100px; transform: translateY(20px); transition: transform .8s cubic-bezier(.2,.8,.2,1); }
+.pausescr .q { position: absolute; left: 140px; top: 320px; white-space: normal; width: 1100px; transform: translateY(20px); transition: transform .8s cubic-bezier(.2,.8,.2,1); }
 .pausescr.on .q { transform: none; }
 .pausescr .k { font-size: 30px; color: #c8cdd8; }
 .pausescr h1 { font-size: 92px; font-weight: 900; margin: 10px 0 8px; letter-spacing: -1px; line-height: 1.05; }
@@ -637,8 +637,6 @@ body.pointer [data-f] { cursor: pointer; }
 .pausescr .desc { font-size: 32px; line-height: 1.4; color: #d6dae3; max-width: 1060px; margin: -6px 0 30px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .pausescr .pos .bar { width: 520px; height: 6px; margin-top: 16px; border-radius: 3px; background: rgba(255,255,255,.22); overflow: hidden; }
 .pausescr .pos .bar i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; background: var(--accent); }
-.pausescr .pz { position: absolute; right: 120px; bottom: 100px; font-size: 32px; font-weight: 800; display: flex; align-items: center; gap: 16px; opacity: .9; }
-.pausescr .pz .ico { font-size: 40px; }
 #player.paused-scr #subs-overlay, #player.paused-scr #video::-webkit-media-text-track-container { opacity: 0; }
 /* "Episoade": the season's episodes, the one playing marked */
 .panel .eps .item { gap: 22px; }
@@ -653,3 +651,45 @@ body.pointer [data-f] { cursor: pointer; }
 #osd .seek.focus { box-shadow: none; transform: none; }   /* the bar itself shows its focus (thicker, white knob): no box around it */
 #osd .osd-head { transition: opacity .2s ease; }
 #osd.seeking .osd-head { opacity: 0; }   /* the time bubble goes where the title is */
+
+/* pause screen in motion (OLED: nothing stays put). B: the title's pictures in turn, slow zoom/pan, text drifting and moving every
+   minute; C (after 5 min, .amb): pictures dimmed, a clock block wandering. Only opacity/transform animate. */
+.pausescr .pbg { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+.pausescr .pslide { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: 0; transition: opacity 1.6s ease; }
+.pausescr .pslide.on { opacity: 1; }
+.pausescr .pslide img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pausescr .pslide.kb0 { animation: hh-kb0 10s linear both; } .pausescr .pslide.kb1 { animation: hh-kb1 10s linear both; }
+.pausescr .pslide.kb2 { animation: hh-kb2 10s linear both; } .pausescr .pslide.kb3 { animation: hh-kb3 10s linear both; }
+.pausescr .pslide.solo { animation: hh-kb0 40s ease-in-out infinite alternate; }
+@keyframes hh-kb0 { from { transform: scale(1.02); } to { transform: translate3d(-40px, -20px, 0) scale(1.09); } }
+@keyframes hh-kb1 { from { transform: translate3d(-30px, -10px, 0) scale(1.09); } to { transform: translate3d(20px, 10px, 0) scale(1.03); } }
+@keyframes hh-kb2 { from { transform: translate3d(20px, 15px, 0) scale(1.03); } to { transform: translate3d(-30px, -15px, 0) scale(1.1); } }
+@keyframes hh-kb3 { from { transform: translate3d(0, 20px, 0) scale(1.1); } to { transform: translate3d(30px, 0, 0) scale(1.04); } }
+.pausescr .pshade, .pausescr .pdark { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.pausescr.withbg .pshade { background: linear-gradient(90deg, rgba(4,5,8,.88) 0%, rgba(4,5,8,.6) 42%, rgba(4,5,8,.2) 75%, rgba(4,5,8,.1) 100%), linear-gradient(transparent 70%, rgba(4,5,8,.6)); }
+.pausescr .pdark { opacity: 0; transition: opacity 4s ease; background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,.6), rgba(0,0,0,.9) 70%, #000); }
+.pausescr.amb .pdark { opacity: 1; }
+.pausescr .pmv { position: absolute; left: 0; top: 0; width: 0; height: 0; transition: opacity 1.2s ease; }
+.pausescr .pmv.out { opacity: 0; }
+.pausescr .pmz { left: auto; top: auto; right: 110px; bottom: 90px; }
+.pausescr .pdr { position: absolute; left: 0; top: 0; width: 0; height: 0; animation: hh-drift 22s ease-in-out infinite alternate; }
+.pausescr .pdr.r { animation-duration: 17s; animation-direction: alternate-reverse; }
+@keyframes hh-drift { 0% { transform: translate3d(-14px, -8px, 0); } 50% { transform: translate3d(10px, 9px, 0); } 100% { transform: translate3d(14px, -6px, 0); } }
+.pausescr .pz { position: absolute; right: 0; bottom: 0; display: flex; align-items: center; gap: 22px; padding: 20px 34px 20px 22px; border-radius: 999px; white-space: nowrap;
+  background: rgba(10,12,18,.62); border: 2px solid rgba(255,255,255,.14); }
+.pausescr .ic { width: 72px; height: 72px; border-radius: 50%; background: var(--accent); display: flex; align-items: center; justify-content: center; flex: none; }
+.pausescr .ic svg { width: 34px; height: 34px; fill: #1a1200; }
+.pausescr .pz .l { font-size: 44px; font-weight: 900; line-height: 1; }
+.pausescr .pz .s { font-size: 26px; color: #c8cdd8; margin-top: 8px; }
+.pausescr .psv { opacity: 0; }
+.pausescr.amb .psv { opacity: .92; } .pausescr.amb .psv.out { opacity: 0; }
+.pausescr.amb .pmq, .pausescr.amb .pmz { opacity: 0; }
+.pausescr .svi { position: absolute; left: 0; top: 0; width: 760px; }
+.pausescr .svi .clk { font-size: 150px; font-weight: 200; letter-spacing: -4px; line-height: 1; }
+.pausescr .svi .t { font-size: 56px; font-weight: 900; margin-top: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pausescr .svi .e { font-size: 30px; color: #c8cdd8; margin-top: 8px; }
+.pausescr .svi .e b { color: var(--accent); }
+.pausescr .svi .bar { width: 420px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.2); margin-top: 22px; overflow: hidden; }
+.pausescr .svi .bar i { display: block; width: 100%; height: 100%; transform-origin: 0 50%; background: var(--accent); }
+.pausescr .svi .p { display: flex; align-items: center; gap: 14px; margin-top: 26px; font-size: 28px; color: #e6e9ef; }
+.pausescr .svi .p .ic { width: 46px; height: 46px; } .pausescr .svi .p .ic svg { width: 22px; height: 22px; }

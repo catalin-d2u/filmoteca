@@ -584,18 +584,76 @@
     var ep = entry.kind !== 'movie' && cut > 0 ? '<b>' + esc(sub.slice(0, cut)) + '</b>' + esc(sub.slice(cut)) : esc(sub);
     // the episode's (or the film's) description, from the details already saved for the library; none known = no line
     var md = entry.kind !== 'movie' ? Meta.episode(entry) : Meta.get(entry.titleKey), desc = md && md.overview ? String(md.overview) : '';
-    box.classList.toggle('withd', !!desc);
-    box.innerHTML = '<div class="q"><div class="k">' + T.watchingNow + '</div><h1>' + esc($('osd-title').textContent) + '</h1>' + (sub ? '<div class="epl">' + ep + '</div>' : '') +
-      (desc ? '<div class="desc">' + esc(desc) + '</div>' : '') +
-      (d ? '<div class="pos">' + T.pauseLeft.replace('{n}', Math.max(1, Math.round((d - t) / 60))) + '<div class="bar"><i style="transform:scaleX(' + Math.min(1, t / d) + ')"></i></div></div>' : '') +
-      '</div><div class="pz">' + Icon.x('pause') + ' ' + T.pausedLbl + '</div>';
+    var left = d ? T.pauseLeft.replace('{n}', Math.max(1, Math.round((d - t) / 60))) : '', bar = d ? '<div class="bar"><i style="transform:scaleX(' + Math.min(1, t / d) + ')"></i></div>' : '';
+    var arts = pauseArt(), title = esc($('osd-title').textContent), hint = '<span class="ic">' + Icon.x('pause') + '</span>';
+    stopPauseMotion();
+    box.classList.toggle('withd', !!desc); box.classList.toggle('withbg', arts.length > 0); box.classList.remove('amb');
+    // B: pictures of the title in turn (slow zoom/pan) with the text drifting; C (after 5 min): the pictures darkened, a clock block that wanders
+    box.innerHTML = (arts.length ? '<div class="pbg">' + arts.map(function (u, i) { return '<div class="pslide" data-i="' + i + '">' + Meta.img(u, 'pimg') + '</div>'; }).join('') + '</div>' : '') +
+      '<div class="pshade"></div><div class="pdark"></div>' +
+      '<div class="pmv pmq"><div class="pdr"><div class="q"><div class="k">' + T.watchingNow + '</div><h1>' + title + '</h1>' + (sub ? '<div class="epl">' + ep + '</div>' : '') +
+      (desc ? '<div class="desc">' + esc(desc) + '</div>' : '') + (d ? '<div class="pos">' + left + bar + '</div>' : '') + '</div></div></div>' +
+      '<div class="pmv pmz"><div class="pdr r"><div class="pz">' + hint + '<div><div class="l">' + T.pausedLbl + '</div><div class="s">' + T.pauseAnyKey + '</div></div></div></div></div>' +
+      '<div class="pmv psv"><div class="pdr"><div class="svi"><div class="clk"></div><div class="t">' + title + '</div><div class="e">' + ep + (left ? ' · ' + esc(left) : '') + '</div>' + bar +
+      '<div class="p">' + hint + T.pausedLbl + ' · ' + T.pauseAnyKey + '</div></div></div></div>';
     hideSkip();
     box.classList.remove('hidden'); void box.offsetWidth; box.classList.add('on'); $('player').classList.add('paused-scr');
     state.pauseScr = true;
+    startPauseMotion(box);
   }
+  /** Pictures for the pause screen: the episode's still, the title's backdrop, then stills of other episodes (at most 6). */
+  function pauseArt() {
+    var list = [], m = Meta.get(entry.titleKey), em = entry.kind !== 'movie' ? Meta.episode(entry) : null;
+    function add(u) { if (u && list.indexOf(u) < 0 && list.length < 6) list.push(u); }
+    add(em && em.still); add(m && m.backdrop);
+    if (m && m.episodes) Object.keys(m.episodes).forEach(function (k) { add(m.episodes[k] && m.episodes[k].still); });
+    return list;
+  }
+  // nothing may stand still on an OLED: the text moves to another spot every minute (it also drifts a little all the time),
+  // the pictures change every 8 s, and after 5 minutes only a dim clock block is left, moving every 45 s
+  var QSPOTS = [[0, 0], [0, 140], [200, 80], [200, -110], [80, -60]], ZSPOTS = [[0, 0], [-60, -40], [-260, 0], [-140, -60], [-20, -20]];
+  var SVSPOTS = [[160, 560], [1060, 160], [180, 160], [1000, 600], [560, 380]];
+  var pm = { slide: null, spot: null, amb: null, clock: null, fade: null, idx: 0, n: 0, k: 0 };
+  function startPauseMotion(box) {
+    var slides = box.querySelectorAll('.pslide'), slideMs = window.__hhPauseSlideMs || 8000;
+    pm.idx = 0; pm.n = slides.length; pm.k = 0;
+    if (pm.n) { slides[0].className = 'pslide on kb0' + (pm.n === 1 ? ' solo' : ''); }
+    if (pm.n > 1) pm.slide = setInterval(function () {
+      var prev = slides[pm.idx]; pm.idx = (pm.idx + 1) % pm.n; var cur = slides[pm.idx];
+      prev.classList.remove('on'); cur.className = 'pslide on kb' + (pm.idx % 4);
+      setTimeout(function () { if (!prev.classList.contains('on')) prev.className = 'pslide'; }, 2000);   // its zoom stops once it has faded out
+    }, slideMs);
+    pm.spot = setInterval(function () { moveSpot(box, false); }, window.__hhPauseSpotMs || 60000);
+    pm.amb = setTimeout(function () {
+      box.classList.add('amb'); clearInterval(pm.spot); pm.k = 0; placeSaver(box); tickClock(box);
+      pm.clock = setInterval(function () { tickClock(box); }, 15000);
+      pm.spot = setInterval(function () { moveSpot(box, true); }, window.__hhPauseSaverMoveMs || 45000);
+    }, window.__hhPauseAmbientMs || 300000);
+  }
+  function moveSpot(box, saver) {
+    var els = saver ? [box.querySelector('.psv')] : [box.querySelector('.pmq'), box.querySelector('.pmz')];
+    els.forEach(function (el) { if (el) el.classList.add('out'); });
+    clearTimeout(pm.fade);
+    pm.fade = setTimeout(function () {
+      pm.k++;
+      if (saver) placeSaver(box);
+      else { var q = QSPOTS[pm.k % QSPOTS.length], z = ZSPOTS[pm.k % ZSPOTS.length];
+        els[0].style.transform = 'translate3d(' + q[0] + 'px,' + q[1] + 'px,0)'; els[1].style.transform = 'translate3d(' + z[0] + 'px,' + z[1] + 'px,0)'; }
+      els.forEach(function (el) { if (el) el.classList.remove('out'); });
+    }, 1300);
+  }
+  function placeSaver(box) { var el = box.querySelector('.psv'), p = SVSPOTS[pm.k % SVSPOTS.length]; if (el) el.style.transform = 'translate3d(' + p[0] + 'px,' + p[1] + 'px,0)'; }
+  function tickClock(box) { var c = box.querySelector('.psv .clk'), n = new Date(); if (c) c.textContent = (n.getHours() < 10 ? '0' : '') + n.getHours() + ':' + (n.getMinutes() < 10 ? '0' : '') + n.getMinutes(); }
+  function stopPauseMotion() { clearInterval(pm.slide); clearInterval(pm.spot); clearTimeout(pm.amb); clearInterval(pm.clock); clearTimeout(pm.fade); pm.slide = pm.spot = pm.amb = pm.clock = pm.fade = null; }
+  var pauseClear = null;
   function hidePauseScreen() {
-    clearTimeout(pauseTimer);
-    var box = $('pausescr'); if (box) { box.classList.remove('on'); box.classList.add('hidden'); }
+    clearTimeout(pauseTimer); stopPauseMotion();
+    var box = $('pausescr');
+    if (box && box.classList.contains('on')) {
+      box.classList.remove('on'); box.classList.add('hidden');
+      // once faded out, drop the pictures and their animations (nothing keeps running behind the player)
+      clearTimeout(pauseClear); pauseClear = setTimeout(function () { if (!box.classList.contains('on')) { box.innerHTML = ''; box.classList.remove('amb'); } }, 400);
+    } else if (box) { box.classList.remove('on'); box.classList.add('hidden'); }
     var pl = $('player'); if (pl) pl.classList.remove('paused-scr');
     if (state) state.pauseScr = false;
   }

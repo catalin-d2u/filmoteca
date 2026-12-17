@@ -450,6 +450,40 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var pdGone = await page.evaluate(function () { return !document.querySelector('#pausescr .desc') && !document.getElementById('pausescr').classList.contains('withd'); });
     step('pause screen: the episode description shows under the name (as text, at most 3 lines) when known, and no empty line when not',
       !ps.desc && pd && pd.text === D && pd.tags === 0 && pd.lines <= 3 && pd.lines >= 2 && pd.withd && pdGone, JSON.stringify({ before: ps.desc, pd: pd, gone: pdGone }));
+    // in motion (OLED): the title's pictures take turns, the text moves to another spot, and later (5 min on the TV) only a dim clock block
+    // is left, moving; any key stops it all and the pictures are dropped once it has faded out
+    await page.keyboard.press('ArrowUp');
+    await page.evaluate(function () {
+      window.__hhOrigEp = Meta.episode; window.__hhOrigGet = Meta.get;
+      Meta.episode = function () { return { still: 'img/icon.png?a' }; };
+      Meta.get = function (k) { var m = window.__hhOrigGet(k) || {}; var c = {}; for (var x in m) c[x] = m[x]; c.backdrop = 'img/icon.png?b'; c.episodes = { s1e9: { still: 'img/icon.png?c' }, s1e8: { still: 'img/icon.png?a' } }; return c; };
+      window.__hhPauseSlideMs = 700; window.__hhPauseSpotMs = 2000; window.__hhPauseAmbientMs = 5000; window.__hhPauseSaverMoveMs = 2000;
+      Player.onKey({ keyCode: 27 }); });
+    await page.waitForSelector('#pausescr.on', { timeout: 5000 });
+    var mv0 = await page.evaluate(function () { var b = document.getElementById('pausescr'), on = b.querySelector('.pslide.on');
+      return { slides: b.querySelectorAll('.pslide').length, on: on && on.dataset.i, kb: on && /kb\d/.test(on.className), bg: b.classList.contains('withbg'), hint: b.querySelector('.pz').textContent }; });
+    await sleep(1000);
+    var mv1 = await page.evaluate(function () { var on = document.querySelector('#pausescr .pslide.on'); return { on: on && on.dataset.i, onCount: document.querySelectorAll('#pausescr .pslide.on').length }; });
+    await sleep(2600);
+    var mv2 = await page.evaluate(function () { return document.querySelector('#pausescr .pmq').style.transform; });
+    await sleep(3000);
+    var mv3 = await page.evaluate(function () { var b = document.getElementById('pausescr'), sv = b.querySelector('.psv');
+      return { amb: b.classList.contains('amb'), clock: b.querySelector('.psv .clk').textContent, svOp: +getComputedStyle(sv).opacity, svT: sv.style.transform, qOp: +getComputedStyle(b.querySelector('.pmq')).opacity,
+        dark: +getComputedStyle(b.querySelector('.pdark')).opacity, slides: b.querySelectorAll('.pslide').length }; });
+    await page.screenshot({ path: path.join(shots, '12b3-pause-ambient.png') });
+    await sleep(2000);
+    var mv4 = await page.evaluate(function () { return document.querySelector('#pausescr .psv').style.transform; });
+    await page.keyboard.press('ArrowUp');
+    await sleep(700);
+    var mv5 = await page.evaluate(function () { var b = document.getElementById('pausescr'); return { on: b.classList.contains('on'), html: b.innerHTML.length, amb: b.classList.contains('amb'), osd: !document.getElementById('osd').classList.contains('hidden'), paused: document.getElementById('video').paused }; });
+    await sleep(1200);
+    var mv6 = await page.evaluate(function () { return document.getElementById('pausescr').innerHTML.length; });
+    await page.evaluate(function () { Meta.episode = window.__hhOrigEp; Meta.get = window.__hhOrigGet; window.__hhPauseSlideMs = window.__hhPauseSpotMs = window.__hhPauseAmbientMs = window.__hhPauseSaverMoveMs = 0; Player.onKey({ keyCode: 27 }); });
+    await page.waitForSelector('#pausescr.on', { timeout: 5000 });
+    step('pause screen in motion: pictures take turns with a slow zoom, the text moves, "Pauză · Apasă orice buton ca să revii"; later a dim clock block that moves; a key stops it all',
+      mv0.slides === 3 && mv0.on === '0' && mv0.kb && mv0.bg && /Apasă orice buton ca să revii/.test(mv0.hint) && mv1.on !== '0' && mv1.onCount === 1 && /translate3d/.test(mv2) &&
+      mv3.amb && /^\d\d:\d\d$/.test(mv3.clock) && mv3.svOp > 0.5 && mv3.qOp < 0.2 && mv3.dark > 0.3 && mv3.slides === 3 && mv4 && mv4 !== mv3.svT &&
+      !mv5.on && mv5.osd && mv5.paused && mv6 === 0, JSON.stringify({ mv0: mv0, mv1: mv1, mv2: mv2, mv3: mv3, mv4: mv4, mv5: mv5, mv6: mv6 }));
     await page.screenshot({ path: path.join(shots, '12b-pause-screen.png') });
     await page.keyboard.press('ArrowUp');
     var psKey = await page.evaluate(function () { return { on: document.getElementById('pausescr').classList.contains('on'), osd: !document.getElementById('osd').classList.contains('hidden'), paused: document.getElementById('video').paused }; });
