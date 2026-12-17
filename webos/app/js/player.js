@@ -911,6 +911,6 @@
 
   window.Player = { open: open, close: close, onKey: onKey, isOpen: function () { return !$('player').classList.contains('hidden'); }, fmt: fmt, session: function () { return session; },
     startedAt: function () { return (state && state.startWall) || 0; },
-    preview: { skip: showSkip, upNext: showUpNext, pause: function () { hideOsd(); drawPauseScreen(); }, still: function (n, exitS) { autoChain = n; if (exitS) STILL_EXIT_S = exitS; }, hide: function () { hideSkip(); hideUpNext(); } },   // for the demo screenshots (tools/dev/tv-demo.js)
+    preview: { skip: showSkip, upNext: showUpNext, pause: function () { if (v && state && entry) { hideOsd(); drawPauseScreen(); } }, still: function (n, exitS) { autoChain = n; if (exitS) STILL_EXIT_S = exitS; }, hide: function () { hideSkip(); hideUpNext(); } },   // for the demo screenshots (tools/dev/tv-demo.js)
     embedded: function () { var j = state && state.embedActive; return j && { lines: j.cues.length, ranges: j.ranges.map(function (r) { return [r[0], r[1]]; }), resumeAt: j.resumeAt, atEnd: j.atEnd, running: j.running }; } };   // browser test
 })();
