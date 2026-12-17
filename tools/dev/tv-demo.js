@@ -83,6 +83,17 @@ var FILES = [
     if (u) { var i = document.createElement('img'); i.src = u; i.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1'; document.getElementById('video').after(i); }
     Player.preview.pause(); });
   await sleep(2500); await shot('tv-pause-screen');
+  // HH_DEMO_ART: also print a few raw pictures (backdrops, episode stills) for design mockups made offline
+  if (process.env.HH_DEMO_ART) {
+    var arts = await page.evaluate(function () { var l = Data.lib(), out = [];
+      ['f1_demo5', 'f1_demo0', 'f1_demo3'].forEach(function (id) { var e = l.byItem[id], m = Meta.get(e.titleKey), ep = Meta.episode(e);
+        if (m && m.backdrop) out.push(m.backdrop); if (ep && ep.still) out.push(ep.still);
+        Object.keys((m && m.episodes) || {}).slice(1, 4).forEach(function (k) { if (m.episodes[k].still) out.push(m.episodes[k].still); }); });
+      return out; });
+    for (var a = 0; a < arts.length; a++) {
+      try { var r = await fetch(arts[a]); var f = path.join(out, 'art-' + a + '.jpg'); fs.writeFileSync(f, Buffer.from(await r.arrayBuffer())); shots.push(['art-' + a, f]); console.log('art-' + a + ' ' + arts[a]); } catch (err) { console.log('art failed', arts[a], err.message); }
+    }
+  }
   await browser.close(); dev.close();
   if (process.env.HH_PRINT) shots.forEach(function (s) { console.log('=====BEGIN ' + s[0]); console.log(fs.readFileSync(s[1]).toString('base64').replace(/.{1,76}/g, '$&\n').trim()); console.log('=====END'); });
   console.log('screenshots in ' + out);

@@ -15,4 +15,4 @@ jobs:
         run: node tools/dev/meta-live.js
       - run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Screenshots (home, rows, series page, player, audio/subtitle panel)
-        run: HH_PRINT=1 node tools/dev/tv-demo.js dist/tv-demo
+        run: HH_PRINT=1 HH_DEMO_ART=1 node tools/dev/tv-demo.js dist/tv-demo
