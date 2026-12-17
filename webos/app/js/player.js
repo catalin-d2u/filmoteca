@@ -428,6 +428,7 @@
     var intro = offersSkip((!state.firstFrame && state.target ? state.target : v.currentTime) * 1000);
     hidePauseScreen();
     paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime, true);   // drawn while still hidden: the knob does not slide in from the old spot
+    void osd.offsetWidth;   // let that land before the transitions come back with the bar
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
     drawActions(intro);
     Nav.setLayer(osd);
@@ -549,6 +550,7 @@
   /** The bar: transforms only (the TV's graphics chip moves them without redrawing); nothing is drawn while it is hidden. */
   function paintSeek(t, force) {
     var seeking = state.userSeekTarget !== null;
+    if (!seeking) { $('osd-bubble').classList.add('hidden'); osd.classList.remove('seeking'); }
     if (!force && !seeking && osd.classList.contains('hidden')) return;
     var d = v.duration || 0, f = d ? Math.max(0, Math.min(1, t / d)) : 0, b = $('osd-bubble');
     $('osd-progress').style.transform = 'scaleX(' + f + ')';
@@ -591,7 +593,13 @@
     if (state) state.pauseScr = false;
   }
   /** "Episoade": the episodes of the season (tabs for the other seasons), the one playing marked; OK opens one at its saved spot. */
-  function seasonsNow() { var t = entry && entry.kind !== 'movie' && Data.lib().titles[entry.titleKey]; return t ? HH.library.seasons(t) : []; }
+  var seasonsCache = { entry: null, lib: null, list: [] };
+  function seasonsNow() {
+    var lib = Data.lib(); if (seasonsCache.entry === entry && seasonsCache.lib === lib) return seasonsCache.list;
+    var t = entry && entry.kind !== 'movie' && lib.titles[entry.titleKey];
+    seasonsCache = { entry: entry, lib: lib, list: t ? HH.library.seasons(t) : [] };
+    return seasonsCache.list;
+  }
   function hasEpisodes() { var ss = seasonsNow(); return ss.length > 1 || (ss.length === 1 && ss[0].entries.length > 1); }
   function showMenu(kind, arg) {
     var html = '', focusSel = null;
@@ -646,7 +654,7 @@
       };
     });
   }
-  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
   /** The next episode starts once this one is saved; Back pressed meanwhile wins (it used to pop the next episode up
    *  over the menus a moment after leaving). */
   function playNext(nx) {
@@ -836,6 +844,7 @@
     }
     if (state.pauseScr) {   // the pause screen: OK / play resume, Back shows the bar (one more Back leaves), any other key shows the bar
       hidePauseScreen();
+      if (k === K.STOP) { close(); return true; }
       if (k === K.OK || k === K.PLAY || k === K.PLAYPAUSE) { flash('play'); refreshThenPlay(); showOsd(true); }
       else { showOsd(true); if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) state.osdAuto = true; }
       return true;

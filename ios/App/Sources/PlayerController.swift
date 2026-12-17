@@ -26,6 +26,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// it plays fine.
     @Published private(set) var busy = false
     private var lastAdvance = Date(), lastSeenTime: Int64 = -1, starting = false, busyWatch: Task<Void, Never>?
+    /// The viewer wants the picture to move (not paused by them, not in the background): only then can it be "stuck".
+    private var wantsPlay = false
     /// Recap, intro and end credits of this episode, found by the app itself (chapters, AniSkip, TheIntroDB/IntroDB).
     @Published private(set) var skipTimes: Skips.Times? = nil
     /// "Sari peste rezumat" / "Sari peste intro" tapped ("recap", "intro"): that button stays away until the viewer seeks
@@ -195,6 +197,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         player.delegate = self
         await attachSidecars(e, adapter: adapter, gen: gen)
         guard gen == generation, !closing else { return }
+        wantsPlay = true
         player.play()
     }
     /// CI screenshots only (-demoScreen subsize…): plays a clip from the app's Documents folder, no share needed.
@@ -270,13 +273,15 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         switch player.state {
         case .playing:
             ended = false
-            if pauseAfterStart { pauseAfterStart = false; player.pause() }   // was paused when the subtitle size changed
-            if player.rate != rate { player.rate = rate }   // a new episode or a restarted player keeps the chosen speed
+            if pauseAfterStart { pauseAfterStart = false; wantsPlay = false; player.pause() }   // was paused when the subtitle size changed
+            if player.rate != rate { player.rate = rate }
+            if !pauseAfterStart { wantsPlay = true }   // a new episode or a restarted player keeps the chosen speed
             applyingSize = false
             refreshTracks()
             applyDelay()
             readChapters()
         case .paused:
+            if !pauseAfterStart { wantsPlay = false }   // paused from outside too (headphones, Control Centre)
             sendStats(flush: true)
             if !closing { Task { try? await session?.pause(Int64(player.time.intValue)) } }
         case .ended:
@@ -291,6 +296,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             ended = true
             if !completed { completed = true; sendStats(done: true, flush: true); Task { try? await session?.complete() } }
         case .error:
+            starting = false
             if !closing, timeMs > 0, reopenCount < 2 {
                 reopenCount += 1
                 Diagnostics.shared.log("Eroare de redare la \(formatClock(timeMs)); fișierul se redeschide acolo")
@@ -352,7 +358,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     // MARK: controls
     func togglePlay() {
-        if player.isPlaying { player.pause(); return }
+        if player.isPlaying { wantsPlay = false; player.pause(); return }
         guard !closing else { return }
         resumeToken &+= 1
         let token = resumeToken, gen = generation
@@ -372,6 +378,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         guard token == resumeToken, gen == generation, !closing else { return }
         resumeToken &+= 1
         if let ms { seek(to: ms, save: false) }
+        wantsPlay = true; lastAdvance = Date()
         player.play()
     }
     /// The viewer's own seeks (±10 s, the seek bar, from the start): going back into the intro offers the button again.
@@ -396,7 +403,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
                 guard let self, !self.left else { return }
                 let st = self.player.state
                 let moving = st == .opening || st == .buffering || st == .playing || st == .esAdded
-                let should = !self.closing && !self.ended && !self.inBackground && (self.starting || moving) && st != .paused && st != .error && st != .ended
+                let should = !self.closing && !self.ended && !self.inBackground && (self.starting || (moving && self.wantsPlay)) && st != .paused && st != .error && st != .ended
                 let now = should && Date().timeIntervalSince(self.lastAdvance) > (self.starting ? 0.6 : 1.0)
                 if now != self.busy { self.busy = now }
             }
@@ -459,6 +466,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         pauseAfterStart = !playing
         audioTracks = []; subtitleTracks = []
         ended = false; timeMs = pos
+        wantsPlay = playing; lastAdvance = Date()
         player.play()
     }
     func changeDelay(_ dir: Int) {
@@ -523,7 +531,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         _ = try? await session?.complete()
     }
 
-    func background() { inBackground = true; if player.isPlaying { player.pause() }; sendStats(flush: true); Task { try? await session?.background(Int64(player.time.intValue)) } }
+    func background() { inBackground = true; if player.isPlaying { wantsPlay = false; player.pause() }; sendStats(flush: true); Task { try? await session?.background(Int64(player.time.intValue)) } }
     func foreground() {
         inBackground = false
         guard !closing else { return }
@@ -620,6 +628,10 @@ struct PlayerView: View {
     @State private var locked = false
     @State private var showUnlock = false
     @State private var unlockTask: Task<Void, Never>? = nil
+    /// The controls a tap just brought up ignore touches for a moment, so the second tap of a double tap reaches the
+    /// picture (a jump of 10 s) instead of the button that appeared under the finger.
+    @State private var controlsArmed = true
+    @State private var armTask: Task<Void, Never>? = nil
     // next-episode card
     @State private var upNextLeft: Int? = nil
     @State private var upNextAuto = true
@@ -659,7 +671,7 @@ struct PlayerView: View {
             if let k = levels.shown { SwipeLevelBar(kind: k, level: levels.level).transition(.opacity) }
             if rippleSide != 0 { ripple.transition(.opacity) }
             if pc.busy && !showControls { BusyRing(size: 62).allowsHitTesting(false).transition(.opacity) }
-            if showControls { controls.transition(.opacity) }
+            if showControls { controls.allowsHitTesting(controlsArmed).transition(.opacity) }
             if showSkipIntro { skipIntroButton.transition(.opacity) }
             if upNextLeft != nil, let nx = next, !panelOpen { upNextCard(nx).transition(.move(edge: .trailing).combined(with: .opacity)) }
             if showTracks {
@@ -754,6 +766,11 @@ struct PlayerView: View {
         }
         lastTap = (side, now, showControls)
         toggleControls()
+        if showControls {
+            controlsArmed = false
+            armTask?.cancel()
+            armTask = Task { try? await Task.sleep(for: .milliseconds(350)); if !Task.isCancelled { controlsArmed = true } }
+        }
     }
     func seekStep(_ side: Int) {
         pc.seek(by: Int64(side) * 10_000)
@@ -800,14 +817,14 @@ struct PlayerView: View {
         ZStack {
             Color.black.opacity(0.001).ignoresSafeArea().contentShape(Rectangle())
                 .onTapGesture { flashUnlock() }
+                .accessibilityElement()
+                .accessibilityLabel(L("Ecran blocat", "Screen locked"))
+                .accessibilityHint(L("Atinge de două ori ca să deblochezi", "Double-tap to unlock"))
+                .accessibilityAction { unlock() }
             if showUnlock {
                 VStack {
                     Spacer()
-                    Button {
-                        unlockTask?.cancel()
-                        withAnimation(.easeInOut(duration: 0.2)) { locked = false; showUnlock = false; showControls = true }
-                        scheduleHide()
-                    } label: {
+                    Button { unlock() } label: {
                         VStack(spacing: 8) {
                             Image(systemName: "lock.fill").font(.system(size: 22, weight: .semibold))
                                 .frame(width: 54, height: 54).background(.white.opacity(0.2), in: Circle())
@@ -825,6 +842,11 @@ struct PlayerView: View {
                 .transition(.opacity)
             }
         }
+    }
+    func unlock() {
+        unlockTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.2)) { locked = false; showUnlock = false; showControls = true }
+        scheduleHide()
     }
     func flashUnlock() {
         withAnimation(.easeInOut(duration: 0.2)) { showUnlock = true }
@@ -907,7 +929,7 @@ struct PlayerView: View {
             while !Task.isCancelled, let left = upNextLeft, left > 0 {
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled { return }
-                if !pc.isPlaying && !pc.ended { continue }   // paused: the countdown waits too
+                if (!pc.isPlaying && !pc.ended) || panelOpen { continue }   // paused, or a panel open: the countdown waits too
                 withAnimation(.linear(duration: 1)) { upNextLeft = left - 1 }
             }
             if !Task.isCancelled, upNextLeft == 0 { goNext(nx, auto: true) }
@@ -1030,17 +1052,14 @@ struct PlayerView: View {
         HStack(spacing: Theme.isPhone ? 96 : 130) {
             plainButton("gobackward.10", size: 32, label: L("Înapoi 10 secunde", "Back 10 seconds")) { PlayerController.autoChain = 0; pc.seek(by: -10_000); scheduleHide() }
             ZStack {
-                if pc.busy {
-                    BusyRing(size: 56)
-                } else {
-                    plainButton(pc.isPlaying ? "pause.fill" : "play.fill", size: 50, label: pc.isPlaying ? L("Pauză", "Pause") : L("Redă", "Play")) {
-                        PlayerController.autoChain = 0
-                        if pc.ended { pc.startOver() }
-                        pc.togglePlay(); scheduleHide()
-                    }
+                if pc.busy { BusyRing(size: 92).allowsHitTesting(false) }   // around the button: play / pause stays usable while it loads
+                plainButton(pc.isPlaying ? "pause.fill" : "play.fill", size: pc.busy ? 34 : 50, label: pc.isPlaying ? L("Pauză", "Pause") : L("Redă", "Play")) {
+                    PlayerController.autoChain = 0
+                    if pc.ended { pc.startOver() }
+                    pc.togglePlay(); scheduleHide()
                 }
             }
-            .frame(width: 70, height: 70)
+            .frame(width: 92, height: 92)
             plainButton("goforward.10", size: 32, label: L("Înainte 10 secunde", "Forward 10 seconds")) { PlayerController.autoChain = 0; pc.seek(by: 10_000); scheduleHide() }
         }
     }
@@ -1062,7 +1081,8 @@ struct PlayerView: View {
             HStack(spacing: 14) {
                 SeekBar(position: pc.timeMs, length: pc.lengthMs, scrub: $scrub, dragFrom: dragFrom,
                         begin: { dragFrom = pc.timeMs; hideTask?.cancel() },
-                        end: { ms in PlayerController.autoChain = 0; pc.scrub(to: ms); scrub = nil; scheduleHide() })
+                        end: { ms in PlayerController.autoChain = 0; pc.scrub(to: ms); scrub = nil; scheduleHide() },
+                        cancel: { scheduleHide() })
                 Text(shortClock(max(0, pc.lengthMs - shown))).font(.subheadline.weight(.semibold).monospacedDigit())
                     .frame(minWidth: 46, alignment: .trailing)
             }
@@ -1133,7 +1153,7 @@ struct PlayerView: View {
             guard ok else { return }
             switchedAt = Date()
             upNextDismissed = false
-            withAnimation { showControls = true }
+            if !locked { withAnimation { showControls = true } }
             scheduleHide()
         }
     }
@@ -1250,7 +1270,10 @@ struct SeekBar: View {
     let dragFrom: Int64
     let begin: () -> Void
     let end: (Int64) -> Void
+    /// The drag was taken away (a call, Control Centre): the bar lets go without jumping.
+    var cancel: () -> Void = {}
     @State private var dragging = false
+    @GestureState private var pressing = false
     var body: some View {
         GeometryReader { g in
             let w = max(1, g.size.width), len = Double(max(length, 1))
@@ -1283,6 +1306,7 @@ struct SeekBar: View {
             .frame(width: w, height: g.size.height)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($pressing) { _, st, _ in st = true }
                 .onChanged { v in
                     if !dragging { withAnimation(.easeOut(duration: 0.15)) { dragging = true }; begin() }
                     scrub = min(1, max(0, Double(v.location.x / w))) * len
@@ -1290,8 +1314,11 @@ struct SeekBar: View {
                 .onEnded { v in
                     let ms = Int64(min(1, max(0, Double(v.location.x / w))) * len)
                     withAnimation(.easeOut(duration: 0.15)) { dragging = false }
-                    if length > 0 { end(ms) } else { scrub = nil }
+                    if length > 0 { end(ms) } else { scrub = nil; cancel() }
                 })
+            .onChange(of: pressing) { _, p in
+                if !p && dragging { withAnimation(.easeOut(duration: 0.15)) { dragging = false }; scrub = nil; cancel() }   // ended without onEnded
+            }
             .animation(.easeOut(duration: 0.15), value: dragging)
         }
         .frame(height: 40)

@@ -585,7 +585,7 @@ body.pointer [data-f] { cursor: pointer; }
  * The bar fades out as well as in: .hidden keeps its meaning for the code (and Nav), the bar just stays drawn,
  * invisible, while it fades. */
 #osd { display: block !important; opacity: 1; visibility: visible; transition: opacity .25s ease, visibility 0s; will-change: opacity; }
-#osd.hidden { opacity: 0; visibility: hidden; transition: opacity .4s ease, visibility 0s linear .4s; }
+#osd.hidden { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .4s ease, visibility 0s linear .4s; }
 #osd .osd-bottom, #osd .osd-top { transition: transform .45s cubic-bezier(.2,.8,.2,1); }
 #osd.hidden .osd-bottom { transform: translateY(24px); }
 #osd.hidden .osd-top { transform: translateY(-14px); }
@@ -597,7 +597,7 @@ body.pointer [data-f] { cursor: pointer; }
 #osd-progress, #osd-buffer { width: 100%; transform-origin: 0 50%; transform: scaleX(0); will-change: transform; }
 #osd-progress { transition: transform .25s linear; }
 #osd .rail { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; transform: translateX(0); will-change: transform; transition: transform .18s ease-out; }
-#osd .rail.now, #osd.hidden .rail, #osd.hidden #osd-progress { transition: none; }
+#osd.hidden .rail, #osd.hidden #osd-progress { transition: none; }
 #osd .knob { display: block; left: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; background: var(--accent); box-shadow: none; transition: transform .15s ease-out; }
 #osd .seek.focus .knob { transform: scale(1.54); background: #fff; box-shadow: 0 0 0 5px rgba(245,181,68,.55); }
 #osd .bubble { left: 0; bottom: calc(100% + 18px); padding: 10px 24px 8px; text-align: center; background: rgba(10,10,14,.9); border: 2px solid rgba(255,255,255,.14); }
@@ -637,7 +637,7 @@ body.pointer [data-f] { cursor: pointer; }
 .pausescr .pos .bar i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; background: var(--accent); }
 .pausescr .pz { position: absolute; right: 120px; bottom: 100px; font-size: 32px; font-weight: 800; display: flex; align-items: center; gap: 16px; opacity: .9; }
 .pausescr .pz .ico { font-size: 40px; }
-#player.paused-scr #subs-overlay { opacity: 0; }
+#player.paused-scr #subs-overlay, #player.paused-scr #video::-webkit-media-text-track-container { opacity: 0; }
 /* "Episoade": the season's episodes, the one playing marked */
 .panel .eps .item { gap: 22px; }
 .panel .eps .item .no { min-width: 140px; color: var(--accent); font-weight: 800; font-variant-numeric: tabular-nums; }
