@@ -433,7 +433,23 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.evaluate(function () { window.__hhPauseScreenMs = 1500; Player.onKey({ keyCode: 38 }); });
     await page.keyboard.press('Escape');
     await page.waitForSelector('#pausescr.on', { timeout: 5000 });
-    var ps = await page.evaluate(function () { return { text: document.getElementById('pausescr').textContent, osd: !document.getElementById('osd').classList.contains('hidden'), subsHidden: document.getElementById('player').classList.contains('paused-scr') }; });
+    var ps = await page.evaluate(function () { return { text: document.getElementById('pausescr').textContent, osd: !document.getElementById('osd').classList.contains('hidden'), subsHidden: document.getElementById('player').classList.contains('paused-scr'),
+      desc: !!document.querySelector('#pausescr .desc') || document.getElementById('pausescr').classList.contains('withd') }; });
+    // with the episode's description known (as after a details lookup), it shows under the episode name, as text, at most 3 lines
+    await page.keyboard.press('ArrowUp');
+    var D = 'Yuji <b>finds</b> a cursed object at school and the fight begins. ' + 'More words to fill the lines up nicely. '.repeat(8);
+    await page.evaluate(function (d) { window.__hhOrigEp = Meta.episode; Meta.episode = function () { return { overview: d }; }; Player.onKey({ keyCode: 27 }); }, D);
+    await page.waitForSelector('#pausescr.on', { timeout: 5000 });
+    var pd = await page.evaluate(function () { var el = document.querySelector('#pausescr .desc'), q = document.querySelector('#pausescr .q');
+      return el ? { text: el.textContent, tags: el.children.length, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)), withd: document.getElementById('pausescr').classList.contains('withd'),
+        qBottom: q.getBoundingClientRect().bottom, pz: document.querySelector('#pausescr .pz').getBoundingClientRect().top } : null; });
+    await page.screenshot({ path: path.join(shots, '12b2-pause-screen-desc.png') });
+    await page.keyboard.press('ArrowUp');
+    await page.evaluate(function () { Meta.episode = window.__hhOrigEp; Player.onKey({ keyCode: 27 }); });
+    await page.waitForSelector('#pausescr.on', { timeout: 5000 });
+    var pdGone = await page.evaluate(function () { return !document.querySelector('#pausescr .desc') && !document.getElementById('pausescr').classList.contains('withd'); });
+    step('pause screen: the episode description shows under the name (as text, at most 3 lines) when known, and no empty line when not',
+      !ps.desc && pd && pd.text === D && pd.tags === 0 && pd.lines <= 3 && pd.lines >= 2 && pd.withd && pdGone, JSON.stringify({ before: ps.desc, pd: pd, gone: pdGone }));
     await page.screenshot({ path: path.join(shots, '12b-pause-screen.png') });
     await page.keyboard.press('ArrowUp');
     var psKey = await page.evaluate(function () { return { on: document.getElementById('pausescr').classList.contains('on'), osd: !document.getElementById('osd').classList.contains('hidden'), paused: document.getElementById('video').paused }; });

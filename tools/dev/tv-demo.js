@@ -75,6 +75,14 @@ var FILES = [
   await sleep(400); await shot('tv-skip-intro');
   await page.evaluate(function () { Player.preview.hide(); Player.preview.upNext(Data.lib().byItem.f1_demo1); });
   await sleep(2500); await shot('tv-up-next');
+  // the pause screen over a real picture: the video can't play here, so the episode's still (or the backdrop) stands in for the frame
+  await page.evaluate(function () { Player.preview.hide(); var e = Data.lib().byItem.f1_demo5; Player.open(e, { profileId: 'demo', name: 'Cătălin' }, { mode: 'resume', title: App.titleFor(e) }); });
+  await sleep(1500);
+  await page.evaluate(function () { var e = Data.lib().byItem.f1_demo5, ep = Meta.episode(e), m = Meta.get(e.titleKey), u = (ep && ep.still) || (m && m.backdrop);
+    document.getElementById('toast').classList.add('hidden');
+    if (u) { var i = document.createElement('img'); i.src = u; i.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1'; document.getElementById('video').after(i); }
+    Player.preview.pause(); });
+  await sleep(2500); await shot('tv-pause-screen');
   await browser.close(); dev.close();
   if (process.env.HH_PRINT) shots.forEach(function (s) { console.log('=====BEGIN ' + s[0]); console.log(fs.readFileSync(s[1]).toString('base64').replace(/.{1,76}/g, '$&\n').trim()); console.log('=====END'); });
   console.log('screenshots in ' + out);

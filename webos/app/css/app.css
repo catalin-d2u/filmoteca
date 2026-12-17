@@ -633,6 +633,8 @@ body.pointer [data-f] { cursor: pointer; }
 .pausescr .epl { font-size: 38px; font-weight: 700; margin-bottom: 26px; }
 .pausescr .epl b { color: var(--accent); }
 .pausescr .pos { font-size: 30px; color: #c8cdd8; }
+.pausescr.withd .q { top: 250px; }
+.pausescr .desc { font-size: 32px; line-height: 1.4; color: #d6dae3; max-width: 1060px; margin: -6px 0 30px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .pausescr .pos .bar { width: 520px; height: 6px; margin-top: 16px; border-radius: 3px; background: rgba(255,255,255,.22); overflow: hidden; }
 .pausescr .pos .bar i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; background: var(--accent); }
 .pausescr .pz { position: absolute; right: 120px; bottom: 100px; font-size: 32px; font-weight: 800; display: flex; align-items: center; gap: 16px; opacity: .9; }

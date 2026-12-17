@@ -577,9 +577,16 @@
   function showPauseScreen() {
     if (!v || !v.paused || v.ended || !session || !state.firstFrame || state.closing || state.nextPending || state.loading || state.upnext || state.userSeekTarget !== null ||
       !menu.classList.contains('hidden') || !osd.classList.contains('hidden') || $('player').classList.contains('hidden')) return;
+    drawPauseScreen();
+  }
+  function drawPauseScreen() {
     var box = $('pausescr'), d = v.duration || 0, t = v.currentTime || 0, sub = $('osd-sub').textContent, cut = sub.indexOf(' · ');
     var ep = entry.kind !== 'movie' && cut > 0 ? '<b>' + esc(sub.slice(0, cut)) + '</b>' + esc(sub.slice(cut)) : esc(sub);
+    // the episode's (or the film's) description, from the details already saved for the library; none known = no line
+    var md = entry.kind !== 'movie' ? Meta.episode(entry) : Meta.get(entry.titleKey), desc = md && md.overview ? String(md.overview) : '';
+    box.classList.toggle('withd', !!desc);
     box.innerHTML = '<div class="q"><div class="k">' + T.watchingNow + '</div><h1>' + esc($('osd-title').textContent) + '</h1>' + (sub ? '<div class="epl">' + ep + '</div>' : '') +
+      (desc ? '<div class="desc">' + esc(desc) + '</div>' : '') +
       (d ? '<div class="pos">' + T.pauseLeft.replace('{n}', Math.max(1, Math.round((d - t) / 60))) + '<div class="bar"><i style="transform:scaleX(' + Math.min(1, t / d) + ')"></i></div></div>' : '') +
       '</div><div class="pz">' + Icon.x('pause') + ' ' + T.pausedLbl + '</div>';
     hideSkip();
@@ -904,6 +911,6 @@
 
   window.Player = { open: open, close: close, onKey: onKey, isOpen: function () { return !$('player').classList.contains('hidden'); }, fmt: fmt, session: function () { return session; },
     startedAt: function () { return (state && state.startWall) || 0; },
-    preview: { skip: showSkip, upNext: showUpNext, still: function (n, exitS) { autoChain = n; if (exitS) STILL_EXIT_S = exitS; }, hide: function () { hideSkip(); hideUpNext(); } },   // for the demo screenshots (tools/dev/tv-demo.js)
+    preview: { skip: showSkip, upNext: showUpNext, pause: function () { hideOsd(); drawPauseScreen(); }, still: function (n, exitS) { autoChain = n; if (exitS) STILL_EXIT_S = exitS; }, hide: function () { hideSkip(); hideUpNext(); } },   // for the demo screenshots (tools/dev/tv-demo.js)
     embedded: function () { var j = state && state.embedActive; return j && { lines: j.cues.length, ranges: j.ranges.map(function (r) { return [r[0], r[1]]; }), resumeAt: j.resumeAt, atEnd: j.atEnd, running: j.running }; } };   // browser test
 })();
