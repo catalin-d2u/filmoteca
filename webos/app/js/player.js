@@ -10,6 +10,8 @@
   var STILL_AFTER = 3, STILL_EXIT_S = 600;   // nobody answers the question for 10 minutes: the player closes by itself
 
   function $(id) { return document.getElementById(id); }
+  /** "11:09" / "1:02:03": the bar's time left and the scrub bubble (Netflix shows no leading zero hours). */
+  function clock(sec) { sec = Math.max(0, Math.round(sec || 0)); var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s; }
   function fmt(sec) { sec = Math.max(0, Math.floor(sec || 0)); var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60; return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s; }
 
   function syncLabel(st) {
@@ -31,8 +33,10 @@
     state.skip = Skips.forEntry(e, null, e.durationMs || 0);
     applySubStyle(); hideSkip(); hideUpNext();
     v = $('video'); osd = $('osd'); menu = $('player-menu'); overlay = $('subs-overlay');
+    hidePauseScreen();
     if (!e.dlna || !e.dlna.url) { App.toast(T.notOnDlna); return Promise.resolve(false); }
     $('player').classList.remove('hidden'); $('screen').classList.add('hidden');
+    busy(true);   // the stick answers first, then the router starts the file
     var t = e.titleKey && Data.lib().titles[e.titleKey];
     $('osd-title').textContent = t ? t.title : (opts.title || e.fileName || '');
     $('osd-sub').textContent = t && e.kind !== 'movie' ? HH.library.episodeLabel(e) + ' · ' + Meta.episodeName(e) : (t && t.year ? String(t.year) : '');
@@ -65,15 +69,17 @@
     v.onloadedmetadata = function () {
       if (!session || state.closing) return;
       if (v.duration && isFinite(v.duration)) session.durationMs = Math.round(v.duration * 1000);
-      $('osd-dur').textContent = fmt(v.duration);
       updateSkips();
       if (state.target > 0) { state.programmaticSeek = true; state.seekIssuedAt = Date.now(); v.currentTime = state.target; }
       play();
       listAudio(); scanInband();
     };
     if (v.textTracks) v.textTracks.onaddtrack = function () { if (session && !state.closing) scanInband(); };
+    v.onwaiting = function () { if (session && !state.closing) busy(true); };
+    v.onseeking = function () { if (session && !state.closing) busy(true); };
+    v.oncanplay = function () { if (v.paused) busy(false); };
     v.onplaying = function () {
-      paintToggle();
+      paintToggle(); busy(false);
       if (!session || state.closing) return;
       if (!state.firstFrame) {
         state.firstFrame = true;
@@ -83,20 +89,20 @@
       }
     };
     v.onseeked = function () {
+      busy(false);   // still playing and the picture not there yet: 'waiting' shows the ring again
       if (!session || state.closing) return;
       if (state.skipGraceUntil > Date.now()) state.skipGraceUntil = Math.max(state.skipGraceUntil, Date.now() + 600);   // a slow jump: keep OK quiet a bit after it lands
       embedSeek(); Stats.gap();
       if (state.programmaticSeek) { state.programmaticSeek = false; return; }
       session.seeked(v.currentTime * 1000).catch(onSaveError);
     };
-    v.onpause = function () { paintToggle(); Stats.gap(); Stats.flush(); if (session && !v.ended && !state.closing && !state.nextPending && !state.completed) session.pause(v.currentTime * 1000).catch(onSaveError); };
-    v.onplay = paintToggle;
+    v.onpause = function () { paintToggle(); busy(false); if (session && !state.closing) armPauseScreen(); Stats.gap(); Stats.flush(); if (session && !v.ended && !state.closing && !state.nextPending && !state.completed) session.pause(v.currentTime * 1000).catch(onSaveError); };
+    v.onplay = function () { paintToggle(); hidePauseScreen(); };
     v.ontimeupdate = function () {
       if (!session || state.closing) return;
       var t = v.currentTime, d = v.duration || 0;
       if (!v.paused && !v.seeking && state.firstFrame) { session.tick(t * 1000).catch(onSaveError); Stats.played(profile.profileId, entry, t); } else Stats.gap();   // "Statisticile tale": seconds really played
-      paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : t);
-      try { if (v.buffered.length) $('osd-buffer').style.width = d ? (100 * v.buffered.end(v.buffered.length - 1) / d) + '%' : '0'; } catch (e2) { /* ignore */ }
+      paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : t);   // only while the bar shows (or a seek is being chosen)
       renderOverlay(t);
       tickSkips(t);
       embedTick(t);
@@ -111,6 +117,7 @@
       if (!state.upnext) showUpNext(nx);   // dismissed during the credits: offer it again now
     };
     v.onerror = function () {
+      busy(false);
       if (!session || state.closing || !v.getAttribute('src')) return;   // the file was let go on purpose
       var err = v.error, code = err ? err.code : 0;
       Diag.log('bad', 'Playback error code ' + code + ' (' + ({ 1: 'aborted', 2: 'network', 3: 'decode', 4: 'format not supported' })[code] + ') for ' + entry.fileName + ' ' + (entry.dlna.mime || ''));
@@ -419,6 +426,8 @@
     var keep = osd.classList.contains('hidden') ? null : (Nav.current() && Nav.current().dataset.act);
     // "recap", "intro" or null; the bar drawn as the episode opens looks at the spot it resumes from, not at 0
     var intro = offersSkip((!state.firstFrame && state.target ? state.target : v.currentTime) * 1000);
+    hidePauseScreen();
+    paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime, true);   // drawn while still hidden: the knob does not slide in from the old spot
     osd.classList.remove('hidden'); $('player').classList.add('osd-on'); hideSkip();
     drawActions(intro);
     Nav.setLayer(osd);
@@ -428,7 +437,6 @@
       var r = this.querySelector('.bar').getBoundingClientRect(), x = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
       userSeek(x * v.duration - (state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime));
     };
-    paintSeek(state.userSeekTarget !== null ? state.userSeekTarget : v.currentTime);
     clearTimeout(osdTimer);
     if (autohide) osdTimer = setTimeout(hideOsd, 5000);
   }
@@ -441,6 +449,7 @@
       '<span class="rbtn big" data-f data-act="toggle">' + Icon.x(v.paused ? 'play' : 'pause') + '</span>',
       '<span class="rbtn" data-f data-act="fwd10">' + Icon.x('fwd10') + '</span>',
       '<span class="gap"></span>',
+      hasEpisodes() ? '<span class="pill" data-f data-act="episodes">' + Icon.x('list') + ' ' + T.episodes + '</span>' : '',
       '<span class="pill" data-f data-act="tracks">' + Icon.x('captions') + ' ' + T.audioAndSubs + '</span>',
       intro ? '<span class="pill skip" data-f data-act="skip" data-seg="' + intro + '">' + Icon.x('skip') + ' ' + skipLabel(intro) + '</span>'
         : '<span class="pill" data-f data-act="startover">' + Icon.x('restart') + ' ' + T.startOver + '</span>',   // during the recap/intro "Sari peste …" takes its place
@@ -488,11 +497,13 @@
     // arrows did nothing on the screen behind it (only the pointer worked) until Back redrew a screen.
     if ($('player').classList.contains('hidden') || state.closing) return;
     Nav.setLayer(document.getElementById('player')); if (v) tickSkips(v.currentTime);
+    if (v && v.paused && !v.ended && session) armPauseScreen();   // paused with no bar: the pause screen comes 10 s later
   }
   function act(a) {
     if (a === 'toggle') { if (v.paused) { refreshThenPlay(); } else v.pause(); showOsd(true); }
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
     else if (a === 'tracks') { listAudio(); showMenu('tracks'); }
+    else if (a === 'episodes') showMenu('episodes');
     else if (a === 'skip') { if (skipSegment()) hideOsd(); }   // inside the 2 s after a jump nothing is skipped: the bar stays
     else if (a === 'startover') { state.skipped = {}; state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
@@ -535,13 +546,53 @@
   }
   /** The big round button shows pause while the video plays and play while it is paused. */
   function paintToggle() { var b = $('osd-actions') && $('osd-actions').querySelector('[data-act="toggle"]'); if (b && v) b.innerHTML = Icon.x(v.paused ? 'play' : 'pause'); }
-  function paintSeek(t) {
-    var d = v.duration || 0, pct = d ? Math.max(0, Math.min(100, 100 * t / d)) : 0, b = $('osd-bubble');
-    $('osd-progress').style.width = pct + '%'; $('osd-knob').style.left = pct + '%';
-    $('osd-time').textContent = fmt(t);
-    b.textContent = fmt(t) + (d ? '  ·  −' + fmt(d - t) : ''); b.style.left = Math.max(6, Math.min(94, pct)) + '%';
-    b.classList.toggle('hidden', state.userSeekTarget === null);
+  /** The bar: transforms only (the TV's graphics chip moves them without redrawing); nothing is drawn while it is hidden. */
+  function paintSeek(t, force) {
+    var seeking = state.userSeekTarget !== null;
+    if (!force && !seeking && osd.classList.contains('hidden')) return;
+    var d = v.duration || 0, f = d ? Math.max(0, Math.min(1, t / d)) : 0, b = $('osd-bubble');
+    $('osd-progress').style.transform = 'scaleX(' + f + ')';
+    $('osd-krail').style.transform = 'translateX(' + (100 * f) + '%)';
+    $('osd-brail').style.transform = 'translateX(' + Math.max(6, Math.min(94, 100 * f)) + '%)';
+    var left = d ? clock(d - t) : ''; if ($('osd-left').textContent !== left) $('osd-left').textContent = left;
+    try { $('osd-buffer').style.transform = 'scaleX(' + (d && v.buffered.length ? Math.min(1, v.buffered.end(v.buffered.length - 1) / d) : 0) + ')'; } catch (e) { /* ignore */ }
+    if (seeking) { var j = Math.round(t) - Math.round(v.currentTime || 0); b.innerHTML = '<b>' + clock(t) + '</b><small>' + (j >= 0 ? '+' : '−') + clock(Math.abs(j)) + '</small>'; }
+    b.classList.toggle('hidden', !seeking); osd.classList.toggle('seeking', seeking);
   }
+  /** A short sign in the middle (play, pause) when the remote toggles the video. */
+  function flash(icon) { var f = $('pflash'); if (!f) return; f.innerHTML = Icon.x(icon); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
+  /** Loading ring, only after half a second (a quick seek does not blink it). */
+  var busyTimer = null;
+  function busy(on) {
+    clearTimeout(busyTimer); var el = $('pbusy'); if (!el) return;
+    if (!on) { el.classList.remove('on'); return; }
+    var st = state;
+    busyTimer = setTimeout(function () { if (state === st && !st.closing && !(v && v.paused && st.firstFrame && !v.seeking)) el.classList.add('on'); }, 500);
+  }
+  // ---------- pause screen: paused for 10 s with no bar → "Te uiți la", the title and the episode (any key goes back) ----------
+  var pauseTimer = null;
+  function armPauseScreen() { clearTimeout(pauseTimer); var st = state; pauseTimer = setTimeout(function () { if (state === st) showPauseScreen(); }, window.__hhPauseScreenMs || 10000); }
+  function showPauseScreen() {
+    if (!v || !v.paused || v.ended || !session || !state.firstFrame || state.closing || state.nextPending || state.loading || state.upnext || state.userSeekTarget !== null ||
+      !menu.classList.contains('hidden') || !osd.classList.contains('hidden') || $('player').classList.contains('hidden')) return;
+    var box = $('pausescr'), d = v.duration || 0, t = v.currentTime || 0, sub = $('osd-sub').textContent, cut = sub.indexOf(' · ');
+    var ep = entry.kind !== 'movie' && cut > 0 ? '<b>' + esc(sub.slice(0, cut)) + '</b>' + esc(sub.slice(cut)) : esc(sub);
+    box.innerHTML = '<div class="q"><div class="k">' + T.watchingNow + '</div><h1>' + esc($('osd-title').textContent) + '</h1>' + (sub ? '<div class="epl">' + ep + '</div>' : '') +
+      (d ? '<div class="pos">' + T.pauseLeft.replace('{n}', Math.max(1, Math.round((d - t) / 60))) + '<div class="bar"><i style="transform:scaleX(' + Math.min(1, t / d) + ')"></i></div></div>' : '') +
+      '</div><div class="pz">' + Icon.x('pause') + ' ' + T.pausedLbl + '</div>';
+    hideSkip();
+    box.classList.remove('hidden'); void box.offsetWidth; box.classList.add('on'); $('player').classList.add('paused-scr');
+    state.pauseScr = true;
+  }
+  function hidePauseScreen() {
+    clearTimeout(pauseTimer);
+    var box = $('pausescr'); if (box) { box.classList.remove('on'); box.classList.add('hidden'); }
+    var pl = $('player'); if (pl) pl.classList.remove('paused-scr');
+    if (state) state.pauseScr = false;
+  }
+  /** "Episoade": the episodes of the season (tabs for the other seasons), the one playing marked; OK opens one at its saved spot. */
+  function seasonsNow() { var t = entry && entry.kind !== 'movie' && Data.lib().titles[entry.titleKey]; return t ? HH.library.seasons(t) : []; }
+  function hasEpisodes() { var ss = seasonsNow(); return ss.length > 1 || (ss.length === 1 && ss[0].entries.length > 1); }
   function showMenu(kind, arg) {
     var html = '', focusSel = null;
     function item(sel, attrs, text) { return '<div class="item' + (sel ? ' sel' : '') + '" ' + attrs + '><span class="chk">' + Icon.x('check') + '</span>' + esc(text) + '</div>'; }
@@ -561,8 +612,21 @@
         '<div class="col"><h3>' + Icon.x('captions') + ' ' + T.subtitles + '</h3><div class="list">' + subs + '</div>' + adj + '</div></div></div>';
       menu.className = 'panel-wrap';
       focusSel = arg ? '[data-id="' + arg + '"]' : '.col:last-child .item.sel[data-f]';
+    } else if (kind === 'episodes') {
+      var ss = seasonsNow(), curS = entry.parsed.season || (entry.parsed.absolute ? 1 : 0), showS = arg && arg.season !== undefined ? arg.season : curS;
+      var sea = ss.filter(function (x) { return x.season === showS; })[0] || ss[0];
+      var tabs = ss.length > 1 ? '<div class="seasons-tabs">' + ss.map(function (x) {
+        return '<span class="pill' + (x === sea ? ' sel' : '') + '" data-f data-season="' + x.season + '" data-id="season' + x.season + '">' + esc(x.season ? T.season + ' ' + x.season : T.episodes) + '</span>'; }).join('') + '</div>' : '';
+      var eps = (sea ? sea.entries : []).map(function (x) {
+        var cur = x.itemId === entry.itemId;
+        return '<div class="item' + (cur ? ' sel' : '') + '" data-f data-k="e" data-item="' + esc(x.itemId) + '" data-id="e' + esc(x.itemId) + '"><span class="chk">' + Icon.x('play') + '</span>' +
+          '<span class="no">' + esc(HH.library.episodeLabel(x)) + '</span><span class="nm">' + esc(Meta.episodeName(x)) + '</span>' + (cur ? '<span class="st">' + T.nowPlaying + '</span>' : '') + '</div>';
+      }).join('');
+      html = '<div class="panel eps"><h2>' + esc($('osd-title').textContent) + '</h2>' + tabs + '<div class="list">' + eps + '</div></div>';
+      menu.className = 'panel-wrap';
+      focusSel = arg && arg.focus ? '[data-id="' + arg.focus + '"]' : '.item.sel[data-f]';
     }
-    menu.innerHTML = html; menu.classList.remove('hidden'); hideOsd();
+    menu.innerHTML = html; menu.classList.remove('hidden'); hidePauseScreen(); hideOsd();
     Nav.setLayer(menu);
     var f = focusSel && menu.querySelector(focusSel); if (f) Nav.focus(f); else Nav.first();
     Array.prototype.forEach.call(menu.querySelectorAll('[data-f]'), function (el) {
@@ -572,6 +636,12 @@
         if (el.dataset.adj === 'delay') changeDelay(+el.dataset.d);
         if (el.dataset.k === 's') selectSubtitle(+i);
         if (el.dataset.k === 'a') selectAudio(+i);
+        if (el.dataset.season !== undefined) return showMenu('episodes', { season: +el.dataset.season, focus: el.dataset.id });
+        if (el.dataset.k === 'e') {
+          var pick = Data.lib().byItem[el.dataset.item];
+          if (!pick || pick.itemId === entry.itemId) { menu.classList.add('hidden'); showOsd(true); return; }
+          return playNext(pick);   // opens at its saved spot, like "Următorul"
+        }
         showMenu('tracks', el.dataset.id);   // stays open, like on the iPhone; Back closes it
       };
     });
@@ -637,7 +707,7 @@
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
   function showUpNext(nx) {
     if (autoChain >= STILL_AFTER && session) return showStill(nx);
-    hideSkip();
+    hideSkip(); hidePauseScreen();
     var card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
     state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null };
     // the card takes the remote, like on Netflix: with the controls open, OK used to press whatever button of the bar
@@ -670,7 +740,7 @@
    *  stops at the credits and the app asks instead of starting one more episode. The credits count as watched, as with the
    *  countdown. Continuă starts the next episode; "Ies din serial", Back, or 10 minutes with no answer close the player. */
   function showStill(nx) {
-    hideSkip();
+    hideSkip(); hidePauseScreen();
     if (!menu.classList.contains('hidden') || !osd.classList.contains('hidden')) quietOsd();
     if (!state.completed) { state.completed = true; Stats.done(profile.profileId, entry); state.completing = session.complete().catch(onSaveError); }
     v.pause();   // after the mark: a pause saved now would take the episode's "watched" away
@@ -729,7 +799,7 @@
     if (session && state.firstFrame && v && !v.ended && !state.completed && entry && v.duration > 0 && HH.progress.isWatched(pos, v.duration * 1000)) Stats.done(profile.profileId, entry);
     Stats.gap(); Stats.flush();
     var p = session && state.firstFrame && !v.ended && !state.completed ? session.stop(pos).catch(function () {}) : (state.completing || Promise.resolve());
-    hideSkip(); hideUpNext();
+    hideSkip(); hideUpNext(); hidePauseScreen(); busy(false);
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
     state.stopPromise = p;
     return p;
@@ -764,6 +834,12 @@
       else if (k === K.BACK || k === K.ESC || k === K.BACKSPACE || k === K.STOP) stillPick(1);
       return true;
     }
+    if (state.pauseScr) {   // the pause screen: OK / play resume, Back shows the bar (one more Back leaves), any other key shows the bar
+      hidePauseScreen();
+      if (k === K.OK || k === K.PLAY || k === K.PLAYPAUSE) { flash('play'); refreshThenPlay(); showOsd(true); }
+      else { showOsd(true); if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) state.osdAuto = true; }
+      return true;
+    }
     if (state.nextPending || state.loading) { if (k === K.BACK || k === K.ESC || k === K.BACKSPACE || k === K.STOP) close(); return true; }   // the next episode is starting / the stick is answering
     if (k !== K.BACK && k !== K.ESC && k !== K.BACKSPACE) state.osdAuto = false;
     if (state.upnext && !menuOpen && !osdOpen) {
@@ -779,8 +855,8 @@
       if (menuOpen) { menu.classList.add('hidden'); showOsd(true); } else if (osdOpen && !state.osdAuto) hideOsd(); else close();
       return true;
     }
-    if (k === K.PLAY) { refreshThenPlay(); return true; } if (k === K.PAUSE) { v.pause(); showOsd(true); return true; }
-    if (k === K.PLAYPAUSE) { act('toggle'); return true; }
+    if (k === K.PLAY) { if (v.paused) flash('play'); refreshThenPlay(); return true; } if (k === K.PAUSE) { if (!v.paused) flash('pause'); v.pause(); showOsd(true); return true; }
+    if (k === K.PLAYPAUSE) { flash(v.paused ? 'play' : 'pause'); act('toggle'); return true; }
     if (k === K.STOP) { close(); return true; }
     if (k === K.REW) { userSeek(-30); return true; } if (k === K.FF) { userSeek(30); return true; }
     if (osdOpen && !menuOpen && Nav.current() === $('osd-seek')) {
@@ -791,7 +867,7 @@
     if (menuOpen || osdOpen) { if (osdOpen) { clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 6000); } return false; }
     // OSD hidden: the arrows bring up the bar already focused, left/right also move 10 s like on Netflix
     if (k === K.LEFT || k === K.RIGHT) { showOsd(true); scrubStep(k === K.LEFT ? -1 : 1); return true; }
-    if (k === K.OK) { act('toggle'); return true; }
+    if (k === K.OK) { flash(v.paused ? 'play' : 'pause'); act('toggle'); return true; }
     if (k === K.UP || k === K.DOWN) { showOsd(true); return true; }
     return false;
   }
@@ -801,6 +877,7 @@
     if (!state || state.closing || state.nextPending || state.loading || (state.upnext && state.upnext.still) || $('player').classList.contains('hidden') || !document.body.classList.contains('pointer')) return;
     var now = Date.now(); if (now - lastMove < 250) return; lastMove = now;
     if (!menu.classList.contains('hidden')) return;
+    if (state.pauseScr) { showOsd(true); return; }
     if (osd.classList.contains('hidden')) showOsd(true); else { state.osdAuto = false; clearTimeout(osdTimer); osdTimer = setTimeout(hideOsd, 5000); }   // pointing at the bar: it is the viewer's now
   });
   $('player').addEventListener('click', function (e) {

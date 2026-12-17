@@ -107,6 +107,12 @@ func formatClock(_ ms: Int64) -> String {
     return s >= 3600 ? String(format: "%lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60) : String(format: "%02lld:%02lld", s / 60, s % 60)
 }
 
+/// "2:05", "1:02:03": the player's time left and the seek bubble (no leading zero, like Netflix).
+func shortClock(_ ms: Int64) -> String {
+    let s = max(0, ms + 500) / 1000
+    return s >= 3600 ? String(format: "%lld:%02lld:%02lld", s / 3600, (s / 60) % 60, s % 60) : String(format: "%lld:%02lld", s / 60, s % 60)
+}
+
 func formatRemaining(_ ms: Int64) -> String {
     let m = max(1, Int((max(0, ms) + 59_999) / 60_000))
     return m >= 60 ? L("\(m / 60) h \(m % 60) min rămase", "\(m / 60) h \(m % 60) min left") : L("\(m) min rămase", "\(m) min left")

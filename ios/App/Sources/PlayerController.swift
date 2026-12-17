@@ -19,6 +19,13 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var currentAudio: Int32 = -1
     @Published var currentSub: Int32 = -1
     @Published var ended = false
+    /// Playback speed ("Viteză"), kept for the next episodes of this viewing.
+    @Published private(set) var rate: Float = 1
+    /// The picture should move but does not (the stick or the network is slow, or the file is still opening): the
+    /// player shows a loading ring. Worked out from the clock not moving, because VLC also reports "buffering" while
+    /// it plays fine.
+    @Published private(set) var busy = false
+    private var lastAdvance = Date(), lastSeenTime: Int64 = -1, starting = false, busyWatch: Task<Void, Never>?
     /// Recap, intro and end credits of this episode, found by the app itself (chapters, AniSkip, TheIntroDB/IntroDB).
     @Published private(set) var skipTimes: Skips.Times? = nil
     /// "Sari peste rezumat" / "Sari peste intro" tapped ("recap", "intro"): that button stays away until the viewer seeks
@@ -153,12 +160,14 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let gen = generation
         opens += 1
         model = m; entry = e; current = e; closing = false; sampled = false; ended = false; startWall = Date()
+        starting = true; lastAdvance = Date(); lastSeenTime = -1; watchBusy()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
         titleMeta = meta; chapters = []; chapterTries = 0; completed = false; skipped = []
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
         guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter, !m.away else {
+            starting = false
             syncText = m.away ? L("Filmele de pe stick pornesc doar acasă, pe Wi-Fi", "The stick's videos play only at home, on Wi-Fi") : L("Neconectat", "Not connected"); return
         }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
@@ -177,6 +186,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         guard gen == generation, !closing else { return }
         targetMs = resume
         guard let pb = try? adapter.playback(e.file.smbPath ?? e.file.path, user: m.share.username, password: m.password, domain: m.share.domain) else {
+            starting = false
             syncText = L("Adresa fișierului nu e bună", "The file address is not valid"); return
         }
         mediaURL = pb.0; mediaOpts = pb.1
@@ -261,6 +271,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         case .playing:
             ended = false
             if pauseAfterStart { pauseAfterStart = false; player.pause() }   // was paused when the subtitle size changed
+            if player.rate != rate { player.rate = rate }   // a new episode or a restarted player keeps the chosen speed
             applyingSize = false
             refreshTracks()
             applyDelay()
@@ -293,6 +304,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private func timeChanged() {
         let knewLength = lengthMs > 0
         timeMs = Int64(player.time.intValue); lengthMs = Int64(player.media?.length.intValue ?? 0)
+        if timeMs != lastSeenTime { lastSeenTime = timeMs; lastAdvance = Date(); if timeMs > 0 { starting = false } }
         if lengthMs > 0 { session?.durationMs = lengthMs }
         if lengthMs > 0, !knewLength { updateSkips() }
         if chapters.isEmpty, chapterTries < 4, Date().timeIntervalSince(lastChapterTry) > 2 { readChapters() }
@@ -370,10 +382,26 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         seeksForTest.append(ms)
         #endif
         player.time = VLCTime(int: Int32(clamping: ms))
-        timeMs = ms; statPos = nil
+        timeMs = ms; statPos = nil; lastAdvance = Date()
         if save { Task { try? await session?.seeked(ms) } }
     }
     func startOver() { skipped = []; seek(to: 0, save: false); Task { try? await session?.startOver() } }
+    func setRate(_ r: Float) { rate = r; player.rate = r }
+    /// Looks four times a second whether the picture is stuck while it should move; the ring shows after a second.
+    private func watchBusy() {
+        guard busyWatch == nil else { return }
+        busyWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let self, !self.left else { return }
+                let st = self.player.state
+                let moving = st == .opening || st == .buffering || st == .playing || st == .esAdded
+                let should = !self.closing && !self.ended && !self.inBackground && (self.starting || moving) && st != .paused && st != .error && st != .ended
+                let now = should && Date().timeIntervalSince(self.lastAdvance) > (self.starting ? 0.6 : 1.0)
+                if now != self.busy { self.busy = now }
+            }
+        }
+    }
     func setAudio(_ i: Int32) { player.currentAudioTrackIndex = i; currentAudio = i }
     func setSubtitle(_ i: Int32) {
         player.currentVideoSubTitleIndex = i; currentSub = i; userPickedSub = true
@@ -514,7 +542,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let pos = Int64(player.time.intValue)
         // stopped in the last seconds (the file counts as watched): one more episode or film in the statistics too
         if sampled, !completed, !ended, ProgressRules.isWatched(pos, lengthMs) { statsDone() } else { sendStats(flush: true) }
-        closing = true; generation &+= 1
+        closing = true; generation &+= 1; busy = false; starting = false
         sizeTask?.cancel(); resumeToken &+= 1
         player.stop()
         isPlaying = false
@@ -529,7 +557,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// Back, or the player screen going away: everything stops now (also an episode that is still starting, or the next
     /// one about to start) and the spot is saved in the background, so Back answers at once even on a slow stick.
     func leave() {
-        left = true
+        left = true; busyWatch?.cancel(); busyWatch = nil; busy = false
         guard let c = shutDown() else { return }
         let m = model, p = player
         Task {
@@ -578,7 +606,20 @@ struct PlayerView: View {
     @State private var showTracks = false
     @State private var scrub: Double? = nil
     @State private var hideTask: Task<Void, Never>? = nil
-    @State private var skipFlash = 0
+    // double tap: ±10 s per tap, and the seconds add up while the taps go on (a ripple on that side shows the total)
+    @State private var lastTap: (side: Int, at: Date, controlsBefore: Bool)? = nil
+    @State private var rippleSide = 0
+    @State private var rippleSecs = 0
+    @State private var streakUntil = Date.distantPast
+    @State private var rippleTask: Task<Void, Never>? = nil
+    /// Dragging the seek bar: where the drag started, for the "+2:31" in the bubble.
+    @State private var dragFrom: Int64 = 0
+    @State private var showEpisodes = false
+    @State private var showSpeed = false
+    /// The lock: touches do nothing until the lock button that a tap brings up is tapped.
+    @State private var locked = false
+    @State private var showUnlock = false
+    @State private var unlockTask: Task<Void, Never>? = nil
     // next-episode card
     @State private var upNextLeft: Int? = nil
     @State private var upNextAuto = true
@@ -601,7 +642,13 @@ struct PlayerView: View {
         let name = meta.episode(entry)?.name ?? entry.parsed.episodeTitle
         return Library.episodeLabel(entry) + (name.map { " · " + $0 } ?? "")
     }
-    var showSkipIntro: Bool { (demoSkip || pc.offersSkipIntro) && upNextLeft == nil && !showTracks }
+    var showSkipIntro: Bool { (demoSkip || pc.offersSkipIntro) && upNextLeft == nil && !panelOpen }
+    var panelOpen: Bool { showTracks || showEpisodes || showSpeed }
+    /// The episodes of this series (for "Episoade"); empty for a film or a series of one file.
+    var seriesEntries: [Entry] {
+        guard entry.kind != "movie", let list = model.library.titles[entry.titleKey]?.entries, list.count > 1 else { return [] }
+        return list
+    }
 
     var body: some View {
         ZStack {
@@ -610,15 +657,29 @@ struct PlayerView: View {
             HiddenVolumeView(levels: levels).frame(width: 1, height: 1).allowsHitTesting(false)
             tapLayer
             if let k = levels.shown { SwipeLevelBar(kind: k, level: levels.level).transition(.opacity) }
-            if skipFlash != 0 { skipBadge.transition(.opacity) }
+            if rippleSide != 0 { ripple.transition(.opacity) }
+            if pc.busy && !showControls { BusyRing(size: 62).allowsHitTesting(false).transition(.opacity) }
             if showControls { controls.transition(.opacity) }
             if showSkipIntro { skipIntroButton.transition(.opacity) }
-            if upNextLeft != nil, let nx = next, !showTracks { upNextCard(nx).transition(.move(edge: .trailing).combined(with: .opacity)) }
+            if upNextLeft != nil, let nx = next, !panelOpen { upNextCard(nx).transition(.move(edge: .trailing).combined(with: .opacity)) }
             if showTracks {
                 TrackPanel(pc: pc) { withAnimation(.easeInOut(duration: 0.2)) { showTracks = false }; scheduleHide() }
                     .transition(.opacity)
             }
+            if showEpisodes {
+                EpisodesPanel(entries: seriesEntries, current: entry, title: titleText, meta: meta, close: { withAnimation(.easeInOut(duration: 0.2)) { showEpisodes = false }; scheduleHide() },
+                              startOver: { withAnimation(.easeInOut(duration: 0.2)) { showEpisodes = false }; pc.startOver(); scheduleHide() },
+                              pick: { e in withAnimation(.easeInOut(duration: 0.2)) { showEpisodes = false }; if e.id != entry.id { playNext(e) } else { scheduleHide() } })
+                    .transition(.opacity)
+            }
+            if showSpeed {
+                SpeedPanel(rate: pc.rate, pick: { r in pc.setRate(r); withAnimation(.easeInOut(duration: 0.2)) { showSpeed = false }; scheduleHide() },
+                           close: { withAnimation(.easeInOut(duration: 0.2)) { showSpeed = false }; scheduleHide() })
+                    .transition(.opacity)
+            }
+            if locked { lockLayer }
         }
+        .animation(.easeInOut(duration: 0.25), value: pc.busy)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .toolbar(.hidden, for: .navigationBar)
@@ -631,7 +692,7 @@ struct PlayerView: View {
             await demo()
         }
         .onChange(of: phase) { _, p in if p == .background { levels.restoreBrightness(); pc.background() } else if p == .active { pc.foreground() } }
-        .onChange(of: pc.isPlaying) { _, playing in if playing { scheduleHide() } else { withAnimation { showControls = true } } }
+        .onChange(of: pc.isPlaying) { _, playing in if playing { scheduleHide() } else if !locked { withAnimation { showControls = true } } }
         .onChange(of: pc.timeMs) { _, _ in evaluateUpNext() }
         .onChange(of: pc.ended) { _, ended in if ended { upNextDismissed = false; evaluateUpNext() } }
         .onChange(of: pc.current) { _, c in if let c, c.id != entry.id { entry = c; upNextDismissed = false } }
@@ -647,6 +708,11 @@ struct PlayerView: View {
         if screen == "upnext", next != nil { demoSkip = false; upNextAuto = true; upNextLeft = 7 }
         if screen == "player" { demoSkip = true }
         if screen == "swipe" { withAnimation { showControls = false }; levels.level = 0.7; levels.shown = .brightness }
+        if screen == "episodes" { showEpisodes = true }
+        if screen == "speed" { showSpeed = true }
+        if screen == "doubletap" { withAnimation { showControls = false }; rippleSide = 1; rippleSecs = 30 }
+        if screen == "scrub" { dragFrom = pc.timeMs; scrub = Double(min(max(pc.lengthMs, 1), pc.timeMs + 151_000)) }
+        if screen == "locked" { withAnimation { showControls = false }; locked = true; showUnlock = true }
         // subtitle size check on a real clip: "subsize" plays at the saved size, "subsize2" goes to 200% while playing
         if screen.hasPrefix("subsize"), let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("subsize.mkv"),
            FileManager.default.fileExists(atPath: url.path) {
@@ -659,19 +725,116 @@ struct PlayerView: View {
     }
 
     // MARK: gestures
-    /// Tap = show/hide controls, double tap = ±10 s, vertical swipe: left half = volume, right half = brightness.
+    /// Tap = show/hide controls at once, double tap = ±10 s (more taps on the same side add 10 s each),
+    /// vertical swipe: left half = volume, right half = brightness.
     var tapLayer: some View {
         GeometryReader { g in
             HStack(spacing: 0) {
                 Color.clear.contentShape(Rectangle())
-                    .gesture(TapGesture(count: 2).onEnded { skip(-1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
+                    .onTapGesture { tapped(-1) }
                     .simultaneousGesture(levelSwipe(.volume, height: g.size.height))
                 Color.clear.contentShape(Rectangle())
-                    .gesture(TapGesture(count: 2).onEnded { skip(1) }.exclusively(before: TapGesture().onEnded { toggleControls() }))
+                    .onTapGesture { tapped(1) }
                     .simultaneousGesture(levelSwipe(.brightness, height: g.size.height))
             }
         }
         .ignoresSafeArea()
+    }
+    /// The controls answer the first tap at once (a double-tap recognizer used to hold every tap ~0.3 s). A second tap on
+    /// the same side soon after makes it a double tap: the controls go back to how they were and the video jumps 10 s.
+    func tapped(_ side: Int) {
+        PlayerController.autoChain = 0
+        let now = Date()
+        if rippleSide == side, now < streakUntil { seekStep(side); return }
+        if let t = lastTap, t.side == side, now.timeIntervalSince(t.at) < 0.3 {
+            lastTap = nil
+            if showControls != t.controlsBefore { withAnimation(.easeInOut(duration: 0.15)) { showControls = t.controlsBefore } }
+            seekStep(side)
+            return
+        }
+        lastTap = (side, now, showControls)
+        toggleControls()
+    }
+    func seekStep(_ side: Int) {
+        pc.seek(by: Int64(side) * 10_000)
+        let secs = (rippleSide == side ? rippleSecs : 0) + 10
+        withAnimation(.easeOut(duration: 0.15)) { rippleSide = side; rippleSecs = secs }
+        streakUntil = Date().addingTimeInterval(0.8)
+        rippleTask?.cancel()
+        rippleTask = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            if Task.isCancelled { return }
+            withAnimation(.easeOut(duration: 0.25)) { rippleSide = 0 }
+            rippleSecs = 0
+        }
+        if showControls { scheduleHide() }
+    }
+    var ripple: some View {
+        GeometryReader { g in
+            let w = g.size.width * 0.36
+            HStack(spacing: 0) {
+                if rippleSide > 0 { Spacer(minLength: 0) }
+                ZStack {
+                    Ellipse().fill(.black.opacity(0.32))
+                        .frame(width: w * 2, height: g.size.height * 1.5)
+                        .offset(x: rippleSide > 0 ? w : -w)
+                    VStack(spacing: 8) {
+                        Image(systemName: rippleSide > 0 ? "forward.fill" : "backward.fill").font(.system(size: 26, weight: .bold))
+                            .symbolEffect(.pulse, options: .repeating)
+                        Text(L("\(rippleSecs) secunde", "\(rippleSecs) seconds")).font(.subheadline.weight(.heavy)).monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                    .shadow(color: .black.opacity(0.6), radius: 4)
+                }
+                .frame(width: w, height: g.size.height)
+                .clipped()
+                if rippleSide < 0 { Spacer(minLength: 0) }
+            }
+        }
+        .ignoresSafeArea()
+        .foregroundStyle(.white)
+        .allowsHitTesting(false)
+    }
+    /// Locked: a tap brings up the lock button for 3 s; tapping it unlocks.
+    var lockLayer: some View {
+        ZStack {
+            Color.black.opacity(0.001).ignoresSafeArea().contentShape(Rectangle())
+                .onTapGesture { flashUnlock() }
+            if showUnlock {
+                VStack {
+                    Spacer()
+                    Button {
+                        unlockTask?.cancel()
+                        withAnimation(.easeInOut(duration: 0.2)) { locked = false; showUnlock = false; showControls = true }
+                        scheduleHide()
+                    } label: {
+                        VStack(spacing: 8) {
+                            Image(systemName: "lock.fill").font(.system(size: 22, weight: .semibold))
+                                .frame(width: 54, height: 54).background(.white.opacity(0.2), in: Circle())
+                            Text(L("Ecran blocat · atinge ca să deblochezi", "Screen locked · tap to unlock")).font(.footnote.weight(.semibold))
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    .accessibilityLabel(L("Deblochează ecranul", "Unlock the screen"))
+                    .padding(.bottom, 28)
+                }
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 6)
+                .transition(.opacity)
+            }
+        }
+    }
+    func flashUnlock() {
+        withAnimation(.easeInOut(duration: 0.2)) { showUnlock = true }
+        unlockTask?.cancel()
+        unlockTask = Task { try? await Task.sleep(for: .seconds(3)); if Task.isCancelled { return }; withAnimation(.easeInOut(duration: 0.3)) { showUnlock = false } }
+    }
+    func lock() {
+        hideTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.25)) { showControls = false; locked = true }
+        flashUnlock()
     }
     func levelSwipe(_ kind: SwipeKind, height: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 10)
@@ -683,30 +846,13 @@ struct PlayerView: View {
         withAnimation(.easeInOut(duration: 0.2)) { showControls.toggle() }
         if showControls { scheduleHide() }
     }
-    func skip(_ dir: Int) {
-        PlayerController.autoChain = 0
-        pc.seek(by: Int64(dir) * 10_000)
-        withAnimation(.easeOut(duration: 0.15)) { skipFlash = dir }
-        Task { try? await Task.sleep(for: .milliseconds(650)); withAnimation { skipFlash = 0 } }
-    }
     func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, pc.isPlaying, !showTracks, scrub == nil else { return }
-            withAnimation(.easeInOut(duration: 0.3)) { showControls = false }
+            guard !Task.isCancelled, pc.isPlaying, !panelOpen, scrub == nil else { return }
+            withAnimation(.easeInOut(duration: 0.35)) { showControls = false }
         }
-    }
-    var skipBadge: some View {
-        HStack {
-            if skipFlash > 0 { Spacer() }
-            Label(skipFlash < 0 ? "−10 s" : "+10 s", systemImage: skipFlash < 0 ? "gobackward.10" : "goforward.10")
-                .font(.headline).padding(.horizontal, 18).padding(.vertical, 12)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding(.horizontal, 60)
-            if skipFlash < 0 { Spacer() }
-        }
-        .allowsHitTesting(false)
     }
 
     // MARK: skip intro
@@ -832,10 +978,12 @@ struct PlayerView: View {
     }
 
     // MARK: controls
+    /// Netflix-style (2026-12-17, the user picked the proposal in propuneri/player-animatii): a lighter gradient, plain
+    /// icons in the middle, a thin bar with the time left, and a row of text buttons under it.
     var controls: some View {
         ZStack {
-            LinearGradient(stops: [.init(color: .black.opacity(0.75), location: 0), .init(color: .black.opacity(0.15), location: 0.3),
-                                   .init(color: .black.opacity(0.15), location: 0.65), .init(color: .black.opacity(0.85), location: 1)],
+            LinearGradient(stops: [.init(color: .black.opacity(0.6), location: 0), .init(color: .clear, location: 0.24),
+                                   .init(color: .clear, location: 0.55), .init(color: .black.opacity(0.88), location: 1)],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 0) {
@@ -851,86 +999,124 @@ struct PlayerView: View {
     }
 
     var topBar: some View {
-        HStack(alignment: .center, spacing: 14) {
-            Button { pc.leave(); dismiss() } label: {   // the spot is saved in the background: Back never waits for the stick
-                Image(systemName: "chevron.backward").font(.system(size: 18, weight: .bold))
-                    .frame(width: 42, height: 42).background(.white.opacity(0.14), in: Circle())
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleText).font(.headline).lineLimit(1)
+        ZStack {
+            VStack(spacing: 1) {
+                Text(titleText).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if let s = subtitleText { Text(s).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }
             }
-            Spacer()
-            if !pc.syncText.isEmpty {
-                Label(pc.syncText, systemImage: pc.syncText.hasPrefix("✓") ? "checkmark.icloud" : "arrow.triangle.2.circlepath")
-                    .labelStyle(.titleOnly).font(.caption2).padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(.white.opacity(0.12), in: Capsule())
+            .padding(.horizontal, 110)
+            HStack(spacing: 12) {
+                Button { pc.leave(); dismiss() } label: {   // the spot is saved in the background: Back never waits for the stick
+                    Image(systemName: "chevron.backward").font(.system(size: 20, weight: .bold))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(L("Înapoi", "Back"))
+                Spacer()
+                if !pc.syncText.isEmpty {
+                    Text(pc.syncText).font(.caption2).padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.white.opacity(0.12), in: Capsule()).lineLimit(1)
+                }
+                Button { lock() } label: {
+                    Image(systemName: "lock.open.fill").font(.system(size: 18, weight: .semibold))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(L("Blochează ecranul", "Lock the screen"))
             }
         }
+        .shadow(color: .black.opacity(0.4), radius: 4)
     }
 
     var centerButtons: some View {
-        HStack(spacing: Theme.isPhone ? 64 : 90) {
-            roundButton("gobackward.10", size: 26, diameter: 60) { PlayerController.autoChain = 0; pc.seek(by: -10_000); scheduleHide() }
-            roundButton(pc.isPlaying ? "pause.fill" : "play.fill", size: 36, diameter: 82) {
-                PlayerController.autoChain = 0
-                if pc.ended { pc.startOver() }
-                pc.togglePlay(); scheduleHide()
+        HStack(spacing: Theme.isPhone ? 96 : 130) {
+            plainButton("gobackward.10", size: 32, label: L("Înapoi 10 secunde", "Back 10 seconds")) { PlayerController.autoChain = 0; pc.seek(by: -10_000); scheduleHide() }
+            ZStack {
+                if pc.busy {
+                    BusyRing(size: 56)
+                } else {
+                    plainButton(pc.isPlaying ? "pause.fill" : "play.fill", size: 50, label: pc.isPlaying ? L("Pauză", "Pause") : L("Redă", "Play")) {
+                        PlayerController.autoChain = 0
+                        if pc.ended { pc.startOver() }
+                        pc.togglePlay(); scheduleHide()
+                    }
+                }
             }
-            roundButton("goforward.10", size: 26, diameter: 60) { PlayerController.autoChain = 0; pc.seek(by: 10_000); scheduleHide() }
+            .frame(width: 70, height: 70)
+            plainButton("goforward.10", size: 32, label: L("Înainte 10 secunde", "Forward 10 seconds")) { PlayerController.autoChain = 0; pc.seek(by: 10_000); scheduleHide() }
         }
     }
-    func roundButton(_ icon: String, size: CGFloat, diameter: CGFloat, action: @escaping () -> Void) -> some View {
+    func plainButton(_ icon: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: size, weight: .semibold))
-                .frame(width: diameter, height: diameter)
-                .background(.black.opacity(0.35), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 1))
-                .contentShape(Circle())
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 70, height: 70)
+                .contentShape(Rectangle())
+                .shadow(color: .black.opacity(0.55), radius: 8)
         }
         .buttonStyle(CardButtonStyle())
+        .accessibilityLabel(label)
     }
 
     var bottomBar: some View {
-        let length = Double(max(pc.lengthMs, 1))
-        let shown = scrub ?? Double(pc.timeMs)
-        return VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                Text(formatClock(Int64(shown))).font(.caption.monospacedDigit())
-                Slider(value: Binding(get: { min(shown, length) }, set: { scrub = $0 }), in: 0...length, onEditingChanged: { editing in
-                    if editing { hideTask?.cancel() } else {
-                        if let s = scrub { pc.scrub(to: Int64(s)) }
-                        scrub = nil; scheduleHide()
-                    }
-                })
-                .tint(Theme.accent)
-                Text("−" + formatClock(max(0, pc.lengthMs - Int64(shown)))).font(.caption.monospacedDigit())
+        let shown = scrub.map { Int64($0) } ?? pc.timeMs
+        return VStack(spacing: 6) {
+            HStack(spacing: 14) {
+                SeekBar(position: pc.timeMs, length: pc.lengthMs, scrub: $scrub, dragFrom: dragFrom,
+                        begin: { dragFrom = pc.timeMs; hideTask?.cancel() },
+                        end: { ms in PlayerController.autoChain = 0; pc.scrub(to: ms); scrub = nil; scheduleHide() })
+                Text(shortClock(max(0, pc.lengthMs - shown))).font(.subheadline.weight(.semibold).monospacedDigit())
+                    .frame(minWidth: 46, alignment: .trailing)
             }
-            HStack(spacing: 10) {
-                pill("captions.bubble.fill", L("Audio și subtitrări", "Audio and subtitles")) {
-                    pc.refreshTracks(); hideTask?.cancel()
-                    withAnimation(.easeInOut(duration: 0.2)) { showTracks = true }
-                }
-                pill("arrow.counterclockwise", L("De la început", "From the beginning")) { pc.startOver(); scheduleHide() }
-                Spacer(minLength: 0)
-                if let pv = previous { pill("backward.end.fill", Theme.isPhone ? L("Anterior", "Previous") : L("Episodul anterior", "Previous episode")) { playNext(pv) } }
-                if let nx = next { pill("forward.end.fill", Theme.isPhone ? L("Următorul", "Next") : L("Episodul următor", "Next episode")) { playNext(nx) } }
+            ViewThatFits(in: .horizontal) {
+                actionRow(labels: true)
+                actionRow(labels: false)
             }
         }
     }
-    func pill(_ icon: String, _ text: String, action: @escaping () -> Void) -> some View {
+    func actionRow(labels: Bool) -> some View {
+        HStack(spacing: 0) {
+            textButton("speedometer", L("Viteză", "Speed"), extra: rateText, labels: labels) { hideTask?.cancel(); withAnimation(.easeInOut(duration: 0.2)) { showSpeed = true } }
+            Spacer(minLength: 12)
+            if seriesEntries.isEmpty {
+                textButton("arrow.counterclockwise", L("De la început", "From the beginning"), labels: labels) { pc.startOver(); scheduleHide() }
+            } else {
+                textButton("rectangle.stack", L("Episoade", "Episodes"), labels: labels) { hideTask?.cancel(); withAnimation(.easeInOut(duration: 0.2)) { showEpisodes = true } }
+            }
+            Spacer(minLength: 12)
+            textButton("captions.bubble", L("Audio și subtitrări", "Audio and subtitles"), labels: labels) {
+                pc.refreshTracks(); hideTask?.cancel()
+                withAnimation(.easeInOut(duration: 0.2)) { showTracks = true }
+            }
+            if let pv = previous {
+                Spacer(minLength: 12)
+                textButton("backward.end.fill", L("Anterior", "Previous"), labels: labels) { playNext(pv) }
+            }
+            if let nx = next {
+                Spacer(minLength: 12)
+                textButton("forward.end.fill", L("Următorul", "Next"), labels: labels) { playNext(nx) }
+            }
+        }
+    }
+    var rateText: String? {
+        guard pc.rate != 1 else { return nil }
+        return SpeedPanel.text(pc.rate)
+    }
+    func textButton(_ icon: String, _ text: String, extra: String? = nil, labels: Bool, action: @escaping () -> Void) -> some View {
         Button {
             PlayerController.autoChain = 0
             action()
         } label: {
-            Label(text, systemImage: icon)
-                .font(.subheadline.weight(.semibold)).lineLimit(1)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(.white.opacity(0.14), in: Capsule())
-                .overlay(Capsule().stroke(.white.opacity(0.12)))
-                .contentShape(Capsule())
+            HStack(spacing: 7) {
+                Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+                if labels { Text(text).font(.subheadline.weight(.semibold)) }
+                if let extra { Text("(\(extra))").font(.subheadline).foregroundStyle(Theme.accent) }
+            }
+            .lineLimit(1).fixedSize()
+            .padding(.vertical, 10).padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .shadow(color: .black.opacity(0.5), radius: 4)
         }
         .buttonStyle(CardButtonStyle())
+        .accessibilityLabel(text)
     }
 
     /// The player saves this episode, opens the next one and the screen follows it (see pc.current). A second tap while
@@ -1054,3 +1240,214 @@ struct TrackPanel: View {
     }
 }
 
+
+/// The thin seek bar: a small amber knob that grows while it is dragged, with the time it lands on (big) and the jump
+/// ("+2:31") above it. A tap jumps to that spot. VoiceOver can move it 10 s at a time.
+struct SeekBar: View {
+    let position: Int64
+    let length: Int64
+    @Binding var scrub: Double?
+    let dragFrom: Int64
+    let begin: () -> Void
+    let end: (Int64) -> Void
+    @State private var dragging = false
+    var body: some View {
+        GeometryReader { g in
+            let w = max(1, g.size.width), len = Double(max(length, 1))
+            let shown = scrub ?? Double(position)
+            let f = length > 0 ? min(1, max(0, shown / len)) : 0
+            let h: CGFloat = dragging ? 8 : 4, knob: CGFloat = dragging ? 26 : 14
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.3)).frame(height: h)
+                Capsule().fill(Theme.accent).frame(width: w * f, height: h)
+                Circle().fill(dragging ? Color.white : Theme.accent)
+                    .overlay(Circle().stroke(Theme.accent.opacity(0.55), lineWidth: dragging ? 5 : 0))
+                    .frame(width: knob, height: knob)
+                    .offset(x: w * f - knob / 2)
+                if scrub != nil {
+                    let jump = Int64(shown) - dragFrom
+                    VStack(spacing: 0) {
+                        Text(shortClock(Int64(shown))).font(.title3.weight(.heavy).monospacedDigit())
+                        Text((jump >= 0 ? "+" : "−") + shortClock(abs(jump))).font(.caption.weight(.heavy).monospacedDigit()).foregroundStyle(Theme.accent)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(Color(white: 0.06).opacity(0.9), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(.white.opacity(0.15)))
+                    .fixedSize()
+                    .frame(width: 96)
+                    .offset(x: min(max(0, w * f - 48), w - 96), y: -48)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+            }
+            .frame(width: w, height: g.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    if !dragging { withAnimation(.easeOut(duration: 0.15)) { dragging = true }; begin() }
+                    scrub = min(1, max(0, Double(v.location.x / w))) * len
+                }
+                .onEnded { v in
+                    let ms = Int64(min(1, max(0, Double(v.location.x / w))) * len)
+                    withAnimation(.easeOut(duration: 0.15)) { dragging = false }
+                    if length > 0 { end(ms) } else { scrub = nil }
+                })
+            .animation(.easeOut(duration: 0.15), value: dragging)
+        }
+        .frame(height: 40)
+        .accessibilityElement()
+        .accessibilityLabel(L("Poziția în episod", "Position"))
+        .accessibilityValue(shortClock(position) + " / " + shortClock(length))
+        .accessibilityAdjustableAction { dir in
+            let step: Int64 = dir == .increment ? 10_000 : -10_000
+            end(min(max(0, position + step), max(0, length - 1000)))
+        }
+    }
+}
+
+/// The loading ring (amber, like the TV's): the stick or the network is slow, or the file is still opening.
+struct BusyRing: View {
+    let size: CGFloat
+    @State private var turn = false
+    var body: some View {
+        Circle().trim(from: 0, to: 0.72)
+            .stroke(Theme.accent, style: StrokeStyle(lineWidth: size / 11, lineCap: .round))
+            .background(Circle().stroke(.white.opacity(0.18), lineWidth: size / 11))
+            .frame(width: size, height: size)
+            .rotationEffect(.degrees(turn ? 360 : 0))
+            .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: turn)
+            .onAppear { turn = true }
+            .shadow(color: .black.opacity(0.5), radius: 6)
+            .accessibilityLabel(L("Se încarcă", "Loading"))
+    }
+}
+
+/// "Viteză": 0.5× to 2×, the chosen one marked.
+struct SpeedPanel: View {
+    let rate: Float
+    let pick: (Float) -> Void
+    let close: () -> Void
+    static let rates: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+    static func text(_ r: Float) -> String {
+        var s = String(format: "%.2f", r)   // 0.50 → 0.5, 1.00 → 1, 1.25 stays
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return (AppLanguage.isEnglish ? s : s.replacingOccurrences(of: ".", with: ",")) + "x"
+    }
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture(perform: close)
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Label(L("Viteză de redare", "Playback speed"), systemImage: "speedometer").font(.title3.bold())
+                    Spacer()
+                    Button(action: close) {
+                        Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
+                            .frame(width: 36, height: 36).background(.white.opacity(0.15), in: Circle())
+                    }
+                    .accessibilityLabel(L("Închide", "Close"))
+                }
+                HStack(spacing: 10) {
+                    ForEach(Self.rates, id: \.self) { r in
+                        Button { pick(r) } label: {
+                            Text(Self.text(r) + (r == 1 ? L(" (normal)", " (normal)") : ""))
+                                .font(.subheadline.weight(.bold)).lineLimit(1).fixedSize()
+                                .padding(.horizontal, 14).padding(.vertical, 11)
+                                .foregroundStyle(r == rate ? .black : .white)
+                                .background(r == rate ? Theme.accent : Color.white.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(CardButtonStyle())
+                    }
+                }
+            }
+            .padding(22)
+            .background(Color(white: 0.11).opacity(0.97), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.08)))
+            .padding(20)
+            .foregroundStyle(.white)
+        }
+    }
+}
+
+/// "Episoade": the seasons of this series with their episodes, the one playing marked; "De la început" at the top.
+struct EpisodesPanel: View {
+    let entries: [Entry]
+    let current: Entry
+    let title: String
+    let meta: MetaService
+    let close: () -> Void
+    let startOver: () -> Void
+    let pick: (Entry) -> Void
+    @State private var season: Int? = nil
+    static func seasonOf(_ e: Entry) -> Int { e.parsed.season ?? (e.parsed.absolute != nil || e.parsed.episodes != nil ? 1 : 0) }
+    var seasons: [Int] { Array(Set(entries.map(Self.seasonOf))).sorted() }
+    var shownSeason: Int { season ?? Self.seasonOf(current) }
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture(perform: close)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(title).font(.title3.bold()).lineLimit(1)
+                    Spacer()
+                    Button(action: startOver) {
+                        Label(L("De la început", "From the beginning"), systemImage: "arrow.counterclockwise")
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(.white.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    Button(action: close) {
+                        Image(systemName: "xmark").font(.system(size: 15, weight: .bold))
+                            .frame(width: 36, height: 36).background(.white.opacity(0.15), in: Circle())
+                    }
+                    .accessibilityLabel(L("Închide", "Close"))
+                }
+                if seasons.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(seasons, id: \.self) { s in
+                                Button { withAnimation(.easeInOut(duration: 0.2)) { season = s } } label: {
+                                    Text(s > 0 ? L("Sezonul \(s)", "Season \(s)") : L("Altele", "Other"))
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 14).padding(.vertical, 8)
+                                        .foregroundStyle(shownSeason == s ? .black : .white)
+                                        .background(shownSeason == s ? Color.white : Color.white.opacity(0.12), in: Capsule())
+                                }
+                            }
+                        }
+                    }
+                }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 2) {
+                            ForEach(entries.filter { Self.seasonOf($0) == shownSeason }) { e in
+                                let isNow = e.id == current.id
+                                Button { pick(e) } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "play.fill").font(.caption).foregroundStyle(Theme.accent).opacity(isNow ? 1 : 0)
+                                        Text(Library.episodeLabel(e)).font(.subheadline.weight(.heavy).monospacedDigit()).foregroundStyle(Theme.accent)
+                                        Text(meta.episode(e)?.name ?? e.parsed.episodeTitle ?? "").font(.subheadline).lineLimit(1)
+                                        Spacer(minLength: 6)
+                                        if isNow { Text(L("Acum", "Playing")).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                                    }
+                                    .padding(.horizontal, 12).padding(.vertical, 10)
+                                    .background(isNow ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .id(e.id)
+                            }
+                        }
+                    }
+                    .onAppear { proxy.scrollTo(current.id, anchor: .center) }
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 720, maxHeight: 520)
+            .background(Color(white: 0.11).opacity(0.97), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.08)))
+            .padding(16)
+            .foregroundStyle(.white)
+        }
+    }
+}

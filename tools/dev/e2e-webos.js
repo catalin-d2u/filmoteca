@@ -226,7 +226,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
         acts: Array.prototype.map.call(document.querySelectorAll('#osd-actions [data-act]'), function (b) { return b.dataset.act; }) };
     });
     step('skip recap: the pill comes onto the open start bar as soon as the recap starts, focused, alone, in the place of "De la început" (the play buttons do not move)',
-      /Sari peste rezumat/.test(recapInfo.text) && recapInfo.focused && !recapInfo.floating && recapInfo.acts.slice(0, 5).join(',') === 'back10,toggle,fwd10,tracks,skip' &&
+      /Sari peste rezumat/.test(recapInfo.text) && recapInfo.focused && !recapInfo.floating && recapInfo.acts.slice(0, 6).join(',') === 'back10,toggle,fwd10,episodes,tracks,skip' &&
       recapInfo.acts.indexOf('startover') < 0 && recapInfo.t >= 1 && recapInfo.t < 6,
       JSON.stringify(recapInfo));
     await page.keyboard.press('Enter');
@@ -379,8 +379,8 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var skip3 = await page.evaluate(function () { return !!document.querySelector('#osd-actions [data-act="skip"]'); });   // E03 opens in its recap: "Sari peste rezumat" stands in for "De la început"
     var fits = bar3.every(function (b) { return b.right <= 1920 && (/^(back10|toggle|fwd10)$/.test(b.act) || b.h < 90); });   // one line: no pill grows to two
     step('previous episode: "Anterior" before "Următorul" on one line, goes from E04 back to E03 only, even with 6 OKs while a slow stick answers; none on E01',
-      /S01E03/.test(afterPrev.sub) && bar4.join(',') === 'back10,toggle,fwd10,tracks,startover,prev' && prevBox && prevBox.text === 'Anterior' && fits &&
-      bar3.map(function (b) { return b.act; }).join(',') === (skip3 ? 'back10,toggle,fwd10,tracks,prev,next' : 'back10,toggle,fwd10,tracks,startover,prev,next') && !firstHasPrev,
+      /S01E03/.test(afterPrev.sub) && bar4.join(',') === 'back10,toggle,fwd10,episodes,tracks,startover,prev' && prevBox && prevBox.text === 'Anterior' && fits &&
+      bar3.map(function (b) { return b.act; }).join(',') === (skip3 ? 'back10,toggle,fwd10,episodes,tracks,prev,next' : 'back10,toggle,fwd10,episodes,tracks,startover,prev,next') && !firstHasPrev,
       'after OKs: ' + afterPrev.sub + '; E04: ' + bar4.join(',') + '; E03: ' + bar3.map(function (b) { return b.act; }).join(',') + ' ' + JSON.stringify(bar3.slice(-4)) + '; E01 has one: ' + firstHasPrev);
     // ---- the subtitle choice is shared through the stick: "Off" on the TV, then Romanian chosen later on the phone ----
     await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
@@ -416,6 +416,69 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     step('seeking: controls open on the bar, 5 × right jumps ~50 s, down reaches the buttons; play/pause icon follows the video',
       seekUi.focus === 'seek' && t1 - t0 >= 45 && t1 - t0 <= 58 && downFocus === 'toggle' && seekUi.pauseIcon && pausedIcon.paused && pausedIcon.playIcon,
       'focus ' + seekUi.focus + ', bubble "' + bubble.trim() + '", ' + t0.toFixed(1) + ' → ' + t1.toFixed(1) + ' s, down → ' + downFocus + ', pause icon while playing ' + seekUi.pauseIcon + ', play icon after pausing ' + pausedIcon.playIcon);
+    // ---- 2026-12-17 Netflix-style bar: time left, the jump in the bubble, a fade out, the pause screen, the loading ring, "Episoade" ----
+    var look = await page.evaluate(function () {
+      var v = document.getElementById('video'), left = document.getElementById('osd-left').textContent, d = v.duration - v.currentTime;
+      var p = left.split(':').map(Number), secs = p.length === 2 ? p[0] * 60 + p[1] : p[0] * 3600 + p[1] * 60 + p[2];
+      return { left: left, off: Math.abs(secs - d), prog: document.getElementById('osd-progress').style.transform };
+    });
+    await page.keyboard.press('Escape');   // the viewer's bar: Back hides it, with a fade
+    var mid = await page.evaluate(function () { var o = document.getElementById('osd'), cs = getComputedStyle(o); return { cls: o.classList.contains('hidden'), op: +cs.opacity, vis: cs.visibility }; });
+    await sleep(700);
+    var gone = await page.evaluate(function () { var o = document.getElementById('osd'), cs = getComputedStyle(o); return { op: +cs.opacity, vis: cs.visibility, seekFocusable: Nav.list ? null : !document.getElementById('osd-seek').closest('.hidden') }; });
+    step('bar: the time left is shown as m:ss, the scrub bubble gives the time and the jump, Back fades the bar out instead of cutting it',
+      /^\d+:\d\d$/.test(look.left) && look.off <= 2 && /^\d+:\d\d[+−]\d+:\d\d$/.test(bubble.trim()) && /scaleX/.test(look.prog) && mid.cls && mid.op > 0.05 && mid.vis === 'visible' && gone.op === 0 && gone.vis === 'hidden',
+      JSON.stringify({ look: look, bubble: bubble.trim(), mid: mid, gone: gone }));
+    // paused with no bar: the pause screen comes (10 s on the TV, 1.5 s here); a key brings the bar back, OK plays on
+    await page.evaluate(function () { window.__hhPauseScreenMs = 1500; Player.onKey({ keyCode: 38 }); });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#pausescr.on', { timeout: 5000 });
+    var ps = await page.evaluate(function () { return { text: document.getElementById('pausescr').textContent, osd: !document.getElementById('osd').classList.contains('hidden'), subsHidden: document.getElementById('player').classList.contains('paused-scr') }; });
+    await page.screenshot({ path: path.join(shots, '12b-pause-screen.png') });
+    await page.keyboard.press('ArrowUp');
+    var psKey = await page.evaluate(function () { return { on: document.getElementById('pausescr').classList.contains('on'), osd: !document.getElementById('osd').classList.contains('hidden'), paused: document.getElementById('video').paused }; });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#pausescr.on', { timeout: 5000 });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(function () { return !document.getElementById('video').paused; }, null, { timeout: 10000 });
+    var psOk = await page.evaluate(function () { return { on: document.getElementById('pausescr').classList.contains('on'), flash: document.getElementById('pflash').classList.contains('go') }; });
+    step('pause screen: paused with no bar it shows "Te uiți la", the title, the episode and the time left; a key brings the bar back (still paused), OK plays on',
+      /Te uiți la/.test(ps.text) && /Capitole/.test(ps.text) && /S01E0\d/.test(ps.text) && /Mai sunt \d+ min/.test(ps.text) && !ps.osd && ps.subsHidden &&
+      !psKey.on && psKey.osd && psKey.paused && !psOk.on && psOk.flash, JSON.stringify({ ps: ps, key: psKey, ok: psOk }));
+    // the bar is not drawn while hidden (it only moves on the graphics chip when it shows); the loading ring waits half a second
+    await page.evaluate(function () { Player.onKey({ keyCode: 27 }); });
+    await sleep(600);
+    var hid0 = await page.evaluate(function () { return document.getElementById('osd-progress').style.transform; });
+    await sleep(1500);
+    var hid1 = await page.evaluate(function () { return document.getElementById('osd-progress').style.transform; });
+    var ring = await page.evaluate(function () {
+      var v = document.getElementById('video'), r = document.getElementById('pbusy'), out = {};
+      v.dispatchEvent(new Event('waiting'));
+      return new Promise(function (res) {
+        setTimeout(function () { out.quick = r.classList.contains('on'); }, 200);
+        setTimeout(function () { out.slow = r.classList.contains('on'); v.dispatchEvent(new Event('playing')); out.after = r.classList.contains('on');
+          v.dispatchEvent(new Event('waiting')); setTimeout(function () { v.dispatchEvent(new Event('playing')); setTimeout(function () { out.blink = r.classList.contains('on'); res(out); }, 500); }, 150); }, 700);
+      });
+    });
+    await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });
+    var shown = await page.evaluate(function () { return document.getElementById('osd-progress').style.transform; });
+    step('bar not redrawn while hidden (redrawn when it shows); loading ring only after half a second of waiting, gone when the picture plays',
+      hid0 === hid1 && shown !== hid1 && !ring.quick && ring.slow && !ring.after && !ring.blink, JSON.stringify({ hidden: [hid0, hid1], shown: shown, ring: ring }));
+    // "Episoade": the season's episodes with the one playing marked; another one opens at its saved spot
+    await page.click('#osd-actions [data-act="episodes"]');
+    await page.waitForSelector('#player-menu .panel.eps');
+    var eps = await page.evaluate(function () {
+      var items = Array.prototype.map.call(document.querySelectorAll('#player-menu .eps .item'), function (i) { return { label: i.querySelector('.no').textContent, sel: i.classList.contains('sel') }; });
+      var cur = Nav.current(); return { items: items, focusSel: !!cur && cur.classList.contains('sel'), sub: document.getElementById('osd-sub').textContent };
+    });
+    await page.screenshot({ path: path.join(shots, '12c-episodes.png') });
+    var other = eps.items.filter(function (i) { return !i.sel; })[0];
+    await page.evaluate(function (label) { Array.prototype.filter.call(document.querySelectorAll('#player-menu .eps .item'), function (i) { return i.querySelector('.no').textContent === label; })[0].click(); }, other.label);
+    await page.waitForFunction(function (label) { var v = document.getElementById('video'); return document.getElementById('osd-sub').textContent.indexOf(label) === 0 && !!v.getAttribute('src') && v.currentTime > 0.3 && !v.paused; }, other.label, { timeout: 20000 });
+    step('"Episoade": lists the 4 episodes with the one playing marked and focused; picking another opens it',
+      eps.items.length === 4 && eps.items.filter(function (i) { return i.sel; }).length === 1 && eps.focusSel && eps.sub.indexOf(eps.items.filter(function (i) { return i.sel; })[0].label) === 0,
+      JSON.stringify(eps) + ' → ' + other.label);
+    await page.evaluate(function () { window.__hhPauseScreenMs = 0; Player.onKey({ keyCode: 38 }); });   // as the step above left it: the viewer's bar is open
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await page.waitForSelector('#player.hidden', { state: 'attached' });
     // ---- leaving an episode with the controls on: the remote's arrows must keep working on the screen behind ----

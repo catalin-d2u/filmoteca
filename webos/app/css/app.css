@@ -27,9 +27,9 @@ p, .muted { color: var(--muted); }
 #video::cue { font-size: 46px; background: rgba(0,0,0,.55); color: #fff; }
 #subs-overlay { position: absolute; left: 160px; right: 160px; bottom: 96px; text-align: center; font-size: 48px; line-height: 1.25; text-shadow: 0 0 6px #000, 0 2px 2px #000, 0 0 2px #000; pointer-events: none;
   z-index: 3; transition: bottom .3s cubic-bezier(.2,.8,.2,1); }
-#player.osd-on #subs-overlay { bottom: 370px; }   /* above the controls while they are shown, like Netflix (no transform: .top cues are position:fixed) */
+#player.osd-on #subs-overlay { bottom: 450px; }   /* above the controls while they are shown, like Netflix (no transform: .top cues are position:fixed) */
 #video::-webkit-media-text-track-container { transition: transform .3s cubic-bezier(.2,.8,.2,1); }
-#player.osd-on #video::-webkit-media-text-track-container { transform: translateY(-330px); }   /* same for the TV's own subtitle tracks */
+#player.osd-on #video::-webkit-media-text-track-container { transform: translateY(-410px); }   /* same for the TV's own subtitle tracks */
 #subs-overlay .cue { display: block; }
 #subs-overlay .top { position: fixed; left: 160px; right: 160px; top: 70px; }
 .bar { position: relative; height: 12px; background: rgba(255,255,255,.2); border-radius: 6px; overflow: hidden; }
@@ -155,10 +155,11 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
 .attrib { font-size: 20px; color: var(--muted); margin: 26px 96px 0; }
 
 /* player */
-#osd { position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.78), transparent 26%, transparent 55%, rgba(0,0,0,.9)); }
-.osd-top { display: flex; justify-content: space-between; align-items: flex-start; padding: 52px 80px; }
-.osd-title { font-size: 44px; font-weight: 800; }
-.osd-sub { font-size: 28px; color: #d0d5e0; margin-top: 8px; }
+#osd { position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.55), transparent 16%, transparent 46%, rgba(0,0,0,.55) 70%, rgba(0,0,0,.92)); }
+.osd-top { position: absolute; right: 80px; top: 52px; }
+.osd-title { font-size: 58px; font-weight: 900; letter-spacing: -.5px; margin-top: 4px; text-shadow: 0 2px 20px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.osd-sub { font-size: 30px; color: #d6dae3; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.osd-sub:empty { display: none; }
 .osd-bottom { position: absolute; left: 80px; right: 80px; bottom: 56px; }
 .osd-actions { margin-top: 26px; display: flex; align-items: center; gap: 18px; }
 .osd-actions .gap { flex: 1; }
@@ -260,12 +261,6 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
 .screen-in .episodes .ep { animation: hh-rise .36s cubic-bezier(.2,.8,.2,1) both; }
 .screen-in .episodes .ep:nth-child(2) { animation-delay: .04s; } .screen-in .episodes .ep:nth-child(3) { animation-delay: .08s; } .screen-in .episodes .ep:nth-child(n+4) { animation-delay: .12s; }
 /* player */
-#osd { animation: hh-fade .22s ease; }
-#osd .osd-bottom { animation: hh-rise .3s cubic-bezier(.2,.8,.2,1); }
-#osd .osd-top { animation: hh-sink .3s cubic-bezier(.2,.8,.2,1); }
-#osd-progress { transition: width .25s linear; }
-.knob, .bubble { transition: left .18s ease-out; }
-.seek.focus .knob { animation: hh-pop .2s ease-out; }
 .rbtn, .pill { transition: transform .2s cubic-bezier(.2,.8,.2,1); }   /* no fading border: it redrew the controls on every frame */
 .rbtn.focus { background: #fff; color: #000; }
 .panel-wrap { animation: hh-fade .2s ease; }
@@ -583,3 +578,76 @@ body.pointer [data-f] { cursor: pointer; }
 .home .topbar .tb-right { gap: 10px; }
 .home .topbar .tb-btn { padding: 9px 13px; }
 .home .topbar .tb-btn.focus .lbl { margin-right: 5px; }
+
+/* ---- player, Netflix-style (2026-12-17, the user picked the whole proposal: propuneri/player-animatii) ----
+ * Everything that moves here moves with opacity or transform only: the TV's graphics chip does those without redrawing
+ * (a width or left that changed several times a second repainted the bar on every frame, see tv-performance).
+ * The bar fades out as well as in: .hidden keeps its meaning for the code (and Nav), the bar just stays drawn,
+ * invisible, while it fades. */
+#osd { display: block !important; opacity: 1; visibility: visible; transition: opacity .25s ease, visibility 0s; will-change: opacity; }
+#osd.hidden { opacity: 0; visibility: hidden; transition: opacity .4s ease, visibility 0s linear .4s; }
+#osd .osd-bottom, #osd .osd-top { transition: transform .45s cubic-bezier(.2,.8,.2,1); }
+#osd.hidden .osd-bottom { transform: translateY(24px); }
+#osd.hidden .osd-top { transform: translateY(-14px); }
+#osd .osd-head { margin: 0 0 22px 16px; max-width: 1300px; }
+#osd .osd-line { display: flex; align-items: center; gap: 34px; padding-left: 16px; }
+#osd .seek { flex: 1; min-width: 0; }
+#osd .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.28); transition: none; }
+#osd .seek.focus .bar { height: 10px; border-radius: 5px; }
+#osd-progress, #osd-buffer { width: 100%; transform-origin: 0 50%; transform: scaleX(0); will-change: transform; }
+#osd-progress { transition: transform .25s linear; }
+#osd .rail { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; transform: translateX(0); will-change: transform; transition: transform .18s ease-out; }
+#osd .rail.now, #osd.hidden .rail, #osd.hidden #osd-progress { transition: none; }
+#osd .knob { display: block; left: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; background: var(--accent); box-shadow: none; transition: transform .15s ease-out; }
+#osd .seek.focus .knob { transform: scale(1.54); background: #fff; box-shadow: 0 0 0 5px rgba(245,181,68,.55); }
+#osd .bubble { left: 0; bottom: calc(100% + 18px); padding: 10px 24px 8px; text-align: center; background: rgba(10,10,14,.9); border: 2px solid rgba(255,255,255,.14); }
+#osd .bubble b { display: block; font-size: 46px; font-weight: 900; line-height: 1.1; }
+#osd .bubble small { display: block; font-size: 26px; color: var(--accent); font-weight: 800; }
+#osd .osd-left { font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 150px; text-align: right; }
+#osd .osd-actions { margin-top: 30px; gap: 14px; }
+#osd .rbtn { width: 84px; height: 84px; background: transparent; border-color: transparent; font-size: 44px; }
+#osd .rbtn.big { width: 84px; height: 84px; background: transparent; color: #fff; font-size: 56px; }
+#osd .osd-actions .pill { background: transparent; border-color: transparent; padding: 18px 26px; }
+#osd .rbtn.focus, #osd .osd-actions .pill.focus { background: #fff; color: #000; border-color: #fff !important; }
+#osd .osd-actions .pill.skip { background: var(--accent); color: #1a1200; border-color: var(--accent); }
+#osd .osd-actions .pill.skip.focus { background: var(--accent); color: #1a1200; border-color: #fff !important; box-shadow: 0 0 0 6px #fff, 0 0 46px 10px rgba(245,181,68,.75), 0 12px 32px rgba(0,0,0,.6); }
+/* a short sign in the middle for play / pause (OK, the remote's play keys) */
+.pflash { position: absolute; left: 50%; top: 50%; width: 150px; height: 150px; margin: -75px 0 0 -75px; border-radius: 50%; background: rgba(0,0,0,.5); display: flex; align-items: center;
+  justify-content: center; font-size: 70px; color: #fff; opacity: 0; pointer-events: none; z-index: 4; }
+.pflash.go { animation: hh-flash .7s ease-out; }
+@keyframes hh-flash { 0% { opacity: 0; transform: scale(.7); } 20% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.25); } }
+/* loading ring: the stick or the router is slow (shown only after half a second, so a quick seek does not blink it) */
+.pbusy { position: absolute; left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 4; }
+.pbusy.on { opacity: 1; }
+.pbusy .ring { width: 100%; height: 100%; border-radius: 50%; border: 9px solid rgba(255,255,255,.18); border-top-color: var(--accent); }
+.pbusy.on .ring { animation: hh-spin .9s linear infinite; }
+@keyframes hh-spin { to { transform: rotate(360deg); } }
+/* paused for 10 s: "Te uiți la", the title and the episode over the darkened picture */
+.pausescr { position: absolute; inset: 0; z-index: 6; pointer-events: none; display: block !important; opacity: 0; visibility: hidden; transition: opacity .3s ease, visibility 0s linear .3s;
+  background: linear-gradient(90deg, rgba(4,5,8,.9) 0%, rgba(4,5,8,.7) 42%, rgba(4,5,8,.25) 75%, rgba(4,5,8,.1) 100%); }
+.pausescr.on { opacity: 1; visibility: visible; transition: opacity .8s ease, visibility 0s; }
+.pausescr .q { position: absolute; left: 140px; top: 320px; width: 1100px; transform: translateY(20px); transition: transform .8s cubic-bezier(.2,.8,.2,1); }
+.pausescr.on .q { transform: none; }
+.pausescr .k { font-size: 30px; color: #c8cdd8; }
+.pausescr h1 { font-size: 92px; font-weight: 900; margin: 10px 0 8px; letter-spacing: -1px; line-height: 1.05; }
+.pausescr .epl { font-size: 38px; font-weight: 700; margin-bottom: 26px; }
+.pausescr .epl b { color: var(--accent); }
+.pausescr .pos { font-size: 30px; color: #c8cdd8; }
+.pausescr .pos .bar { width: 520px; height: 6px; margin-top: 16px; border-radius: 3px; background: rgba(255,255,255,.22); overflow: hidden; }
+.pausescr .pos .bar i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; background: var(--accent); }
+.pausescr .pz { position: absolute; right: 120px; bottom: 100px; font-size: 32px; font-weight: 800; display: flex; align-items: center; gap: 16px; opacity: .9; }
+.pausescr .pz .ico { font-size: 40px; }
+#player.paused-scr #subs-overlay { opacity: 0; }
+/* "Episoade": the season's episodes, the one playing marked */
+.panel .eps .item { gap: 22px; }
+.panel .eps .item .no { min-width: 140px; color: var(--accent); font-weight: 800; font-variant-numeric: tabular-nums; }
+.panel .eps .item .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.panel .eps .item .st { font-size: 24px; color: var(--muted); white-space: nowrap; }
+.panel .eps .list { max-height: 620px; }
+.panel .seasons-tabs { display: flex; gap: 12px; margin: -6px 0 18px; }
+.panel .seasons-tabs .pill { padding: 12px 24px; font-size: 26px; }
+.panel .seasons-tabs .pill.sel { background: rgba(255,255,255,.3); }
+.panel .seasons-tabs .pill.focus { background: #fff; color: #000; }
+#osd .seek.focus { box-shadow: none; transform: none; }   /* the bar itself shows its focus (thicker, white knob): no box around it */
+#osd .osd-head { transition: opacity .2s ease; }
+#osd.seeking .osd-head { opacity: 0; }   /* the time bubble goes where the title is */

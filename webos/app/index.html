@@ -18,13 +18,19 @@
       <video id="video" preload="auto"></video>
       <div id="subs-overlay" aria-live="off"></div>
       <div id="osd" class="hidden">
-        <div class="osd-top"><div><div id="osd-title" class="osd-title"></div><div id="osd-sub" class="osd-sub"></div></div><div id="osd-sync" class="sync"></div></div>
+        <div class="osd-top"><div id="osd-sync" class="sync"></div></div>
         <div class="osd-bottom">
-          <div class="seek" id="osd-seek" data-f data-act="seek"><div class="bar"><div id="osd-buffer"></div><div id="osd-progress"></div></div><div id="osd-knob" class="knob"></div><div id="osd-bubble" class="bubble hidden"></div></div>
-          <div class="osd-row"><span id="osd-time">00:00:00</span><span id="osd-hint"></span><span id="osd-dur">00:00:00</span></div>
+          <div class="osd-head"><div id="osd-sub" class="osd-sub"></div><div id="osd-title" class="osd-title"></div></div>
+          <div class="osd-line">
+            <div class="seek" id="osd-seek" data-f data-act="seek"><div class="bar"><div id="osd-buffer"></div><div id="osd-progress"></div></div><div class="rail" id="osd-krail"><div id="osd-knob" class="knob"></div></div><div class="rail" id="osd-brail"><div id="osd-bubble" class="bubble hidden"></div></div></div>
+            <span id="osd-left" class="osd-left"></span>
+          </div>
           <div class="osd-actions" id="osd-actions"></div>
         </div>
       </div>
+      <div id="pflash" class="pflash"></div>
+      <div id="pbusy" class="pbusy"><div class="ring"></div></div>
+      <div id="pausescr" class="pausescr hidden"></div>
       <div id="skip-intro" class="skipbtn hidden"></div>
       <div id="upnext" class="upnext hidden"></div>
       <div id="still" class="stillq hidden"></div>

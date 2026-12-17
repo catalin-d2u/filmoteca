@@ -10,7 +10,7 @@
     return layer || document.getElementById('screen');
   }
   function focusables() {
-    return Array.prototype.filter.call(rootEl().querySelectorAll('[data-f]'), function (el) { return el.offsetParent !== null && !el.hasAttribute('disabled'); });
+    return Array.prototype.filter.call(rootEl().querySelectorAll('[data-f]'), function (el) { return el.offsetParent !== null && !el.hasAttribute('disabled') && !el.closest('.hidden'); });   // the player's bar stays drawn while it fades out
   }
   function setFocus(el, opts) {
     if (!el) return;
@@ -142,7 +142,7 @@
   document.addEventListener('mouseover', function (e) {
     if (!document.body.classList.contains('pointer')) return;
     var el = e.target.closest && e.target.closest('[data-f]');
-    if (el && el !== current && rootEl().contains(el) && el.offsetParent !== null) setFocus(el, { silent: true, noScroll: true });
+    if (el && el !== current && rootEl().contains(el) && el.offsetParent !== null && !el.closest('.hidden')) setFocus(el, { silent: true, noScroll: true });
   });
   var wheelAt = 0;
   document.addEventListener('wheel', function (e) {
