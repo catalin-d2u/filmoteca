@@ -601,17 +601,17 @@
     state.pauseScr = true;
     startPauseMotion(box);
   }
-  /** Pictures for the pause screen: the episode's still, the title's backdrop, then stills of other episodes (at most 6). */
+  /** Pictures for the pause screen: the episode's still, the title's backdrop, then stills of other episodes (at most 4: memory on the TV). */
   function pauseArt() {
     var list = [], m = Meta.get(entry.titleKey), em = entry.kind !== 'movie' ? Meta.episode(entry) : null;
-    function add(u) { if (u && list.indexOf(u) < 0 && list.length < 6) list.push(u); }
+    function add(u) { if (u && list.indexOf(u) < 0 && list.length < 4) list.push(u); }
     add(em && em.still); add(m && m.backdrop);
     if (m && m.episodes) Object.keys(m.episodes).forEach(function (k) { add(m.episodes[k] && m.episodes[k].still); });
     return list;
   }
   // nothing may stand still on an OLED: the text moves to another spot every minute (it also drifts a little all the time),
   // the pictures change every 8 s, and after 5 minutes only a dim clock block is left, moving every 45 s
-  var QSPOTS = [[0, 0], [0, 140], [200, 80], [200, -110], [80, -60]], ZSPOTS = [[0, 0], [-60, -40], [-260, 0], [-140, -60], [-20, -20]];
+  var QSPOTS = [[0, 0], [0, 90], [160, 60], [160, -110], [60, -60]], ZSPOTS = [[0, 0], [-40, -30], [-60, 10], [0, -50], [-20, -20]];   // paired so the two never meet
   var SVSPOTS = [[160, 560], [1060, 160], [180, 160], [1000, 600], [560, 380]];
   var pm = { slide: null, spot: null, amb: null, clock: null, fade: null, idx: 0, n: 0, k: 0 };
   function startPauseMotion(box) {
@@ -625,7 +625,8 @@
     }, slideMs);
     pm.spot = setInterval(function () { moveSpot(box, false); }, window.__hhPauseSpotMs || 60000);
     pm.amb = setTimeout(function () {
-      box.classList.add('amb'); clearInterval(pm.spot); pm.k = 0; placeSaver(box); tickClock(box);
+      box.classList.add('amb'); clearInterval(pm.spot); clearTimeout(pm.fade); pm.k = 0;
+      [box.querySelector('.pmq'), box.querySelector('.pmz')].forEach(function (el) { if (el) el.classList.remove('out'); }); placeSaver(box); tickClock(box);
       pm.clock = setInterval(function () { tickClock(box); }, 15000);
       pm.spot = setInterval(function () { moveSpot(box, true); }, window.__hhPauseSaverMoveMs || 45000);
     }, window.__hhPauseAmbientMs || 300000);
