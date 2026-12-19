@@ -13,6 +13,7 @@
   function profiles() { var l = Data.lsGet('hh.profiles', []); return Array.isArray(l) ? l.filter(function (p) { return p && typeof p.profileId === 'string' && !p.deleted; }) : []; }
   function progOf(pid) { var p = Data.lsGet('hh.progress.' + pid, {}); return p && typeof p === 'object' ? p : {}; }
   function list(key, pid, d) { var v = Data.lsGet(key + pid, d); return Array.isArray(d) ? (Array.isArray(v) ? v : d) : (v && typeof v === 'object' && !Array.isArray(v) ? v : d); }
+  function sigOf(r) { return JSON.stringify(Object.keys(r.byProfile).sort().map(function (k) { return k + ':' + r.byProfile[k].map(function (x) { return x.id; }).join(','); })); }
   function changed() { memo = null; listeners.forEach(function (fn) { try { fn(); } catch (e) { /* ignore */ } }); }
 
   /* The lists for the library and the progress as they are now; the profile's list from before is compared with it, and
@@ -21,18 +22,27 @@
     var lib = Data.lib(), ps = profiles(), sig = ps.map(function (p) { return p.profileId; }).join(',');
     if (memo && memo.lib === lib && memo.sig === sig && memo.airedAt === airedAt && Date.now() - memo.at < 3600000) return memo.r;
     var now = Date.now(), r = N.build(ps.map(function (p) { return { profileId: p.profileId, prog: progOf(p.profileId) }; }), lib, aired, now);
+    var fol = {}; r.followed.forEach(function (k) { fol[k] = true; });
     ps.forEach(function (p) {
       var pid = p.profileId, before = list('hh.neweps.last.', pid, []), mine = r.byProfile[pid] || [], ids = {};
       mine.forEach(function (x) { ids[x.id] = true; });
-      var gone = before.filter(function (x) { return x && typeof x.id === 'string' && !ids[x.id]; });
+      var gone = [], held = [];
+      before.forEach(function (x) {
+        if (!x || typeof x.id !== 'string' || ids[x.id]) return;
+        // a series whose dates or files are missing for now (TVmaze down, rescan) is kept as it was, not called "arrived"
+        if (lib.titles[x.key] && aired[x.key] && aired[x.key].eps) gone.push(x);
+        else if (fol[x.key] && typeof x.at === 'number' && x.at >= now - N.NEW_MS) held.push(x);
+      });
+      if (held.length) mine = mine.concat(held);
       var got = N.arrivals(gone, lib, aired).map(function (x) { return { id: x.id, key: x.key, title: x.title, label: x.label, arrivedAt: now }; });
       var hist = list('hh.neweps.hist.', pid, []), kept = N.keepHistory(hist, got, now);
       if (got.length || kept.length !== hist.length) Data.lsSet('hh.neweps.hist.' + pid, kept);
       if (JSON.stringify(before.map(function (x) { return x && x.id; })) !== JSON.stringify(mine.map(function (x) { return x.id; })))
-        Data.lsSet('hh.neweps.last.' + pid, mine.map(function (x) { return { id: x.id, key: x.key, title: x.title, s: x.s, n: x.n, label: x.label }; }));
+        Data.lsSet('hh.neweps.last.' + pid, mine.map(function (x) { return { id: x.id, key: x.key, title: x.title, s: x.s, n: x.n, label: x.label, at: x.at }; }));
       // the marks of episodes no longer new are dropped
-      var seen = list('hh.neweps.seen.', pid, {}), keep = {}, n = 0;
-      Object.keys(seen).forEach(function (id) { if (ids[id]) keep[id] = seen[id]; else n++; });
+      // (by age, so an episode that comes back after a gap does not open the window again)
+      var seen = list('hh.neweps.seen.', pid, {}), keep = {}, n = 0, old = now - N.NEW_MS - 864e5;
+      Object.keys(seen).forEach(function (id) { if (ids[id] || seen[id] > old) keep[id] = seen[id]; else n++; });
       if (n) Data.lsSet('hh.neweps.seen.' + pid, keep);
     });
     memo = { lib: lib, sig: sig, airedAt: airedAt, at: now, r: r };
@@ -50,17 +60,23 @@
     if (busy || (!force && Date.now() - lastRun < THROTTLE_MS)) return Promise.resolve(false);
     if (!(Data.settings.share && Data.settings.share.host)) return Promise.resolve(false);
     busy = true; lastRun = Date.now();
-    var ps = profiles();
+    var ps = profiles(), sigBefore = sigOf(current());
     return ps.reduce(function (p, x) { return p.then(function () { return Data.progressFor(x.profileId).catch(function () {}); }); }, Promise.resolve()).then(function () {
       memo = null;
       var lib = Data.lib(), r = current(), now = Date.now(), failures = 0;
-      var todo = r.followed.filter(function (k) { return lib.titles[k] && N.stale(aired[k], now); }).slice(0, MAX_FETCH);
+      var progChanged = sigOf(r) !== sigBefore;
+      // a series that ended (by the details already known) is asked again only once a week
+      var todo = r.followed.filter(function (k) {
+        if (!lib.titles[k] || !N.stale(aired[k], now)) return false;
+        var m = Meta.get(k), a = aired[k];
+        return !(m && m.endYear && !m.running && a && a.eps && !a.failed && now - a.at < 7 * 864e5);
+      }).slice(0, MAX_FETCH);
       function next(i) {
         if (i >= todo.length || failures >= 3 || (window.Player && Player.isOpen())) return Promise.resolve();
         var key = todo[i], t = lib.titles[key], m = Meta.get(key), old = aired[key] || {};
         var fromTvmaze = m && m.source === 'tvmaze', q = { title: (fromTvmaze && m.name) || t.title, year: (fromTvmaze ? m.year : t.year) || null,
-          tvmazeId: old.tvmazeId || (fromTvmaze ? +m.sourceId || null : null) };
-        return Luna.svc('airedFetch', q, 30000).then(function (a) {
+          tvmazeId: (fromTvmaze ? +m.sourceId || null : null) || old.tvmazeId || null };   // a corrected match wins
+        return Luna.svc('airedFetch', q, 40000).then(function (a) {
           aired[key] = { at: Date.now(), tvmazeId: a.tvmazeId || null, eps: a.eps ? slim(a.eps, Date.now()) : null };
         }, function (e) {
           failures++; aired[key] = { at: Date.now(), failed: true, tvmazeId: old.tvmazeId || null, eps: old.eps || null };
@@ -68,7 +84,7 @@
         }).then(function () { return next(i + 1); });
       }
       return next(0).then(function () {
-        if (!todo.length) return false;
+        if (!todo.length) return progChanged;
         // series no one follows any more are forgotten
         var keepKeys = {}; r.followed.forEach(function (k) { keepKeys[k] = true; });
         Object.keys(aired).forEach(function (k) { if (!keepKeys[k]) delete aired[k]; });

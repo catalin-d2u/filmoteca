@@ -1577,6 +1577,13 @@ function __run(id, fn, argsJson) {
 /* UI strings in Romanian (the default) and English. The language is chosen per device in Settings (hh.settings.lang)
  * and applies after the app restarts. Subtitles keep their own language choice. */
 var RO = {
+  neNew: 'Episod nou', neNewN: '{n} episoade noi', neNew1: '1 episod nou', neBell: 'Notificări', neAutoTitle1: 'Ai un episod nou', neAutoTitleN: 'Ai {n} episoade noi',
+  neItem: 'Episod nou: {title} {ep}', neArrived: 'A apărut pe stick: {title} {ep}', neNotOnStick: 'încă nu e pe stick', neLast30: 'ultimele 30 de zile',
+  neAiredToday: 'a apărut azi, {time}', neAiredYesterday: 'a apărut ieri', neAiredDays: 'a apărut acum {n} zile', neDaysAgo: 'acum {n} zile', neToday: 'azi', neYesterday: 'ieri',
+  neAutoFoot: 'Dispare singur în 10 s · OK: îl vezi în Lista mea · Back: închide', neFoot: 'OK pe un episod nou: Lista mea · cele de pe stick: pagina serialului · Back: închide',
+  neNothing: 'Nimic nou deocamdată. Aici apar episoadele noi ale serialelor și anime-urilor pe care le urmărești.',
+  neRow: 'Episoade noi · de descărcat', neRowHint: 'ale tuturor profilurilor, ca să știi ce să pui pe stick', neFollowedBy: 'urmărit de {names}', neAnd: ' și ',
+  neToDownload: 'De descărcat',
   srTitle: 'Caută', srType: 'Scrie un titlu…', srSpace: 'Spațiu', srDel: 'Șterge', srClear: 'Golește',
   srHint: 'Rezultatele apar pe măsură ce scrii: întâi ce e pe stick, apoi ce găsește TMDB. Merg și cifrele de pe telecomandă.',
   srRecent: 'Căutate recent', srPopular: 'Populare săptămâna asta', srOnStick: 'Pe stick', srOnStickHint: 'OK deschide', srNotOnStick: 'Nu e pe stick',
@@ -1677,6 +1684,13 @@ var RO = {
 };
 
 var EN = {
+  neNew: 'New episode', neNewN: '{n} new episodes', neNew1: '1 new episode', neBell: 'Notifications', neAutoTitle1: 'You have a new episode', neAutoTitleN: 'You have {n} new episodes',
+  neItem: 'New episode: {title} {ep}', neArrived: 'Now on the stick: {title} {ep}', neNotOnStick: 'not on the stick yet', neLast30: 'last 30 days',
+  neAiredToday: 'aired today, {time}', neAiredYesterday: 'aired yesterday', neAiredDays: 'aired {n} days ago', neDaysAgo: '{n} days ago', neToday: 'today', neYesterday: 'yesterday',
+  neAutoFoot: 'Closes by itself in 10 s · OK: see it in My list · Back: close', neFoot: 'OK on a new episode: My list · ones on the stick: the series page · Back: close',
+  neNothing: 'Nothing new yet. New episodes of the series and anime you follow show up here.',
+  neRow: 'New episodes · to download', neRowHint: 'for every profile, so you know what to put on the stick', neFollowedBy: 'followed by {names}', neAnd: ' and ',
+  neToDownload: 'To download',
   srTitle: 'Search', srType: 'Type a title…', srSpace: 'Space', srDel: 'Delete', srClear: 'Clear',
   srHint: 'Results show as you type: first what is on the stick, then what TMDB finds. The number keys on the remote work too.',
   srRecent: 'Recent searches', srPopular: 'Popular this week', srOnStick: 'On the stick', srOnStickHint: 'OK opens', srNotOnStick: 'Not on the stick',

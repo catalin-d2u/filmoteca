@@ -12,7 +12,7 @@ public enum Avatars {
     public static let ids = pics + drawn
     /// Winter versions (2026-12-19): from 1 December to 15 January a picture that has one is drawn from Avatar-<id>-winter;
     /// after that the usual one comes back by itself. Same list and dates as core/src/avatars.js.
-    public static let winter = ["cozy-cat"]
+    public static let winter = pics   // all 12 have one (the user's winter set)
     public static func winterOn(_ d: Date = Date(), calendar: Calendar = .current) -> Bool {
         let m = calendar.component(.month, from: d), day = calendar.component(.day, from: d)
         return m == 12 || (m == 1 && day <= 15)

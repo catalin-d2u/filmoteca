@@ -49,7 +49,12 @@
         var last = eps[eps.length - 1], k = 's' + (p.season || 1) + 'e' + last;
         if (at.hasOwnProperty(k)) i = at[k];
         else if (!p.season && last >= 1 && last <= aired.length) i = last - 1;
-      } else if (p.absolute && p.absolute >= 1 && p.absolute <= aired.length) i = p.absolute - 1;
+      } else if (p.absolute && p.absolute >= 1) {
+        // "Season 2/Frieren - 03.mkv": the number counts inside that season when TVmaze has it; otherwise it is absolute
+        var ks = 's' + (p.season || 0) + 'e' + p.absolute;
+        if (p.season && at.hasOwnProperty(ks)) i = at[ks];
+        else if (p.absolute <= aired.length) i = p.absolute - 1;
+      }
       if (i > best) best = i;
     });
     return best;

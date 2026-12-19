@@ -247,7 +247,7 @@
         if (manage) { params.last = el.dataset.pid; go('editProfile', { pid: el.dataset.pid }); return; }
         Recs.cancel(); Disc.cancel(); Disc.setGenre(null);   // suggestions still being worked out for the profile before; each person picks a genre
         profile = profileById(el.dataset.pid); progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings();
-        neAutoFor = profile.profileId; neAutoUntil = Date.now() + 120000;   // "Episoade noi": its window may open by itself
+        neAutoFor = profile.profileId; neAutoUntil = Date.now() + 30000;   // "Episoade noi": its window may open by itself
         go('home');
       });
       var b;
@@ -282,7 +282,11 @@
       // the colours are for the drawn faces; a picture has its own background (kept in place, so nothing jumps)
       document.getElementById('np-colors').classList.toggle('off', HH.avatars.isPic(avatar));
       Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('sel', x.dataset.av === avatar); x.setAttribute('style', avBg(x.dataset.av, color)); });
-      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-col]'), function (x) { x.classList.toggle('sel', x.dataset.col === color); });
+      var pic = HH.avatars.isPic(avatar);
+      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-col]'), function (x) {
+        x.classList.toggle('sel', x.dataset.col === color);
+        if (pic) x.setAttribute('disabled', ''); else x.removeAttribute('disabled');   // hidden colours are not reached by the remote
+      });
     }
     paint();
     bind('[data-av]', function (el) { avatar = el.dataset.av; paint(); });
@@ -361,6 +365,11 @@
    * The window opens by itself once when a profile is chosen and it has episodes it was not shown yet (within two minutes,
    * so the answers from TVmaze can still arrive), and closes after 10 s unless the remote is used in it. */
   var bellOpen = false, bellLater = null, neAutoFor = null, neAutoUntil = 0;
+  /** Is the bell's window on screen? (another page drawn over it takes it away without closeBell) */
+  function bellUp() {
+    if (bellOpen && !document.getElementById('nb-pop')) { bellOpen = false; bellLater = null; if (discPanel === closeBell) discPanel = null; }
+    return bellOpen;
+  }
   function nCount(n) { return n > 9 ? '9+' : String(n); }
   function newDot(pid) { var n = NewEps.unseen(pid).length; return n ? '<span class="newdot">' + nCount(n) + '</span>' : ''; }
   function newSub(pid) { var n = NewEps.unseen(pid).length; return n ? '<div class="newsub">' + esc(n === 1 ? T.neNew1 : T.neNewN.replace('{n}', n)) + '</div>' : ''; }
@@ -397,10 +406,11 @@
     var items = mine.map(function (x, i) { return bellItem(x, i, false); }).join('') + hist.map(function (x, i) { return bellItem(x, mine.length + i, true); }).join('');
     var head = auto ? (mine.length === 1 ? T.neAutoTitle1 : T.neAutoTitleN.replace('{n}', mine.length)) : T.neBell;
     host.insertAdjacentHTML('beforeend', '<div class="npop' + (auto ? ' auto' : '') + '" id="nb-pop"><i class="narrow"></i><div class="nhd">' + esc(head) + (auto ? '' : '<span>' + esc(T.neLast30) + '</span>') + '</div>' +
-      '<div class="nlist">' + (items || '<div class="nnone">' + esc(T.neNothing) + '</div>') + '</div>' +
+      '<div class="nlist list">' + (items || '<div class="nnone">' + esc(T.neNothing) + '</div>') + '</div>' +
       (auto ? '<div class="nbar"><i id="nb-bar"></i></div>' : '') + '<div class="nft">' + esc(auto ? T.neAutoFoot : T.neFoot) + '</div></div>');
     var pop = document.getElementById('nb-pop'), bell = document.getElementById('b-bell');
     if (bell) { var br = bell.getBoundingClientRect(), hr = host.getBoundingClientRect(); pop.querySelector('.narrow').style.left = Math.round(br.left + br.width / 2 - pop.getBoundingClientRect().left - 11) + 'px'; void hr; }
+    var before = Nav.current();
     bellOpen = true; discPanel = closeBell;
     NewEps.markSeen(pid);
     Nav.setLayer(pop);
@@ -423,6 +433,7 @@
       };
       document.addEventListener('keydown', keep, true);
       pop._stop = function () { clearTimeout(timer); document.removeEventListener('keydown', keep, true); };
+      pop._back = before;
     }
     return true;
   }
@@ -432,7 +443,7 @@
     bellOpen = false; if (discPanel === closeBell) discPanel = null;
     if (!pop) { bellLater = null; return false; }
     if (pop._stop) pop._stop();
-    var auto = pop.classList.contains('auto');
+    var auto = pop.classList.contains('auto'), back = pop._back;
     pop.parentNode.removeChild(pop);
     Nav.setLayer(null);
     updateBell();
@@ -440,8 +451,9 @@
     if (leaving === true) return true;
     if (later) later();
     // the window that opened by itself gives the focus back to where it was (the hero's Play); the bell's own list to the bell
-    var to = auto ? (document.getElementById('h-play') || document.getElementById('b-bell')) : document.getElementById('b-bell');
-    if (to && was) Nav.focus(to, { noScroll: !auto });
+    var stay = auto && back && document.body.contains(back);
+    var to = stay ? back : auto ? (document.getElementById('h-play') || document.getElementById('b-bell')) : document.getElementById('b-bell');
+    if (to && was) Nav.focus(to, { noScroll: !auto || stay });
     return true;
   }
   function bindBell() { var b = document.getElementById('b-bell'); if (b) b.onclick = function () { if (!closeBell()) openBell(false); }; }
@@ -449,7 +461,7 @@
   function maybeAutoBell() {
     if (!profile || neAutoFor !== profile.profileId || Date.now() > neAutoUntil) return;
     var top = stack[stack.length - 1];
-    if (!top || top.name !== 'home' || Player.isOpen() || bellOpen || document.getElementById('dc-gpanel')) return;
+    if (!top || top.name !== 'home' || Player.isOpen() || bellUp() || document.getElementById('dc-gpanel')) return;
     if (!NewEps.unseen(profile.profileId).length) return;
     neAutoFor = null;
     openBell(true);
@@ -588,7 +600,7 @@
         '<div class="playmark">' + Icon.x('play') + '</div>' + bar(pct) + (e.kind !== 'movie' ? newBadge(e.titleKey) : '') + '</div><div class="cap"><b>' + esc(t.title) + '</b> · ' + esc(sub) + '</div></div>';
     }
     function redraw() {
-      if (bellOpen) { bellLater = redraw; return; }   // not under the bell's window: after it closes
+      if (bellUp()) { bellLater = redraw; return; }   // not under the bell's window: after it closes
       var top = stack[stack.length - 1]; if (top.name === 'home' && !Player.isOpen()) { Nav.remember('home'); draw(); Nav.restore('home'); }
     }
     homeRedraw = redraw;
@@ -1494,7 +1506,7 @@
     }
     function sig() { return Recs.list(pid).map(function (x) { return x.c.id + '@' + x.at; }).join(','); }
     draw();
-    mylistRedraw = function () { if (stack[stack.length - 1] !== here || Player.isOpen() || bellOpen) return; settled(); Nav.remember('mylist'); draw(); Nav.restore('mylist'); };
+    mylistRedraw = function () { if (stack[stack.length - 1] !== here || Player.isOpen() || bellUp()) return; settled(); Nav.remember('mylist'); draw(); Nav.restore('mylist'); };
     // the list as the stick has it (another TV or the phone may have changed it), titles kept with their Romanian
     // names before 0.3.14 named in English: drawn again only if something changed
     var before = sig();

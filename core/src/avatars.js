@@ -58,7 +58,7 @@
   var IDS = PICS.concat(DRAWN);
   /* Winter versions (2026-12-19): from 1 December to 15 January a picture that has one (img/av/<id>-winter.jpg, Avatar-<id>-winter
    * on the iPhone) is drawn instead; after that the usual one comes back by itself. The profile keeps the same id. */
-  var WINTER = ['cozy-cat'];
+  var WINTER = PICS.slice();   // all 12 have one (the user's winter set, same order)
   function winterOn(d) { d = d || new Date(); var m = d.getMonth(); return m === 11 || (m === 0 && d.getDate() <= 15); }
   function picFile(id, d) { return id + (WINTER.indexOf(id) >= 0 && winterOn(d) ? '-winter' : '') + '.jpg'; }
   var NAMES = { smile: 'Zâmbet', grin: 'Râs', wink: 'Cu ochiul', glasses: 'Ochelari', wow: 'Uimit', cool: 'Ochelari de soare', sleepy: 'Somnoros',

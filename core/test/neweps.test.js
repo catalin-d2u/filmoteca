@@ -45,6 +45,11 @@ test('newEpisodes: after the last one on the stick, aired in the last 30 days, n
   var y = lib.titles[key('y34')];
   assert.strictEqual(N.stickIndex(SPY, y.entries), 33);
   assert.deepStrictEqual(N.newEpisodes(SPY, y.entries, NOW).map(N.label), ['S03E01', 'S03E02'], 'S02E10–12 aired long ago: not new');
+  // "Season 2/Frieren - 03.mkv": numbered inside the season folder, so S02E03 (not S01E03)
+  assert.strictEqual(N.stickIndex(FRIEREN, [{ parsed: { absolute: 3, season: 2 } }]), N.stickIndex(FRIEREN, [{ parsed: { season: 2, episodes: [3] } }]));
+  assert.deepStrictEqual(N.newEpisodes(FRIEREN, [{ parsed: { absolute: 4, season: 2 } }], NOW).map(N.label), ['S02E05', 'S02E06']);
+  // a season folder holding absolute numbers past that season still counts them as absolute
+  assert.strictEqual(N.stickIndex(SPY, [{ parsed: { absolute: 34, season: 2 } }]), 33);
   assert.deepStrictEqual(N.newEpisodes(FRIEREN, [], NOW), [], 'nothing on the stick can be placed: nothing is called new');
   assert.deepStrictEqual(N.newEpisodes(FRIEREN, lib.titles[key('o1')].entries.map(function (e) { return { parsed: { season: 9, episodes: [40] } }; }), NOW), []);
 });

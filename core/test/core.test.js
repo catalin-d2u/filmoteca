@@ -124,6 +124,9 @@ test('avatars: faces, old animal ids, a new profile gets an unused face and colo
   assert.ok(A.svg('cozy-cat', '', false, dec1).indexOf('img/av/cozy-cat-winter.jpg') > 0);
   assert.ok(A.svg('cozy-cat', '', false, jan16).indexOf('img/av/cozy-cat.jpg') > 0);
   A.PICS.filter(function (id) { return A.WINTER.indexOf(id) < 0; }).forEach(function (id) { assert.strictEqual(A.picFile(id, dec1), id + '.jpg'); });
+  assert.deepStrictEqual(A.WINTER, A.PICS, 'every picture has its winter version');
+  assert.ok(A.svg('cozy-hamster', 'x', true, jan15).indexOf('img/av/cozy-hamster-winter.jpg') > 0, 'the corner (head only) too');
+  assert.ok(A.svg('cozy-fox', '', false, nov30).indexOf('img/av/cozy-fox.jpg') > 0);
   A.WINTER.forEach(function (id) { assert.ok(A.isPic(id), id); assert.ok(fs.existsSync(path.join(__dirname, '../../webos/app/img/av', id + '-winter.jpg')), id); });
   A.PICS.forEach(function (id) { assert.ok(fs.existsSync(path.join(__dirname, '../../webos/app/img/av', id + '.jpg')), id); });
 });

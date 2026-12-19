@@ -123,7 +123,7 @@ var handlers = {
   airedFetch: function (p) {
     var q = { title: String(p.title || ''), year: num(p.year, 0) || null, tvmazeId: num(p.tvmazeId, 0) || null };
     if (!q.title && !q.tvmazeId) throw new Error('title required');
-    return core.neweps.fetchAired(q, getJson);
+    return core.neweps.fetchAired(q, tvmazeJson);
   },
 
   /** TMDB, for "Pentru tine" (what is like a title the profile watched, the page of a suggestion) and "Descoperă" (the
@@ -279,16 +279,18 @@ var handlers = {
 };
 /** Like getJson, but only a real answer (200, or 404 = nothing known) counts: a proxy page, a refusal or a broken
  *  body is a failure, so the episode is asked again later instead of being saved as "nothing known". */
-function segJson(url) {
+function segJson(url, arrays, maxBytes) {
   var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' };
-  return httpx.request('GET', url, headers, null, { maxBytes: 256 * 1024, timeout: 15000 }).then(function (r) {
+  return httpx.request('GET', url, headers, null, { maxBytes: maxBytes || 256 * 1024, timeout: 15000 }).then(function (r) {
     if (r.status === 404) return null;
     if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from ' + url.split('/')[2]);
     var o; try { o = JSON.parse(r.body.toString('utf8')); } catch (e) { throw new Error('not JSON from ' + url.split('/')[2]); }
-    if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('unexpected answer from ' + url.split('/')[2]);
+    if (!o || typeof o !== 'object' || (Array.isArray(o) && !arrays)) throw new Error('unexpected answer from ' + url.split('/')[2]);
     return o;
   });
 }
+/** TVmaze for "Episoade noi": lists are answers, and a failure keeps the dates the TV already has (asked again in an hour). */
+function tvmazeJson(url) { return segJson(url, true, 8 * 1024 * 1024); }
 function getJson(url, body) {
   var headers = { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' };
   if (body) headers['Content-Type'] = 'application/json';

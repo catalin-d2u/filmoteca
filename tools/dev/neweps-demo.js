@@ -53,7 +53,7 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
     var meta = {};
     Object.keys(a.meta).forEach(function (k) { meta['anime:' + a.meta[k].toLowerCase().replace(/ /g, '-')] = { v: 3, source: 'anilist', name: a.meta[k], poster: 'https://demo.art/' + k + '.jpg', backdrop: k === 'jjk' ? 'https://demo.art/jjk-bd.jpg' : null, isAnime: true, episodes: {}, absoluteOrder: [], genres: ['Action'], fetchedAt: a.now }; });
     localStorage.setItem('hh.meta', JSON.stringify(meta));
-    localStorage.setItem('hh.neweps.hist.pcat', JSON.stringify([{ id: 'anime:jujutsu kaisen|s1e16', key: 'anime:jujutsu-kaisen', title: 'Jujutsu Kaisen', label: 'S01E16', arrivedAt: a.now - 2 * 86400000 }]));
+    localStorage.setItem('hh.neweps.hist.pcat', JSON.stringify([{ id: 'anime:jujutsu-kaisen|s1e16', key: 'anime:jujutsu-kaisen', title: 'Jujutsu Kaisen', label: 'S01E16', arrivedAt: a.now - 2 * 86400000 }]));
   }, { files: FILES, aired: AIRED, meta: META, now: NOW });
   await page.reload();
   await page.waitForSelector('[data-pid="pcat"]');
@@ -82,6 +82,22 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   await page.screenshot({ path: path.join(out, '4-clopotel.jpg'), type: 'jpeg', quality: 85 });
   await page.keyboard.press('Escape'); await sleep(300);
   check(await page.evaluate(function () { return !document.getElementById('nb-pop') && Nav.current().id === 'b-bell'; }), 'Back closes it, focus on the bell');
+  // a long list scrolls with the remote (the focused item stays inside the window)
+  await page.evaluate(function (now) {
+    var h = []; for (var i = 1; i <= 14; i++) h.push({ id: 'anime:jujutsu-kaisen|s1e' + i, key: 'anime:jujutsu-kaisen', title: 'Jujutsu Kaisen', label: 'S01E' + (i < 10 ? '0' : '') + i, arrivedAt: now - i * 3600000 });
+    localStorage.setItem('hh.neweps.hist.pcat', JSON.stringify(h)); NewEps.invalidate();
+    document.getElementById('b-bell').click();
+  }, NOW);
+  await sleep(500);
+  for (var k = 0; k < 20; k++) { await page.keyboard.press('ArrowDown'); await sleep(120); }
+  await sleep(600);
+  var vis = await page.evaluate(function () {
+    var l = document.querySelector('#nb-pop .nlist').getBoundingClientRect(), c = Nav.current().getBoundingClientRect();
+    return { n: document.querySelectorAll('#nb-pop .ni').length, inside: c.top >= l.top - 1 && c.bottom <= l.bottom + 1, last: Nav.current() === document.querySelector('#nb-pop .ni:last-child') };
+  });
+  check(vis.n >= 15 && vis.inside && vis.last, 'a long bell list scrolls to the focused item: ' + JSON.stringify(vis));
+  await page.screenshot({ path: path.join(out, '4b-clopotel-lung.jpg'), type: 'jpeg', quality: 85 });
+  await page.keyboard.press('Escape'); await sleep(300);
   await page.evaluate(function () { App.go('mylist'); });
   await sleep(1500);
   var row = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.card.nep .cap2'), function (c) { return c.textContent; }); });
@@ -91,9 +107,15 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   await sleep(800);
   await page.screenshot({ path: path.join(out, '6-profil-nou.jpg'), type: 'jpeg', quality: 85 });
   check(await page.evaluate(function () { return document.getElementById('np-colors').classList.contains('off'); }), 'colours hidden for a picture');
+  await page.evaluate(function () { Nav.focus(document.querySelector('.addp-av:last-child')); });
+  await page.keyboard.press('ArrowDown'); await sleep(200);
+  check(await page.evaluate(function () { return !Nav.current().hasAttribute('data-col'); }), 'the hidden colours are not reached with the remote');
   await page.evaluate(function () { document.querySelector('[data-av="smile"]').click(); });
   await sleep(300);
   check(await page.evaluate(function () { return !document.getElementById('np-colors').classList.contains('off'); }), 'colours back for a drawn face');
+  await page.evaluate(function () { Nav.focus(document.querySelector('.addp-av:last-child')); });
+  await page.keyboard.press('ArrowDown'); await sleep(200);
+  check(await page.evaluate(function () { return Nav.current().hasAttribute('data-col'); }), 'for a drawn face Down reaches the colours');
   await page.screenshot({ path: path.join(out, '7-profil-nou-desenat.jpg'), type: 'jpeg', quality: 85 });
   await browser.close(); dev.close();
   console.log(failed ? failed + ' problem(s)' : 'all good'); console.log('screenshots in ' + out);

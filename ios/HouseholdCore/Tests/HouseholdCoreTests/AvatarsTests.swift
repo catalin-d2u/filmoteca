@@ -19,7 +19,9 @@ final class AvatarsTests: XCTestCase {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Europe/Bucharest")!
         func day(_ y: Int, _ m: Int, _ d: Int) -> Date { cal.date(from: DateComponents(year: y, month: m, day: d, hour: 12))! }
         XCTAssertEqual([day(2026, 12, 1), day(2027, 1, 15), day(2027, 1, 16), day(2026, 11, 30)].map { Avatars.winterOn($0, calendar: cal) }, [true, true, false, false])
-        XCTAssertEqual(Avatars.assetName("cozy-fox", on: day(2026, 12, 24)), "Avatar-cozy-fox")
+        XCTAssertEqual(Avatars.assetName("cozy-fox", on: day(2026, 12, 24)), "Avatar-cozy-fox-winter")
+        XCTAssertEqual(Avatars.assetName("cozy-hamster", on: day(2027, 1, 10)), "Avatar-cozy-hamster-winter")
+        XCTAssertEqual(Avatars.winter, Avatars.pics)
         XCTAssertEqual(Avatars.assetName("smile", on: day(2026, 12, 24)), "Avatar-smile")
         XCTAssertEqual(Avatars.assetName("cozy-cat", on: day(2027, 2, 1)), "Avatar-cozy-cat")
         for id in Avatars.winter { XCTAssertTrue(Avatars.pics.contains(id), id) }
