@@ -50,13 +50,35 @@
     stars: star(34, 41, 12.5, 5.4) + star(66, 41, 12.5, 5.4) +
       '<path d="M29 58 H71 Q70 82 50 82 Q30 82 29 58 Z" fill="' + K + '"/><path d="M33.5 58 H66.5 V62.5 Q50 65.5 33.5 62.5 Z" fill="' + W + '"/>' + cheeks()
   };
-  var IDS = ['smile', 'grin', 'wink', 'glasses', 'wow', 'cool', 'sleepy', 'tongue', 'cat', 'bear', 'robot', 'stars'];
+  /* Pictures (2026-12-19): twelve cosy cinema animals that the user generated, cut to squares by tools/make-avatars.js
+   * (webos/app/img/av/<id>.jpg on the TV, Avatar-<id> in the iPhone/iPad assets). They bring their own dark blue
+   * background, so the profile's colour is not drawn under them. They come first in the list; the drawn faces stay. */
+  var PICS = ['cozy-cat', 'cozy-fox', 'cozy-bear', 'cozy-panda', 'cozy-bunny', 'cozy-owl', 'cozy-penguin', 'cozy-raccoon', 'cozy-corgi', 'cozy-redpanda', 'cozy-shiba', 'cozy-hamster'];
+  var DRAWN = ['smile', 'grin', 'wink', 'glasses', 'wow', 'cool', 'sleepy', 'tongue', 'cat', 'bear', 'robot', 'stars'];
+  var IDS = PICS.concat(DRAWN);
+  /* Winter versions (2026-12-19): from 1 December to 15 January a picture that has one (img/av/<id>-winter.jpg, Avatar-<id>-winter
+   * on the iPhone) is drawn instead; after that the usual one comes back by itself. The profile keeps the same id. */
+  var WINTER = ['cozy-cat'];
+  function winterOn(d) { d = d || new Date(); var m = d.getMonth(); return m === 11 || (m === 0 && d.getDate() <= 15); }
+  function picFile(id, d) { return id + (WINTER.indexOf(id) >= 0 && winterOn(d) ? '-winter' : '') + '.jpg'; }
   var NAMES = { smile: 'Zâmbet', grin: 'Râs', wink: 'Cu ochiul', glasses: 'Ochelari', wow: 'Uimit', cool: 'Ochelari de soare', sleepy: 'Somnoros',
-    tongue: 'Cu limba', cat: 'Pisică', bear: 'Ursuleț', robot: 'Robot', stars: 'Steluțe' };
+    tongue: 'Cu limba', cat: 'Pisică', bear: 'Ursuleț', robot: 'Robot', stars: 'Steluțe',
+    'cozy-cat': 'Pisică cu popcorn', 'cozy-fox': 'Vulpe cu pernă', 'cozy-bear': 'Urs cu ochelari 3D', 'cozy-panda': 'Panda cu telecomanda', 'cozy-bunny': 'Iepuraș cu ciocolată',
+    'cozy-owl': 'Bufniță regizor', 'cozy-penguin': 'Pinguin în fotoliu', 'cozy-raccoon': 'Raton cu popcorn', 'cozy-corgi': 'Corgi cu bilet', 'cozy-redpanda': 'Panda roșu cu nachos',
+    'cozy-shiba': 'Shiba cu căști', 'cozy-hamster': 'Hamster cu bomboane' };
   var LEGACY = { fox: 'smile', owl: 'glasses', cat: 'cat', panda: 'bear', robot: 'robot', rocket: 'cool', star: 'stars', wave: 'grin', leaf: 'wink', moon: 'sleepy' };
-  function resolve(id) { return FACES.hasOwnProperty(id) && IDS.indexOf(id) >= 0 ? id : (LEGACY.hasOwnProperty(id) ? LEGACY[id] : IDS[0]); }
+  function isPic(id) { return PICS.indexOf(id) >= 0; }
+  /* Unknown ids (a device older than the list, a damaged record) get the first drawn face, as before the pictures. */
+  function resolve(id) { return isPic(id) || (FACES.hasOwnProperty(id) && DRAWN.indexOf(id) >= 0) ? id : (LEGACY.hasOwnProperty(id) ? LEGACY[id] : DRAWN[0]); }
   /* The face as an <svg> element (markup); `cls` is its class. */
-  function svg(id, cls) { return '<svg viewBox="0 0 100 100"' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true">' + FACES[resolve(id)] + '</svg>'; }
-  var api = { IDS: IDS, NAMES: NAMES, LEGACY: LEGACY, resolve: resolve, svg: svg, inner: function (id) { return FACES[resolve(id)]; } };
+  /* The avatar as an <svg> element (markup); `cls` is its class. A picture is drawn whole, or only around the head when
+   * `head` is set (the small square next to the name in the menu, where the whole animal is too small to read). */
+  var PIC_DIR = 'img/av/';
+  function svg(id, cls, head, now) {
+    var r = resolve(id), open = '<svg viewBox="' + (isPic(r) && head ? '17 3 66 66' : '0 0 100 100') + '"' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true"';
+    if (isPic(r)) return open + ' preserveAspectRatio="xMidYMid slice"><image href="' + PIC_DIR + picFile(r, now) + '" x="0" y="0" width="100" height="100"/></svg>';
+    return open + '>' + FACES[r] + '</svg>';
+  }
+  var api = { IDS: IDS, PICS: PICS, DRAWN: DRAWN, WINTER: WINTER, winterOn: winterOn, picFile: picFile, NAMES: NAMES, LEGACY: LEGACY, resolve: resolve, isPic: isPic, svg: svg, inner: function (id) { return FACES[resolve(id)] || ''; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else { g.HH = g.HH || {}; g.HH.avatars = api; }
 })(this);

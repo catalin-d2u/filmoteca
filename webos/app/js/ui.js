@@ -102,7 +102,7 @@
     var m = Meta.get(t.key), p = progressOf(t), first = t.entries[0];
     return '<div class="card" data-f data-id="' + esc(row + ':' + t.key) + '" data-title="' + esc(t.key) + '"><div class="art-box">' + ph(t.title, t.key) +
       (m && m.poster ? Meta.img(m.poster) : '') + (p ? bar(p) : '') +
-      (!m && (first.parsed.unmatched || (!t.year && t.kind === 'movie')) ? '<span class="badge">' + T.unmatched + '</span>' : '') +
+      (!m && (first.parsed.unmatched || (!t.year && t.kind === 'movie')) ? '<span class="badge">' + T.unmatched + '</span>' : '') + (t.kind !== 'movie' ? newBadge(t.key) : '') +
       '</div><div class="cap">' + esc(t.title) + '</div></div>';
   }
 
@@ -220,6 +220,8 @@
     '<path d="M648 640 L465 534 L465 746 Z" fill="#F5B544"/></svg>';
   var BRAND = '<div class="who-brand">' + LOGO + T.appName + '</div>';
   function tileBg(c) { return 'background:linear-gradient(160deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,0) 45%,rgba(0,0,0,.3) 100%),' + esc(c || '#3e63dd'); }
+  /* A profile's square: the colour under a drawn face; a picture (2026-12-19) has its own dark blue background. */
+  function avBg(avatar, c) { return HH.avatars.isPic(HH.avatars.resolve(avatar)) ? 'background:#121a3a' : tileBg(c); }
   /* Developer Mode keeps a self-installed app about 41 days (1000 hours) unless EXTEND is pressed in its app; this TV
    * cannot read that clock, so the profile screen reminds every 30 days. "Mai târziu" asks again in two days. */
   var EXTEND_EVERY = 30 * 864e5, EXTEND_LATER = 2 * 864e5;
@@ -236,7 +238,7 @@
       var note = !manage && extendDue() ? '<div class="who-note"><span class="who-note-i">!</span><div class="who-note-t"><b>' + T.extendTitle + '</b>' + T.extendText + '</div>' +
         '<span class="obtn sm" data-f id="b-ext-ok">' + T.extendDone + '</span><span class="obtn sm" data-f id="b-ext-later">' + T.later + '</span></div>' : '';
       screenEl.innerHTML = '<div class="page who' + (manage ? ' manage' : '') + (note ? ' has-note' : '') + '">' + BRAND + '<div class="who-main"><h1 class="who-title">' + (manage ? T.manageProfiles : T.whoIsWatching) + '</h1><div class="profiles">' +
-        list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === (manage ? params.last : S.lastProfileId) ? ' data-first' : '') + '><div class="avatar" style="' + tileBg(p.color) + '">' + HH.avatars.svg(p.avatar) + (manage ? '<span class="edit-ov">' + Icon.x('edit') + '</span>' : '') + '</div><div class="pname">' + esc(p.name) + '</div></div>'; }).join('') +
+        list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === (manage ? params.last : S.lastProfileId) ? ' data-first' : '') + '><div class="avatar" style="' + avBg(p.avatar, p.color) + '">' + HH.avatars.svg(p.avatar) + (manage ? '<span class="edit-ov">' + Icon.x('edit') + '</span>' : '') + '</div>' + (manage ? '' : newDot(p.profileId)) + '<div class="pname">' + esc(p.name) + '</div>' + (manage ? '' : newSub(p.profileId)) + '</div>'; }).join('') +
         (manage ? '' : '<div class="profile add" data-f data-id="p-new" id="p-new"><div class="avatar"><span class="plus"></span></div><div class="pname">' + T.addProfile + '</div></div>') + '</div>' +
         (manage ? '<div class="who-actions"><span class="obtn solid" data-f id="b-done">' + T.done + '</span></div>'
           : '<div class="who-actions"><span class="obtn" data-f id="b-manage">' + T.manageProfiles + '</span><span class="obtn" data-f id="b-setup">' + T.settings + '</span><span class="obtn" data-f id="b-diag">' + T.diagnostics + '</span></div>') +
@@ -244,7 +246,9 @@
       bind('[data-pid]', function (el) {
         if (manage) { params.last = el.dataset.pid; go('editProfile', { pid: el.dataset.pid }); return; }
         Recs.cancel(); Disc.cancel(); Disc.setGenre(null);   // suggestions still being worked out for the profile before; each person picks a genre
-        profile = profileById(el.dataset.pid); progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings(); go('home');
+        profile = profileById(el.dataset.pid); progress = Data.lsGet('hh.progress.' + profile.profileId, {}) || {}; S.lastProfileId = profile.profileId; Data.saveSettings();
+        neAutoFor = profile.profileId; neAutoUntil = Date.now() + 120000;   // "Episoade noi": its window may open by itself
+        go('home');
       });
       var b;
       if ((b = document.getElementById('p-new'))) b.onclick = function () { go('newProfile'); };
@@ -256,6 +260,8 @@
       if ((b = document.getElementById('b-ext-later'))) b.onclick = function () { S.extendAt = Date.now() - EXTEND_EVERY + EXTEND_LATER; Data.saveSettings(); draw(profilesCache); Nav.first(); };
     }
     draw(profilesCache);
+    redrawProfiles = manage ? null : function () { if (stack[stack.length - 1].name !== 'profiles') return; Nav.remember('profiles'); draw(profilesCache); Nav.restore('profiles'); };
+    if (!manage) setTimeout(function () { if (stack[stack.length - 1].name === 'profiles' && !Player.isOpen()) NewEps.refresh(); }, 1500);   // the numbers on the profiles
     if (S.share) Data.profiles.list().then(function (l) { keepProfiles(l); var top = stack[stack.length - 1]; if (top.name === 'profiles' && !Player.isOpen()) { Nav.remember('profiles'); draw(l); Nav.restore('profiles'); } }, function (e) { Diag.log('warn', 'profiles offline: ' + e.message); toast(T.offline); });
   };
   /* "Adaugă profil" and "Editează profilul": name, one of the faces and one of the colours. A new profile is offered a
@@ -267,13 +273,15 @@
       '<input class="input addp-name" data-f id="np-name" maxlength="40" placeholder="' + T.name + '" value="' + (edit ? esc(edit.name) : '') + '">' +
       '<div class="addp-label">' + T.avatar + '</div><div class="addp-avs">' +
       HH.avatars.IDS.map(function (a) { return '<span class="addp-av" data-f data-av="' + a + '">' + HH.avatars.svg(a) + '</span>'; }).join('') + '</div>' +
-      '<div class="addp-label">' + T.color + '</div><div class="addp-cols">' +
-      HH.profiles.COLORS.map(function (c) { return '<span class="addp-col" data-f data-col="' + c + '" style="background:' + c + '"></span>'; }).join('') + '</div></div></div>' +
+      '<div class="addp-colwrap" id="np-colors"><div class="addp-label">' + T.color + '</div><div class="addp-cols">' +
+      HH.profiles.COLORS.map(function (c) { return '<span class="addp-col" data-f data-col="' + c + '" style="background:' + c + '"></span>'; }).join('') + '</div></div></div></div>' +
       '<div class="who-actions left"><span class="obtn solid" data-f id="np-ok">' + (edit ? T.save : T.create) + '</span><span class="obtn" data-f id="np-cancel">' + T.cancel + '</span>' +
       (edit ? '<span class="obtn danger" data-f id="np-del">' + T.deleteProfile + '</span>' : '') + '</div></div></div>';
     function paint() {
-      var pv = document.getElementById('np-preview'); pv.setAttribute('style', tileBg(color)); pv.innerHTML = HH.avatars.svg(avatar);
-      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('sel', x.dataset.av === avatar); x.setAttribute('style', tileBg(color)); });
+      var pv = document.getElementById('np-preview'); pv.setAttribute('style', avBg(avatar, color)); pv.innerHTML = HH.avatars.svg(avatar);
+      // the colours are for the drawn faces; a picture has its own background (kept in place, so nothing jumps)
+      document.getElementById('np-colors').classList.toggle('off', HH.avatars.isPic(avatar));
+      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-av]'), function (x) { x.classList.toggle('sel', x.dataset.av === avatar); x.setAttribute('style', avBg(x.dataset.av, color)); });
       Array.prototype.forEach.call(screenEl.querySelectorAll('[data-col]'), function (x) { x.classList.toggle('sel', x.dataset.col === color); });
     }
     paint();
@@ -299,7 +307,7 @@
    * the stick (records are never removed). */
   SCREENS.deleteProfile = function (params) {
     var p = profileById(params.pid); if (!p) return back();
-    screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="who-main delp"><div class="avatar big" style="' + tileBg(p.color) + '">' + HH.avatars.svg(p.avatar) + '</div>' +
+    screenEl.innerHTML = '<div class="page who">' + BRAND + '<div class="who-main delp"><div class="avatar big" style="' + avBg(p.avatar, p.color) + '">' + HH.avatars.svg(p.avatar) + '</div>' +
       '<h1 class="who-title">' + T.deleteProfileQ + '</h1><p class="addp-sub delp-sub">' + T.deleteProfileText.replace('{name}', esc(p.name)) + '</p>' +
       '<div class="who-actions"><span class="obtn solid" data-f data-first id="dp-keep">' + T.keepProfile + '</span><span class="obtn danger" data-f id="dp-del">' + T.deleteProfile + '</span></div></div></div>';
     document.getElementById('dp-keep').onclick = function () { back(); };
@@ -349,6 +357,113 @@
       if (!quiet) { toast(T.scanFailed + ': ' + e.message, 6000); label(T.rescanShort); } else showBusy();
     });
   }
+  /* ---------- "Episoade noi" (2026-12-19, TV only): the bell next to the profile, its window, the numbers ----------
+   * The window opens by itself once when a profile is chosen and it has episodes it was not shown yet (within two minutes,
+   * so the answers from TVmaze can still arrive), and closes after 10 s unless the remote is used in it. */
+  var bellOpen = false, bellLater = null, neAutoFor = null, neAutoUntil = 0;
+  function nCount(n) { return n > 9 ? '9+' : String(n); }
+  function newDot(pid) { var n = NewEps.unseen(pid).length; return n ? '<span class="newdot">' + nCount(n) + '</span>' : ''; }
+  function newSub(pid) { var n = NewEps.unseen(pid).length; return n ? '<div class="newsub">' + esc(n === 1 ? T.neNew1 : T.neNewN.replace('{n}', n)) + '</div>' : ''; }
+  function newBadge(key) { return profile && NewEps.hasNew(profile.profileId, key) ? '<span class="newb">' + esc(T.neNew) + '</span>' : ''; }
+  function bellHtml() {
+    var n = profile ? NewEps.unseen(profile.profileId).length : 0;
+    return '<span class="tb-btn tb-bell" data-f data-edge data-id="b-bell" id="b-bell" title="' + esc(T.neBell) + '">' + Icon.x('bell') + (n ? '<span class="bn">' + nCount(n) + '</span>' : '') + '</span>';
+  }
+  function updateBell() {
+    var b = document.getElementById('b-bell'); if (!b || !profile) return;
+    var old = b.querySelector('.bn'), n = NewEps.unseen(profile.profileId).length;
+    if (old) b.removeChild(old);
+    if (n) b.insertAdjacentHTML('beforeend', '<span class="bn">' + nCount(n) + '</span>');
+  }
+  function dayDiff(at) { return Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5); }
+  function airedText(at) {
+    var d = dayDiff(at), dt = new Date(at);
+    if (d <= 0) return T.neAiredToday.replace('{time}', (dt.getHours() < 10 ? '0' : '') + dt.getHours() + ':' + (dt.getMinutes() < 10 ? '0' : '') + dt.getMinutes());
+    return d === 1 ? T.neAiredYesterday : T.neAiredDays.replace('{n}', d);
+  }
+  function agoText(at) { var d = dayDiff(at); return d <= 0 ? T.neToday : d === 1 ? T.neYesterday : T.neDaysAgo.replace('{n}', d); }
+  function bellItem(x, i, read) {
+    var m = Meta.get(x.key), img = m && m.poster;
+    return '<div class="ni' + (read ? ' read' : '') + '" data-f data-id="nb:' + i + '" data-ne="' + esc(x.id) + '" data-key="' + esc(x.key) + '"' + (read ? ' data-read="1"' : '') + '>' +
+      (read || NewEps.isSeen(profile.profileId, x.id) ? '' : '<i class="nu"></i>') + '<span class="nimg">' + ph(x.title, x.key) + (img ? Meta.img(img) : '') + '</span>' +
+      '<div class="ntx"><b>' + esc((read ? T.neArrived : T.neItem).replace('{title}', x.title).replace('{ep}', x.label)) + '</b><small>' +
+      esc(read ? agoText(x.arrivedAt) : airedText(x.at) + ' · ' + T.neNotOnStick) + '</small></div></div>';
+  }
+  /** auto: the window that opens by itself (only the episodes not shown yet); else the bell's whole list. */
+  function openBell(auto) {
+    var host = screenEl.querySelector('.home'); if (!host || !profile || document.getElementById('nb-pop')) return false;
+    var pid = profile.profileId, fresh = NewEps.unseen(pid), all = NewEps.forProfile(pid), hist = auto ? [] : NewEps.history(pid);
+    var mine = auto ? fresh : all; if (auto && !mine.length) return false;
+    var items = mine.map(function (x, i) { return bellItem(x, i, false); }).join('') + hist.map(function (x, i) { return bellItem(x, mine.length + i, true); }).join('');
+    var head = auto ? (mine.length === 1 ? T.neAutoTitle1 : T.neAutoTitleN.replace('{n}', mine.length)) : T.neBell;
+    host.insertAdjacentHTML('beforeend', '<div class="npop' + (auto ? ' auto' : '') + '" id="nb-pop"><i class="narrow"></i><div class="nhd">' + esc(head) + (auto ? '' : '<span>' + esc(T.neLast30) + '</span>') + '</div>' +
+      '<div class="nlist">' + (items || '<div class="nnone">' + esc(T.neNothing) + '</div>') + '</div>' +
+      (auto ? '<div class="nbar"><i id="nb-bar"></i></div>' : '') + '<div class="nft">' + esc(auto ? T.neAutoFoot : T.neFoot) + '</div></div>');
+    var pop = document.getElementById('nb-pop'), bell = document.getElementById('b-bell');
+    if (bell) { var br = bell.getBoundingClientRect(), hr = host.getBoundingClientRect(); pop.querySelector('.narrow').style.left = Math.round(br.left + br.width / 2 - pop.getBoundingClientRect().left - 11) + 'px'; void hr; }
+    bellOpen = true; discPanel = closeBell;
+    NewEps.markSeen(pid);
+    Nav.setLayer(pop);
+    var first = pop.querySelector('[data-f]');
+    if (first) Nav.focus(first, { noScroll: true }); else Nav.setLayer(null);
+    pop.onclick = function (ev) {
+      var el = ev.target.closest && ev.target.closest('[data-ne]'); if (!el) return;
+      var read = el.hasAttribute('data-read'), key = el.getAttribute('data-key');
+      closeBell(true);
+      if (!read) go('mylist');
+      else if (Data.lib().titles[key]) go('detail', { key: key });
+    };
+    if (auto) {
+      var bar = document.getElementById('nb-bar');
+      requestAnimationFrame(function () { requestAnimationFrame(function () { if (bar) bar.classList.add('run'); }); });
+      var timer = setTimeout(function () { closeBell(); }, 10000);
+      var keep = function (e) {   // the remote used in the window: it stays until Back (or OK)
+        if (e.keyCode === Nav.KEY.BACK || e.keyCode === Nav.KEY.ESC || e.keyCode === Nav.KEY.BACKSPACE || e.keyCode === Nav.KEY.OK) return;
+        clearTimeout(timer); if (bar && bar.parentNode) bar.parentNode.style.visibility = 'hidden';
+      };
+      document.addEventListener('keydown', keep, true);
+      pop._stop = function () { clearTimeout(timer); document.removeEventListener('keydown', keep, true); };
+    }
+    return true;
+  }
+  /** Closes the bell's window (Back, OK on an item, the 10 s); true when there was one. leaving: a page follows. */
+  function closeBell(leaving) {
+    var pop = document.getElementById('nb-pop'), was = bellOpen;
+    bellOpen = false; if (discPanel === closeBell) discPanel = null;
+    if (!pop) { bellLater = null; return false; }
+    if (pop._stop) pop._stop();
+    var auto = pop.classList.contains('auto');
+    pop.parentNode.removeChild(pop);
+    Nav.setLayer(null);
+    updateBell();
+    var later = bellLater; bellLater = null;
+    if (leaving === true) return true;
+    if (later) later();
+    // the window that opened by itself gives the focus back to where it was (the hero's Play); the bell's own list to the bell
+    var to = auto ? (document.getElementById('h-play') || document.getElementById('b-bell')) : document.getElementById('b-bell');
+    if (to && was) Nav.focus(to, { noScroll: !auto });
+    return true;
+  }
+  function bindBell() { var b = document.getElementById('b-bell'); if (b) b.onclick = function () { if (!closeBell()) openBell(false); }; }
+  /** After a profile is chosen: its window, once, when it has something it was not shown yet. */
+  function maybeAutoBell() {
+    if (!profile || neAutoFor !== profile.profileId || Date.now() > neAutoUntil) return;
+    var top = stack[stack.length - 1];
+    if (!top || top.name !== 'home' || Player.isOpen() || bellOpen || document.getElementById('dc-gpanel')) return;
+    if (!NewEps.unseen(profile.profileId).length) return;
+    neAutoFor = null;
+    openBell(true);
+  }
+  NewEps.onChange(function () {
+    var top = stack[stack.length - 1]; if (!top || Player.isOpen()) return;
+    if (top.name === 'profiles') { if (!top.params.manage && redrawProfiles) redrawProfiles(); return; }
+    if (top.name === 'home' && homeRedraw) homeRedraw();   // the "Episod nou" badges
+    else if (top.name === 'mylist' && mylistRedraw) mylistRedraw();   // the "de descărcat" row
+    updateBell();
+    maybeAutoBell();
+  });
+  var redrawProfiles = null, mylistRedraw = null;
+
   /* The menu at the top of the home, "Pentru tine", "Descoperă" and "Lista mea" (with how many titles the list has). */
   function topbarHtml(active) {
     var lib = Data.lib(), has = {}, n = profile ? Recs.listCount(profile.profileId) : 0;
@@ -361,7 +476,7 @@
       // name had no room left when it had the focus)
       '<span class="tb-btn' + (active === 'search' ? ' on' : '') + '" data-f data-edge data-id="b-search" id="b-search" title="' + esc(T.srTitle) + '">' + Icon.x('search') + '</span>' +
       (active === 'home' ? '<span class="tb-btn" data-f data-edge data-id="b-scan" id="b-scan">' + Icon.x('refresh') + '<span class="lbl">' + T.rescanShort + '</span></span>' : '') +
-      '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof"><span class="tb-av" style="' + tileBg(profile.color) + '">' + HH.avatars.svg(profile.avatar) + '</span><span class="tb-name">' + esc(profile.name) + '</span></span>' +
+      bellHtml() + '<span class="tb-prof" data-f data-edge data-id="b-prof" id="b-prof"><span class="tb-av" style="' + avBg(profile.avatar, profile.color) + '">' + HH.avatars.svg(profile.avatar, '', true) + '</span><span class="tb-name">' + esc(profile.name) + '</span></span>' +
       '</div></div>';
   }
   /** The menu on "Pentru tine", "Descoperă" and "Lista mea": Acasă/Seriale/Anime/Filme go back to the home (to that row). */
@@ -377,6 +492,7 @@
     });
     var b = document.getElementById('b-prof'); if (b) b.onclick = function () { stack = []; go('profiles'); };
     var sb = document.getElementById('b-search'); if (sb) sb.onclick = function () { if (current !== 'search') openSearch(); };
+    bindBell();
   }
   /** The search page; from another top page it takes that page's place, so Back goes where that page would have. */
   function openSearch() {
@@ -436,6 +552,7 @@
       };
       document.getElementById('b-prof').onclick = function () { stack = []; go('profiles'); };
       document.getElementById('b-search').onclick = function () { openSearch(); };
+      bindBell();
       bind('[data-menu]', function (el) {   // a menu item takes the focus to its row (Acasă: to the top); Pentru tine and Lista mea are pages of their own
         var k = el.getAttribute('data-menu');
         if (k === 'foryou' || k === 'discover' || k === 'mylist') { go(k); return; }
@@ -468,11 +585,17 @@
       var pct = r.durationMs ? Math.round(100 * r.positionMs / r.durationMs) : 0;
       var sub = (e.kind !== 'movie' ? HH.library.episodeLabel(e) + ' · ' : '') + (r.upNext && r.positionMs < 5000 ? T.next : r.durationMs ? remaining(r) : Player.fmt(r.positionMs / 1000));
       return '<div class="card wide" data-f data-id="cw:' + esc(e.itemId) + '" data-item="' + esc(e.itemId) + '"><div class="art-box">' + ph(t.title, t.key) + (img ? Meta.img(img) : '') +
-        '<div class="playmark">' + Icon.x('play') + '</div>' + bar(pct) + '</div><div class="cap"><b>' + esc(t.title) + '</b> · ' + esc(sub) + '</div></div>';
+        '<div class="playmark">' + Icon.x('play') + '</div>' + bar(pct) + (e.kind !== 'movie' ? newBadge(e.titleKey) : '') + '</div><div class="cap"><b>' + esc(t.title) + '</b> · ' + esc(sub) + '</div></div>';
     }
-    function redraw() { var top = stack[stack.length - 1]; if (top.name === 'home' && !Player.isOpen()) { Nav.remember('home'); draw(); Nav.restore('home'); } }
+    function redraw() {
+      if (bellOpen) { bellLater = redraw; return; }   // not under the bell's window: after it closes
+      var top = stack[stack.length - 1]; if (top.name === 'home' && !Player.isOpen()) { Nav.remember('home'); draw(); Nav.restore('home'); }
+    }
     homeRedraw = redraw;
     draw();
+    // "Episoade noi": the window of a profile just chosen (after the page has come in), then fresh air dates (a while later)
+    setTimeout(maybeAutoBell, 700);
+    setTimeout(function () { if (stack[stack.length - 1].name === 'home' && !Player.isOpen()) NewEps.refresh(); }, 4000);
     Meta.ensure(lib).then(function () { return Skips.prefetch(lib); });
     var pid = profile.profileId;
     Data.progressFor(pid).then(function (p) {   // drawn again only when something changed
@@ -480,7 +603,7 @@
       Recs.remember(pid, p, afterPlay ? 2000 : undefined);   // what was watched, with the titles' names, for "Pentru tine" (soon after a video, else a while later; never during one)
       afterPlay = false;
       if (sameProgress(progress, p)) return;
-      progress = p;
+      progress = p; NewEps.invalidate();
       // a title opened before the stick answered shows the fresh spot too (it kept the one saved on the TV before)
       if (stack[stack.length - 1].name === 'detail' && !Player.isOpen()) { Nav.remember('detail'); render(true); } else redraw();
     });
@@ -1316,15 +1439,29 @@
       heroId = id; settled(); patchInto(el, heroHtml(x, d), 1); refocus(had, hadId, el, at);
       if (!d) laterDetails(x.c, function (dd) { if (heroId === id && document.getElementById('ml-hero')) setHero(id, dd); }); else clearTimeout(laterDetails.t);
     }
+    /* "Episoade noi · de descărcat" (2026-12-19): the new episodes of every profile's series, so the household knows what to
+     * put on the stick; each one leaves the row once it is there. OK opens the series' page. */
+    function newRow() {
+      var all = NewEps.all().slice(0, 30); if (!all.length) return '';
+      var names = {}; profilesCache.forEach(function (p) { names[p.profileId] = p.name; });
+      return '<div class="row-block" data-vis="170"><div class="rowname">' + esc(T.neRow) + ' <small>' + all.length + ' · ' + esc(T.neRowHint) + '</small></div><div class="row"><div class="row-track">' +
+        all.map(function (x) {
+          var m = Meta.get(x.key), who = x.followers.map(function (id) { return names[id]; }).filter(Boolean);
+          var whoText = who.length > 1 ? who.slice(0, -1).join(', ') + T.neAnd + who[who.length - 1] : who[0] || '';
+          return '<div class="card nep" data-f data-id="ln:' + esc(x.id) + '" data-title="' + esc(x.key) + '"><div class="art-box">' + ph(x.title, x.key) + (m && m.poster ? Meta.img(m.poster) : '') +
+            '<span class="newb">' + esc(T.neNew) + '</span><span class="date">' + esc(x.label) + '</span><span class="nedl">' + Icon.x('download') + ' ' + esc(T.neToDownload) + '</span></div>' +
+            '<div class="cap"><b>' + esc(x.title) + '</b> · ' + esc(x.label) + '</div><div class="cap2">' + esc(airedText(x.at) + (whoText ? ' · ' + T.neFollowedBy.replace('{names}', whoText) : '')) + '</div></div>';
+        }).join('') + '</div></div></div>';
+    }
     function draw() {
       var list = Recs.list(pid), body = '';
       items = {}; list.forEach(function (x) { items[x.c.id] = x; Recs.find(pid, x.c.id); });
       heroFollow = null;
-      if (!list.length) body = '<div style="height:150px"></div><div class="rec-msg">' + esc(T.listEmpty) + '</div>';
+      if (!list.length) body = '<div style="height:150px"></div>' + newRow() + '<div class="rec-msg">' + esc(T.listEmpty) + '</div>';
       else {
         var rem = Nav.remembered('mylist'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
         heroId = first && items[first] ? first : list[0].c.id;
-        body = heroHtml(items[heroId]);
+        body = heroHtml(items[heroId]) + newRow();
         ['movie', 'show', 'anime'].forEach(function (k) {
           var mine = list.filter(function (x) { return x.c.kind === k; }); if (!mine.length) return;
           body += '<div class="row-block" data-vis="170"><div class="rowname">' + esc(kindName(k)) + ' <small>' + mine.length + '</small></div><div class="row"><div class="row-track" data-grow="l' + k + '">' +
@@ -1340,7 +1477,8 @@
       sc.onglide = function (y) { homeEl.classList.toggle('scrolled', y > 140); };
       bindTopbar('mylist');
       homeEl.onclick = function (ev) {
-        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec]'); if (!el) return;
+        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-title]'); if (!el) return;
+        if (el.hasAttribute('data-title')) { if (Data.lib().titles[el.dataset.title]) { Nav.remember('mylist'); go('detail', { key: el.dataset.title }); } return; }
         if (el.hasAttribute('data-rec')) { Nav.remember('mylist'); go('rec', { id: el.dataset.rec, from: 'mylist' }); return; }
         if (el.dataset.act === 'trailer') { openTrailer(el.getAttribute('data-yt')); return; }
         var x = items[heroId]; if (!x) return;
@@ -1356,6 +1494,7 @@
     }
     function sig() { return Recs.list(pid).map(function (x) { return x.c.id + '@' + x.at; }).join(','); }
     draw();
+    mylistRedraw = function () { if (stack[stack.length - 1] !== here || Player.isOpen() || bellOpen) return; settled(); Nav.remember('mylist'); draw(); Nav.restore('mylist'); };
     // the list as the stick has it (another TV or the phone may have changed it), titles kept with their Romanian
     // names before 0.3.14 named in English: drawn again only if something changed
     var before = sig();

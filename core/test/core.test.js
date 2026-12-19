@@ -97,23 +97,35 @@ test('profiles: create, list, rename, delete', function () {
 });
 test('avatars: faces, old animal ids, a new profile gets an unused face and colour', function () {
   var A = core.avatars, P = core.profiles;
-  assert.strictEqual(A.IDS.length, 12); assert.deepStrictEqual(P.AVATARS, A.IDS);
+  assert.strictEqual(A.IDS.length, 24); assert.deepStrictEqual(P.AVATARS, A.IDS);
+  assert.deepStrictEqual(A.IDS.slice(0, 12), A.PICS, 'the pictures come first'); assert.deepStrictEqual(A.IDS.slice(12), A.DRAWN);
   A.IDS.forEach(function (id) {
     assert.strictEqual(A.resolve(id), id); assert.ok(A.NAMES[id], id);
     var svg = A.svg(id, 'x'), stack = [], tags = svg.match(/<[^>]*>/g);   // well-formed: every tag closed, one <svg> around the drawing
     tags.forEach(function (t) { if (/^<\//.test(t)) assert.strictEqual(stack.pop(), t.slice(2, -1), id); else if (!/\/>$/.test(t)) stack.push(t.match(/^<(\w+)/)[1]); });
-    assert.deepStrictEqual(stack, []); assert.ok(/^<svg viewBox="0 0 100 100" class="x"/.test(svg) && /<\/svg>$/.test(svg) && tags.length > 4, id);
+    assert.deepStrictEqual(stack, []); assert.ok(/^<svg viewBox="0 0 100 100" class="x"/.test(svg) && /<\/svg>$/.test(svg) && tags.length > (A.isPic(id) ? 2 : 4), id);
+    if (A.isPic(id)) { assert.ok(svg.indexOf('<image href="img/av/' + A.picFile(id) + '"') > 0, id); assert.ok(/^<svg viewBox="17 3 66 66"/.test(A.svg(id, '', true)), 'head only'); }
+    else assert.strictEqual(A.svg(id, '', true), A.svg(id, ''), 'a drawn face is whole anyway');
     assert.ok(!/NaN|undefined/.test(svg), id);
   });
   assert.deepStrictEqual(['fox', 'owl', 'cat', 'panda', 'robot', 'rocket', 'star', 'wave', 'leaf', 'moon'].map(A.resolve),
     ['smile', 'glasses', 'cat', 'bear', 'robot', 'cool', 'stars', 'grin', 'wink', 'sleepy']);
   ['', null, undefined, 'toString', '__proto__', '<b>', 'hasOwnProperty'].forEach(function (x) { assert.strictEqual(A.resolve(x), 'smile', String(x)); });
   assert.strictEqual(A.svg('<script>'), A.svg('smile'));
-  assert.deepStrictEqual(P.suggest([]), { avatar: 'smile', color: P.COLORS[0] });
-  assert.deepStrictEqual(P.suggest([{ avatar: 'fox', color: P.COLORS[0] }, { avatar: 'grin', color: P.COLORS[2] }, { avatar: 'wink', color: P.COLORS[1], deleted: true }, null]),
-    { avatar: 'wink', color: P.COLORS[1] }, 'the old fox is the smile; a deleted profile frees its face');
-  var all = A.IDS.map(function (id, i) { return { avatar: id, color: P.COLORS[i % P.COLORS.length] }; }).concat([{ avatar: 'smile', color: P.COLORS[4] }]);
-  assert.deepStrictEqual(P.suggest(all), { avatar: 'grin', color: P.COLORS[5] }, 'all taken: the one used least');
+  assert.deepStrictEqual(P.suggest([]), { avatar: 'cozy-cat', color: P.COLORS[0] });
+  assert.deepStrictEqual(P.suggest([{ avatar: 'cozy-cat', color: P.COLORS[0] }, { avatar: 'fox', color: P.COLORS[2] }, { avatar: 'cozy-fox', color: P.COLORS[1], deleted: true }, null]),
+    { avatar: 'cozy-fox', color: P.COLORS[1] }, 'a deleted profile frees its picture');
+  var all = A.IDS.map(function (id, i) { return { avatar: id, color: P.COLORS[i % P.COLORS.length] }; }).concat([{ avatar: 'cozy-cat', color: P.COLORS[0] }, { avatar: 'smile', color: P.COLORS[4] }]);
+  assert.deepStrictEqual(P.suggest(all), { avatar: 'cozy-fox', color: P.COLORS[1] }, 'all taken: the one used least');
+  assert.strictEqual(A.resolve('cozy-nope'), 'smile', 'an unknown picture');
+  // winter versions: 1 December – 15 January, only for the pictures that have one
+  var dec1 = new Date(2026, 11, 1, 0, 1), jan15 = new Date(2027, 0, 15, 23, 59), jan16 = new Date(2027, 0, 16, 0, 1), nov30 = new Date(2026, 10, 30, 23, 59);
+  assert.deepStrictEqual([dec1, jan15, jan16, nov30].map(A.winterOn), [true, true, false, false]);
+  assert.ok(A.svg('cozy-cat', '', false, dec1).indexOf('img/av/cozy-cat-winter.jpg') > 0);
+  assert.ok(A.svg('cozy-cat', '', false, jan16).indexOf('img/av/cozy-cat.jpg') > 0);
+  A.PICS.filter(function (id) { return A.WINTER.indexOf(id) < 0; }).forEach(function (id) { assert.strictEqual(A.picFile(id, dec1), id + '.jpg'); });
+  A.WINTER.forEach(function (id) { assert.ok(A.isPic(id), id); assert.ok(fs.existsSync(path.join(__dirname, '../../webos/app/img/av', id + '-winter.jpg')), id); });
+  A.PICS.forEach(function (id) { assert.ok(fs.existsSync(path.join(__dirname, '../../webos/app/img/av', id + '.jpg')), id); });
 });
 
 // ---------- naming ----------

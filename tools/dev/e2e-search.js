@@ -133,7 +133,7 @@ async function main() {
   await sleep(1500);
   // 1. where the magnifier is
   var top = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.home .tb-right [data-f]'), function (e) { return e.id; }); });
-  check(top.join(',') === 'b-search,b-scan,b-prof', 'home: the magnifier is at the top right, before rescan and the profile (' + top.join(',') + ')');
+  check(top.join(',') === 'b-search,b-scan,b-bell,b-prof', 'home: the magnifier is at the top right, before rescan, the bell and the profile (' + top.join(',') + ')');
   var fit = await page.evaluate(function () { var r = document.querySelector('.home .tb-right').getBoundingClientRect(), m = document.querySelector('.home .tb-menu').getBoundingClientRect(); return r.left - m.right; });
   check(fit >= 20, 'the menu and the buttons at the right do not touch (' + Math.round(fit) + ' px apart)');
   check(tmdbLog.length === 0, 'nothing asked of TMDB before the search is opened');

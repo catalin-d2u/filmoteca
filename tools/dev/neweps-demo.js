@@ -1,0 +1,101 @@
+/* Screenshots of "Episoade noi" and the picture avatars (2026-12-19) without a router or internet: two profiles, a
+ * small library, air dates put straight into the TV's storage, pictures from a local folder.
+ * Usage: node tools/dev/neweps-demo.js <outDir> [artDir]   (artDir: <name>.jpg posters, e.g. frieren.jpg, spy.jpg, mob.jpg)
+ * Exits with 1 on a page error or a failed check. */
+'use strict';
+var fs = require('fs'), path = require('path');
+var { chromium } = require('playwright');
+var devServer = require('./dev-server');
+var out = process.argv[2] || path.join(__dirname, '../../dist/neweps-demo'), artDir = process.argv[3] || null;
+fs.mkdirSync(out, { recursive: true });
+function listen(s) { return new Promise(function (r) { if (s.listening) r(); else s.on('listening', r); }); }
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+var DAY = 86400000, NOW = Date.now();
+var FILES = [
+  ['Anime/Frieren/Season 2/Frieren.S02E03.mkv', 'f1_fr3'], ['Anime/Frieren/Season 2/Frieren.S02E04.mkv', 'f1_fr4'],
+  ['Anime/SPY x FAMILY/SPY x FAMILY - S03E09.mkv', 'f1_spy9'],
+  ['Anime/Mob Psycho 100/Mob Psycho 100 - S04E01.mkv', 'f1_mob1'],
+  ['Anime/Jujutsu Kaisen/Jujutsu Kaisen - S01E16.mkv', 'f1_jjk16'],
+  ['Filme/The Matrix (1999).mkv', 'f1_mx']
+].map(function (f, i) { return { itemId: f[1], path: f[0], size: 1e9 + i, mtime: NOW - i * DAY, durationMs: 1440000, dlna: { url: 'http://127.0.0.1:9/' + f[1] + '.mkv', mime: 'video/x-matroska' }, subs: [] }; });
+function eps(season, upTo, lastDaysAgo, step) { var l = []; for (var n = 1; n <= upTo; n++) l.push({ s: season, n: n, at: NOW - (lastDaysAgo + (upTo - n) * step) * DAY + 3600000 * (n % 5), name: 'Episode ' + n }); return l; }
+var AIRED = {
+  'anime:frieren': { at: NOW, eps: eps(1, 28, 400, 7).concat(eps(2, 6, 1, 7)) },
+  'anime:spy-x-family': { at: NOW, eps: eps(1, 25, 900, 7).concat(eps(2, 12, 400, 7), [{ s: 3, n: 1, at: NOW - 70 * DAY }]).concat(eps(3, 10, 0.1, 7).slice(1)) },
+  'anime:mob-psycho-100': { at: NOW, eps: eps(4, 2, 3, 7) },
+  'anime:jujutsu-kaisen': { at: NOW, eps: eps(1, 24, 700, 7) }
+};
+var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk: 'Jujutsu Kaisen' };
+
+(async function main() {
+  var dev = devServer(0); await listen(dev);
+  var url = 'http://127.0.0.1:' + dev.address().port + '/';
+  var browser = await chromium.launch(), failed = 0;
+  var ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  await ctx.route('https://demo.art/**', function (route) {
+    var f = artDir && path.join(artDir, path.basename(new URL(route.request().url()).pathname));
+    if (f && fs.existsSync(f)) route.fulfill({ status: 200, contentType: 'image/jpeg', body: fs.readFileSync(f) }); else route.fulfill({ status: 404, body: '' });
+  });
+  await ctx.route(/^https?:\/\/(?!127\.0\.0\.1|demo\.art)/, function (route) { route.abort(); });   // nothing else goes out
+  var page = await ctx.newPage();
+  page.on('pageerror', function (e) { console.log('PAGE ERROR', e.message); failed++; });
+  function check(ok, what) { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) failed++; }
+  await page.goto(url);
+  await page.evaluate(function (a) {
+    var hlc = new HH.store.Hlc('demo', function () { return a.now - 2 * 86400000; });
+    localStorage.setItem('hh.settings', JSON.stringify({ deviceId: 'lgdemo', subtitlePrefs: ['ro'], dlna: { location: 'http://127.0.0.1:9/d.xml', controlURL: 'http://127.0.0.1:9/c', serviceType: 'x', name: 'demo' }, extendAt: a.now }));
+    localStorage.setItem('hh.library', JSON.stringify({ files: a.files, scannedAt: new Date().toISOString() }));
+    localStorage.setItem('hh.profiles', JSON.stringify([{ profileId: 'pcat', name: 'Cătălin', avatar: 'cozy-cat', color: '#3e63dd', createdAt: '1' }, { profileId: 'pana', name: 'Ana', avatar: 'cozy-bunny', color: '#d6409f', createdAt: '2' }]));
+    function rec(id, w) { return { itemId: id, positionMs: w ? 1440000 : 600000, durationMs: 1440000, watched: !!w, hlc: hlc.tick(), device: 'tv' }; }
+    localStorage.setItem('hh.progress.pcat', JSON.stringify({ f1_fr4: rec('f1_fr4', true), f1_spy9: rec('f1_spy9', true), f1_jjk16: rec('f1_jjk16') }));
+    localStorage.setItem('hh.progress.pana', JSON.stringify({ f1_fr3: rec('f1_fr3', true), f1_mob1: rec('f1_mob1', true) }));
+    localStorage.setItem('hh.aired', JSON.stringify(a.aired));
+    var meta = {};
+    Object.keys(a.meta).forEach(function (k) { meta['anime:' + a.meta[k].toLowerCase().replace(/ /g, '-')] = { v: 3, source: 'anilist', name: a.meta[k], poster: 'https://demo.art/' + k + '.jpg', backdrop: k === 'jjk' ? 'https://demo.art/jjk-bd.jpg' : null, isAnime: true, episodes: {}, absoluteOrder: [], genres: ['Action'], fetchedAt: a.now }; });
+    localStorage.setItem('hh.meta', JSON.stringify(meta));
+    localStorage.setItem('hh.neweps.hist.pcat', JSON.stringify([{ id: 'anime:jujutsu kaisen|s1e16', key: 'anime:jujutsu-kaisen', title: 'Jujutsu Kaisen', label: 'S01E16', arrivedAt: a.now - 2 * 86400000 }]));
+  }, { files: FILES, aired: AIRED, meta: META, now: NOW });
+  await page.reload();
+  await page.waitForSelector('[data-pid="pcat"]');
+  await sleep(4000);   // the launch picture goes first
+  var keys = await page.evaluate(function () { return Object.keys(Data.lib().titles); });
+  console.log('titles: ' + keys.join(', '));
+  var dots = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.newdot'), function (d) { return d.textContent; }); });
+  check(dots.join(',') === '3,3', 'numbers on "Cine se uită?": ' + dots.join(','));
+  await page.screenshot({ path: path.join(out, '1-cine-se-uita.jpg'), type: 'jpeg', quality: 85 });
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.hero');
+  await sleep(1800);
+  var pop = await page.evaluate(function () { var p = document.getElementById('nb-pop'); return p ? { auto: p.classList.contains('auto'), items: Array.prototype.map.call(p.querySelectorAll('.ni b'), function (b) { return b.textContent; }) } : null; });
+  check(pop && pop.auto && pop.items.length === 3, 'the window opened by itself: ' + JSON.stringify(pop));
+  await page.screenshot({ path: path.join(out, '2-intri-pe-profil.jpg'), type: 'jpeg', quality: 85 });
+  await sleep(9500);
+  check(await page.evaluate(function () { return !document.getElementById('nb-pop'); }), 'closed by itself after 10 s');
+  check(await page.evaluate(function () { return !document.querySelector('#b-bell .bn') && Nav.current() && Nav.current().id === 'h-play'; }), 'bell number gone, focus back on Play');
+  var badges = await page.evaluate(function () { return document.querySelectorAll('.card .newb').length; });
+  check(badges >= 2, '"Episod nou" on cards: ' + badges);
+  await page.screenshot({ path: path.join(out, '3-acasa-dupa.jpg'), type: 'jpeg', quality: 85 });
+  await page.evaluate(function () { document.getElementById('b-bell').click(); });
+  await sleep(600);
+  var list = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#nb-pop .ni'), function (n) { return (n.classList.contains('read') ? '(read) ' : '') + n.querySelector('b').textContent; }); });
+  check(list.length === 4 && /read/.test(list[3]), 'the bell: ' + JSON.stringify(list));
+  await page.screenshot({ path: path.join(out, '4-clopotel.jpg'), type: 'jpeg', quality: 85 });
+  await page.keyboard.press('Escape'); await sleep(300);
+  check(await page.evaluate(function () { return !document.getElementById('nb-pop') && Nav.current().id === 'b-bell'; }), 'Back closes it, focus on the bell');
+  await page.evaluate(function () { App.go('mylist'); });
+  await sleep(1500);
+  var row = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.card.nep .cap2'), function (c) { return c.textContent; }); });
+  check(row.length === 4, 'Lista mea row: ' + JSON.stringify(row));
+  await page.screenshot({ path: path.join(out, '5-lista-mea.jpg'), type: 'jpeg', quality: 85 });
+  await page.evaluate(function () { App.go('newProfile'); });
+  await sleep(800);
+  await page.screenshot({ path: path.join(out, '6-profil-nou.jpg'), type: 'jpeg', quality: 85 });
+  check(await page.evaluate(function () { return document.getElementById('np-colors').classList.contains('off'); }), 'colours hidden for a picture');
+  await page.evaluate(function () { document.querySelector('[data-av="smile"]').click(); });
+  await sleep(300);
+  check(await page.evaluate(function () { return !document.getElementById('np-colors').classList.contains('off'); }), 'colours back for a drawn face');
+  await page.screenshot({ path: path.join(out, '7-profil-nou-desenat.jpg'), type: 'jpeg', quality: 85 });
+  await browser.close(); dev.close();
+  console.log(failed ? failed + ' problem(s)' : 'all good'); console.log('screenshots in ' + out);
+  process.exitCode = failed ? 1 : 0;
+})().catch(function (e) { console.error(e); process.exit(1); });

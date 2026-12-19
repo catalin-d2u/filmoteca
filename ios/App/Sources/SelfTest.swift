@@ -167,9 +167,10 @@ final class SelfTest: ObservableObject {
             guard let img = UIImage(named: "Avatar-" + id) else { return "no drawing for \(id)" }
             if img.size.width * img.scale < 300 { return "drawing for \(id) is only \(img.size.width * img.scale) px" }
         }
+        for id in Avatars.winter where UIImage(named: "Avatar-" + id + "-winter") == nil { return "no winter picture for \(id)" }
         for old in Avatars.legacy.keys where UIImage(named: "Avatar-" + Avatars.resolve(old)) == nil { return "old id \(old) draws nothing" }
         let pick = Avatars.suggest([["avatar": "fox", "color": Avatars.colors[0]], ["avatar": "cat", "color": Avatars.colors[1]]])
-        if pick.avatar != "grin" || pick.color != Avatars.colors[2] { return "suggested \(pick)" }
+        if pick.avatar != "cozy-cat" || pick.color != Avatars.colors[2] { return "suggested \(pick)" }
         return nil
     }
     // MARK: 0.3.9

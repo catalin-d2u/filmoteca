@@ -6,7 +6,7 @@ process.env.HH_SERVICE_TEST = '1';
 var http = require('http'), fs = require('fs'), path = require('path');
 var ROOT = path.join(__dirname, '../../webos/app'), CORE = path.join(__dirname, '../../core/src');
 var handlers = require('../../webos/service/index.js').handlers;
-var TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+var TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg' };
 module.exports = function start(port, cb) {
   var server = http.createServer(function (req, res) {
     var url = decodeURIComponent(req.url.split('?')[0]);

@@ -8,7 +8,7 @@ var httpx = require('./lib/http');
 var zlib = require('zlib');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.35';
+var VERSION = '0.3.36';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -117,6 +117,13 @@ var handlers = {
     var t = { title: String(p.title || ''), year: num(p.year, 0) || null, kind: String(p.kind || 'movie') };
     if (!t.title) throw new Error('title required');
     return core.meta.fetchTitle(t, getJson).then(function (m) { if (!m) throw new Error('metadata services unreachable'); return { meta: m }; });
+  },
+
+  /** Air dates of one followed series for "Episoade noi" (TVmaze, no key). Only the series name, year and TVmaze id go out. */
+  airedFetch: function (p) {
+    var q = { title: String(p.title || ''), year: num(p.year, 0) || null, tvmazeId: num(p.tvmazeId, 0) || null };
+    if (!q.title && !q.tvmazeId) throw new Error('title required');
+    return core.neweps.fetchAired(q, getJson);
   },
 
   /** TMDB, for "Pentru tine" (what is like a title the profile watched, the page of a suggestion) and "Descoperă" (the

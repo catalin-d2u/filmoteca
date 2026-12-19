@@ -144,19 +144,30 @@ enum ProfileScreen {
 }
 
 /// A square avatar: the profile's colour with a soft light from the top left, the drawn face on top (the same drawing
-/// as on the TV, from tools/make-avatars.js). Old animal ids get their matching face.
+/// as on the TV, from tools/make-avatars.js). Old animal ids get their matching face. The pictures (2026-12-19) bring
+/// their own dark blue background and fill the square; a small square (the corner of a page) shows only the head, as the
+/// TV's menu does (its viewBox 17 3 66 66).
 struct AvatarSquare: View {
     let face: String?, tint: Color, size: CGFloat
     var body: some View {
-        let r = max(5, size * 0.07)
+        let r = max(5, size * 0.07), id = Avatars.resolve(face)
         ZStack {
-            RoundedRectangle(cornerRadius: r, style: .continuous).fill(tint)
-            RoundedRectangle(cornerRadius: r, style: .continuous)
-                .fill(LinearGradient(stops: [.init(color: .white.opacity(0.22), location: 0), .init(color: .clear, location: 0.45), .init(color: .black.opacity(0.3), location: 1)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image("Avatar-" + Avatars.resolve(face)).resizable().interpolation(.high).scaledToFit()
+            if Avatars.isPic(id) {
+                let head = size <= 40, k: CGFloat = head ? 100 / 66 : 1
+                Image(Avatars.assetName(id)).resizable().interpolation(.high).scaledToFill()   // the winter one from 1 Dec to 15 Jan
+                    .frame(width: size * k, height: size * k)
+                    .offset(y: head ? size * k * 0.14 : 0)   // the head's middle (50, 36 of 100) to the square's middle
+                    .frame(width: size, height: size).clipped()
+            } else {
+                RoundedRectangle(cornerRadius: r, style: .continuous).fill(tint)
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(LinearGradient(stops: [.init(color: .white.opacity(0.22), location: 0), .init(color: .clear, location: 0.45), .init(color: .black.opacity(0.3), location: 1)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image("Avatar-" + id).resizable().interpolation(.high).scaledToFit()
+            }
         }
         .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
         .accessibilityHidden(true)
     }
 }
@@ -309,7 +320,7 @@ struct ProfileFormView: View {
                         .focused($nameFocused).submitLabel(.done).textInputAutocapitalization(.words)
                 }
                 label("Avatar")
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(46), spacing: 9), count: 6), alignment: .leading, spacing: 9) {   // two even rows of six
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(46), spacing: 9), count: 6), alignment: .leading, spacing: 9) {   // four even rows of six: the pictures, then the drawn faces
                     ForEach(Avatars.ids, id: \.self) { a in
                         Button { face = a } label: {
                             AvatarSquare(face: a, tint: color(chosenColor), size: 46)
@@ -320,14 +331,16 @@ struct ProfileFormView: View {
                         .accessibilityAddTraits(a == chosenFace ? .isSelected : [])
                     }
                 }
-                label("Culoare")
-                HStack(spacing: 12) {
-                    ForEach(Avatars.colors, id: \.self) { c in
-                        Button { colorHex = c } label: {
-                            Circle().fill(color(c)).frame(width: 34, height: 34)
-                                .overlay(Circle().stroke(c == chosenColor ? Color.white : Color.clear, lineWidth: 2.5).padding(-4))
+                if !Avatars.isPic(chosenFace) {   // the pictures have their own background: the colour is for the drawn faces
+                    label("Culoare")
+                    HStack(spacing: 12) {
+                        ForEach(Avatars.colors, id: \.self) { c in
+                            Button { colorHex = c } label: {
+                                Circle().fill(color(c)).frame(width: 34, height: 34)
+                                    .overlay(Circle().stroke(c == chosenColor ? Color.white : Color.clear, lineWidth: 2.5).padding(-4))
+                            }
+                            .buttonStyle(CardButtonStyle())
                         }
-                        .buttonStyle(CardButtonStyle())
                     }
                 }
                 Rectangle().fill(Color(white: 0.2)).frame(height: 1).padding(.vertical, 22)

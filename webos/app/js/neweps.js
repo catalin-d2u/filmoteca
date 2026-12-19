@@ -1,0 +1,96 @@
+/* "Episoade noi" on the TV (2026-12-19): the new episodes of the series each profile follows (core/src/neweps.js),
+ * for the bell next to the profile, the window that opens by itself when a profile is chosen, the number on
+ * "Cine se uită?", the "Episod nou" badge on cards and the "de descărcat" row of Lista mea.
+ * Kept on this TV only (local storage): the air dates (hh.aired), each profile's last list (hh.neweps.last.<id>), what the
+ * bell already showed (hh.neweps.seen.<id>) and what arrived on the stick (hh.neweps.hist.<id>). The air dates are asked
+ * from TVmaze through the JS service, never while a video plays, at most every 12 hours per series. */
+(function () {
+  'use strict';
+  var N = HH.neweps, MAX_FETCH = 12, THROTTLE_MS = 10 * 60000;
+  var aired = Data.lsGet('hh.aired', {}), busy = false, lastRun = 0, listeners = [], memo = null;
+  if (!aired || typeof aired !== 'object' || Array.isArray(aired)) aired = {};
+
+  function profiles() { var l = Data.lsGet('hh.profiles', []); return Array.isArray(l) ? l.filter(function (p) { return p && typeof p.profileId === 'string' && !p.deleted; }) : []; }
+  function progOf(pid) { var p = Data.lsGet('hh.progress.' + pid, {}); return p && typeof p === 'object' ? p : {}; }
+  function list(key, pid, d) { var v = Data.lsGet(key + pid, d); return Array.isArray(d) ? (Array.isArray(v) ? v : d) : (v && typeof v === 'object' && !Array.isArray(v) ? v : d); }
+  function changed() { memo = null; listeners.forEach(function (fn) { try { fn(); } catch (e) { /* ignore */ } }); }
+
+  /* The lists for the library and the progress as they are now; the profile's list from before is compared with it, and
+   * the episodes that left it because they are on the stick go to its history. Drawn again only when something changed. */
+  function current() {
+    var lib = Data.lib(), ps = profiles(), sig = ps.map(function (p) { return p.profileId; }).join(',');
+    if (memo && memo.lib === lib && memo.sig === sig && memo.airedAt === airedAt && Date.now() - memo.at < 3600000) return memo.r;
+    var now = Date.now(), r = N.build(ps.map(function (p) { return { profileId: p.profileId, prog: progOf(p.profileId) }; }), lib, aired, now);
+    ps.forEach(function (p) {
+      var pid = p.profileId, before = list('hh.neweps.last.', pid, []), mine = r.byProfile[pid] || [], ids = {};
+      mine.forEach(function (x) { ids[x.id] = true; });
+      var gone = before.filter(function (x) { return x && typeof x.id === 'string' && !ids[x.id]; });
+      var got = N.arrivals(gone, lib, aired).map(function (x) { return { id: x.id, key: x.key, title: x.title, label: x.label, arrivedAt: now }; });
+      var hist = list('hh.neweps.hist.', pid, []), kept = N.keepHistory(hist, got, now);
+      if (got.length || kept.length !== hist.length) Data.lsSet('hh.neweps.hist.' + pid, kept);
+      if (JSON.stringify(before.map(function (x) { return x && x.id; })) !== JSON.stringify(mine.map(function (x) { return x.id; })))
+        Data.lsSet('hh.neweps.last.' + pid, mine.map(function (x) { return { id: x.id, key: x.key, title: x.title, s: x.s, n: x.n, label: x.label }; }));
+      // the marks of episodes no longer new are dropped
+      var seen = list('hh.neweps.seen.', pid, {}), keep = {}, n = 0;
+      Object.keys(seen).forEach(function (id) { if (ids[id]) keep[id] = seen[id]; else n++; });
+      if (n) Data.lsSet('hh.neweps.seen.' + pid, keep);
+    });
+    memo = { lib: lib, sig: sig, airedAt: airedAt, at: now, r: r };
+    return r;
+  }
+  var airedAt = 0;
+
+  /* A long series has hundreds of episodes: the names are kept only for the recent ones (the rest place the files). */
+  function slim(eps, now) {
+    return (eps || []).map(function (e) { return { s: e.s, n: e.n, at: e.at, name: e.at && e.at > now - 60 * 864e5 ? e.name : null }; });
+  }
+  /** Asks TVmaze for the followed series whose dates are older than 12 hours (a dozen per run, one at a time), then draws
+   *  again. Every profile's progress is read from the stick first, so the numbers on "Cine se uită?" are fresh. */
+  function refresh(force) {
+    if (busy || (!force && Date.now() - lastRun < THROTTLE_MS)) return Promise.resolve(false);
+    if (!(Data.settings.share && Data.settings.share.host)) return Promise.resolve(false);
+    busy = true; lastRun = Date.now();
+    var ps = profiles();
+    return ps.reduce(function (p, x) { return p.then(function () { return Data.progressFor(x.profileId).catch(function () {}); }); }, Promise.resolve()).then(function () {
+      memo = null;
+      var lib = Data.lib(), r = current(), now = Date.now(), failures = 0;
+      var todo = r.followed.filter(function (k) { return lib.titles[k] && N.stale(aired[k], now); }).slice(0, MAX_FETCH);
+      function next(i) {
+        if (i >= todo.length || failures >= 3 || (window.Player && Player.isOpen())) return Promise.resolve();
+        var key = todo[i], t = lib.titles[key], m = Meta.get(key), old = aired[key] || {};
+        var fromTvmaze = m && m.source === 'tvmaze', q = { title: (fromTvmaze && m.name) || t.title, year: (fromTvmaze ? m.year : t.year) || null,
+          tvmazeId: old.tvmazeId || (fromTvmaze ? +m.sourceId || null : null) };
+        return Luna.svc('airedFetch', q, 30000).then(function (a) {
+          aired[key] = { at: Date.now(), tvmazeId: a.tvmazeId || null, eps: a.eps ? slim(a.eps, Date.now()) : null };
+        }, function (e) {
+          failures++; aired[key] = { at: Date.now(), failed: true, tvmazeId: old.tvmazeId || null, eps: old.eps || null };
+          if (window.Diag) Diag.log('warn', 'new episodes: TVmaze did not answer for "' + t.title + '": ' + e.message);
+        }).then(function () { return next(i + 1); });
+      }
+      return next(0).then(function () {
+        if (!todo.length) return false;
+        // series no one follows any more are forgotten
+        var keepKeys = {}; r.followed.forEach(function (k) { keepKeys[k] = true; });
+        Object.keys(aired).forEach(function (k) { if (!keepKeys[k]) delete aired[k]; });
+        Data.lsSet('hh.aired', aired); airedAt = Date.now();
+        return true;
+      });
+    }).then(function (did) { busy = false; memo = null; if (did) changed(); return did; }, function (e) { busy = false; if (window.Diag) Diag.log('warn', 'new episodes: ' + e.message); return false; });
+  }
+
+  function forProfile(pid) { return (current().byProfile[pid] || []).slice(); }
+  function unseen(pid) { var seen = list('hh.neweps.seen.', pid, {}); return forProfile(pid).filter(function (x) { return !seen[x.id]; }); }
+  function markSeen(pid) {
+    var seen = list('hh.neweps.seen.', pid, {}), n = 0;
+    forProfile(pid).forEach(function (x) { if (!seen[x.id]) { seen[x.id] = Date.now(); n++; } });
+    if (n) Data.lsSet('hh.neweps.seen.' + pid, seen);
+  }
+  function isSeen(pid, id) { return !!list('hh.neweps.seen.', pid, {})[id]; }
+  function history(pid) { current(); return N.keepHistory(list('hh.neweps.hist.', pid, []), [], Date.now()); }
+  function hasNew(pid, key) { return forProfile(pid).some(function (x) { return x.key === key; }); }
+
+  window.NewEps = {
+    refresh: refresh, forProfile: forProfile, unseen: unseen, markSeen: markSeen, isSeen: isSeen, history: history, hasNew: hasNew,
+    all: function () { return current().all.slice(); }, invalidate: function () { memo = null; }, onChange: function (fn) { listeners.push(fn); }, busy: function () { return busy; }
+  };
+})();
