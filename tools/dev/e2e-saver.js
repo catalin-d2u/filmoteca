@@ -71,6 +71,7 @@ FILES = FILES.map(function (f, i) {
     window.__discNew = { rows: [{ name: 'newShows', ids: ['t:1', 't:2', 't:4'] }], items: { 't:1': Object.assign(c('t:1', 'The Detective Is Already Dead', 'detective', 'newSeries'), { prov: 'nf' }), 't:2': Object.assign(Object.assign(c('t:2', 'Frieren', 'frieren', 'newEpisodes'), { year: 2023 }), { prov: 'cr' }), 't:4': Object.assign(c('t:4', 'Chitose Is in the Ramune Bottle', 'chitose', 'newSeries'), { prov: 'cr' }) } };
     window.__discNf = { rows: [{ name: 'newOn', ids: [] }, { name: 'popularOn', ids: ['m:3'] }], items: { 'm:3': c('m:3', 'Tougen Anki', 'tougen', null) } };
     window.__origCached = Disc.cached; window.__origLoad = Disc.load;
+    window.__discNew.stale = true;   // kept from before: asked again quietly
     Disc.cached = function (chip) { return chip === 'new' ? window.__discNew : chip === 'nf' ? window.__discNf : null; };
     Disc.load = function (chip) { window.__asked.push(chip); return Promise.resolve({ rows: [], items: {}, problems: chip === 'pv' ? { offline: true } : {} }); };
   });
@@ -98,7 +99,7 @@ FILES = FILES.map(function (f, i) {
   ok(!seen['disc:Frieren'], 'a service title already on the stick is left out (Frieren, new on Crunchyroll)', Object.keys(seen));
   var counts = await page.evaluate(function () { return { slides: document.querySelectorAll('#msaver .mslide').length, imgs: document.querySelectorAll('#msaver img').length }; });
   ok(counts.slides === 3 && counts.imgs <= 6, 'at most three pictures in the page', counts);
-  ok((await page.evaluate(function () { return window.__asked.join(','); })) === 'pv', 'asks Descoperă quietly only for what it lacks, stops at the first problem', await page.evaluate(function () { return window.__asked; }));
+  ok((await page.evaluate(function () { return window.__asked.join(','); })) === 'new', 'asks Descoperă quietly only for what is old (new on the services + one service per hour)', await page.evaluate(function () { return window.__asked; }));
 
   // ---------- a key only wakes it ----------
   await page.keyboard.press('ArrowRight');
@@ -106,6 +107,10 @@ FILES = FILES.map(function (f, i) {
   var after = await page.evaluate(function () { var c = Nav.current(); return { on: Saver.isOn(), focus: c && c.dataset.id, hidden: document.getElementById('msaver').classList.contains('hidden') }; });
   ok(!after.on && after.hidden, 'a key wakes it', after);
   ok(after.focus === focus0, 'the focus is where it was (the key did not move it)', [focus0, after.focus]);
+  await page.waitForFunction(function () { return Saver.isOn(); }, null, { timeout: 5000 });
+  await page.keyboard.down('ArrowRight'); await sleep(150); await page.keyboard.down('ArrowRight'); await page.keyboard.down('ArrowRight'); await page.keyboard.up('ArrowRight');
+  await sleep(300);
+  ok((await page.evaluate(function () { var c = Nav.current(); return c && c.dataset.id; })) === focus0, 'a held key (auto-repeat) after the wake does nothing either');
   await page.waitForFunction(function () { return Saver.isOn(); }, null, { timeout: 5000 });
   await page.keyboard.press('Enter');
   await sleep(500);

@@ -4,19 +4,20 @@
  * 10 more minutes only a dim clock is left, moving every 45 s. Any key (or the Magic Remote) only wakes it: the page
  * under it is exactly as it was, with the same focus, and that key does nothing else.
  * Only opacity and transform animate (the TV's graphics chip does those by itself), and at most three pictures are in
- * the page at a time. ui.js says when it may start (Saver.allow) and gives the pictures (Saver.source). */
+ * the page at a time (three slides, each a background and a poster). ui.js says when it may start (Saver.allow) and gives the pictures (Saver.source). */
 (function () {
   'use strict';
   function ms(name, def) { var v = window['__hhSaver' + name]; return typeof v === 'number' && v > 0 ? v : def; }
   var IDLE = 180000, NIGHT = 600000, SLIDE = 12000, MOVE = 45000, CHECK = 5000;
   // which pool each picture comes from, in turn: mostly the stick, one of four from "Continuă vizionarea",
   // one of six new or popular on a service (a missing kind is replaced by a poster of the stick)
-  var PATTERN = ['lib', 'lib', 'cw', 'lib', 'disc', 'lib', 'lib', 'cw', 'lib', 'lib', 'disc', 'lib'];
+  var PATTERN = ['lib', 'lib', 'cw', 'lib', 'disc', 'lib', 'cw', 'lib', 'lib', 'disc', 'lib', 'cw'];
   // where the poster + text group stands, a different spot each picture (x, y, text on the left of the poster)
   var SPOTS = [[150, 200, 0], [560, 300, 1], [210, 330, 0], [480, 170, 1], [300, 250, 0], [620, 360, 1], [180, 140, 0], [420, 240, 1]];
   var NSPOTS = [[160, 560], [1060, 160], [180, 160], [1000, 600], [560, 380]];
   var last = Date.now(), on = false, box = null, allowFn = null, sourceFn = null, wakeFn = null;
-  var t = { slide: null, night: null, move: null, clock: null, prep: null, clear: null, fade: null };
+  var t = { slide: null, night: null, move: null, clock: null, prep: null, clear: null, fade: null, step: null };
+  var mute = 0;   // after a key woke it: the same key held down (auto-repeat) does nothing until it is let go
   var pools = null, used = {}, step = 0, slots = [], cur = -1, nk = 0, shownAt = 0, px = -1, py = -1;
 
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
@@ -39,12 +40,15 @@
   /** Any key, click, wheel or real pointer move: counts as use; while the saver is up it only wakes it (swallowed). */
   function input(e) {
     activity();
+    if (e.type === 'keydown' && mute && (e.repeat || Date.now() < mute)) { e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation(); return; }
     if (!on) return;
+    if (e.type === 'keydown') mute = Date.now() + 400;
     e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation();
     hide();
   }
   // capturing on window runs before nav.js (document) and every other handler of the app
   ['keydown', 'mousedown', 'click', 'wheel'].forEach(function (k) { window.addEventListener(k, input, { capture: true, passive: false }); });
+  window.addEventListener('keyup', function () { mute = 0; }, true);
   window.addEventListener('mousemove', function (e) {
     if (e.clientX === px && e.clientY === py) return;   // the engine's own "moves" after a redraw do not count
     var first = px < 0; px = e.clientX; py = e.clientY;
@@ -126,15 +130,16 @@
       '<div class="mnb"><div class="mdr"><div class="mclk"></div><div class="mday"></div><div class="mbrand"><i></i>Filmoteca · ' + esc(T.pauseAnyKey) + '</div></div></div>';
     slots = Array.prototype.slice.call(box.querySelectorAll('.mslide'));
     box.classList.remove('hidden', 'night'); void box.offsetWidth; box.classList.add('on');
-    if (prepare()) advance(); else goNight();   // nothing to show: the dim clock at once
-    t.slide = setInterval(advance, ms('SlideMs', SLIDE));
     t.clock = setInterval(tick, 15000);
-    t.night = setTimeout(goNight, ms('NightMs', NIGHT));
     if (wakeFn && wakeFn.started) wakeFn.started();
+    if (!prepare()) { goNight(); return; }   // nothing to show: the dim clock at once
+    advance();
+    t.slide = setInterval(advance, ms('SlideMs', SLIDE));
+    t.night = setTimeout(goNight, ms('NightMs', NIGHT));
   }
   function goNight() {
     if (!on) return;
-    clearInterval(t.slide); clearTimeout(t.prep); t.slide = null;
+    clearInterval(t.slide); clearTimeout(t.prep); clearTimeout(t.night); t.slide = null;
     box.classList.add('night'); tick(); place(0);
     var k = 0;
     // the pictures go once the dark has come over them (nothing runs behind it)
@@ -142,7 +147,7 @@
     clearInterval(t.move); t.move = setInterval(function () {
       var nb = box.querySelector('.mnb'); if (!nb) return;
       nb.classList.add('out');
-      setTimeout(function () { if (!on) return; k++; place(k); nb.classList.remove('out'); }, 1300);
+      clearTimeout(t.step); t.step = setTimeout(function () { if (!on) return; k++; place(k); nb.classList.remove('out'); }, 1300);
     }, ms('MoveMs', MOVE));
   }
   function place(k) { var nb = box.querySelector('.mnb'), p = NSPOTS[k % NSPOTS.length]; if (nb) nb.style.transform = 'translate3d(' + p[0] + 'px,' + p[1] + 'px,0)'; }

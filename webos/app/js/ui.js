@@ -1807,7 +1807,7 @@
       var add = function (c, lbl, key) {
         var pr = c && D.provider(key); if (!pr || seen[c.id] || !(c.backdrop || c.poster) || onStick(c)) return; seen[c.id] = 1;
         var note = c.note === 'newSeries' ? T.saverNewSeries : c.note === 'newEpisodes' ? T.saverNewEps : '';
-        var meta = [c.type === 'movie' ? T.saverFilm : T.saverSeries, c.year, note, c.vote ? '★ ' + saverVote(c.vote) : ''];
+        var meta = [note || (c.type === 'movie' ? T.saverFilm : T.saverSeries), c.year, c.vote ? '★ ' + saverVote(c.vote) : ''];
         out.push({ id: 'disc:' + c.id, kind: 'disc', own: false, bg: c.backdrop || null, poster: c.poster || null, color: pr.color, lbl: lbl.replace('{p}', pr.name),
           title: c.name, meta: esc(meta.filter(Boolean).join(' · ')) });
       };
@@ -1821,14 +1821,17 @@
     }
     return [];
   });
-  /* While the saver is up, what "Descoperă" has not asked lately (new on the services, popular on each) is asked quietly,
-   * one category after another, at most once an hour; it stops at the first problem (no key, no internet) or when woken. */
-  var saverAskedAt = 0;
-  Saver.on({ started: function () {
+  /* While the saver is up, what "Descoperă" has not asked lately (new on the services, popular on one service in turn) is
+   * asked quietly, at most once an hour; it stops at the first problem (no key, no internet) or when woken. */
+  var saverAskedAt = 0, saverTurn = 0;
+  Saver.on({ woke: function () { lastKey = Date.now(); },   // the key that woke it counts as the remote in use (no artwork redraw right away)
+    started: function () {
     var top = stack[stack.length - 1];
     if (Date.now() - saverAskedAt < 3600e3 || (top && top.name === 'discover')) return;   // "Descoperă" open: it asks for its own
     saverAskedAt = Date.now();
-    var chips = ['new'].concat(HH.discover.PROVIDERS.map(function (p) { return p.key; })).filter(function (k) { var c = Disc.cached(k); return !c || c.stale; });
+    // "new on the services" and ONE service's page (its popular titles) per hour, in turn: the TV's storage is small
+    var P = HH.discover.PROVIDERS, prov = P[saverTurn++ % P.length].key;
+    var chips = ['new', prov].filter(function (k) { var c = Disc.cached(k); return !c || c.stale; });
     (function next() {
       var k = chips.shift(); if (!k || !Saver.isOn() || Player.isOpen()) return;
       Disc.load(k).then(function (out) { var p = out.problems || {}; if (!(p.noKey || p.badKey || p.keyUnread || p.offline)) next(); }, function () {});

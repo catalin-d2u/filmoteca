@@ -777,10 +777,11 @@ body.pointer [data-f] { cursor: pointer; }
 .msaver .mdark { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000; opacity: 0; transition: opacity 4s ease; }
 .msaver.night .mdark { opacity: 1; }
 .msaver .mnb { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 1.2s ease; }
-.msaver.night .mnb { opacity: .75; } .msaver.night .mnb.out { opacity: 0; }
+.msaver.night .mnb { opacity: .55; } .msaver.night .mnb.out { opacity: 0; }
 .msaver .mnb .mdr { display: block; }
 .msaver .mnb .mclk { font-size: 150px; color: #d8dbe2; letter-spacing: -4px; }
 .msaver .mnb .mday { font-size: 30px; color: #6f7686; }
 .msaver .mnb .mbrand { display: flex; align-items: center; gap: 12px; margin-top: 26px; font-size: 26px; color: #5f6676; font-weight: 700; white-space: nowrap; }
 .msaver .mnb .mbrand i { width: 14px; height: 14px; border-radius: 50%; background: #7a5a22; }
 .msaver:not(.night) .mnb .mdr, .msaver.night .mslide .mdr { animation-play-state: paused; }
+.msaver .mslide:not(.on) .mdr { animation-play-state: paused; }   /* the slide made ready (still hidden) waits */
