@@ -1771,6 +1771,70 @@
   }
   Meta.onChange(artworkChanged);
 
+  // ---------- screensaver of the menus (saver.js) ----------
+  // Not in the player (it has its own pause screen), not on the setup/diagnostic pages, not while typing.
+  Saver.allow(function () {
+    var top = stack[stack.length - 1], a = document.activeElement;
+    return !!top && !Player.isOpen() && !/^(setup|correct|diag)$/.test(top.name) && !(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'));
+  });
+  function saverVote(v) { var x = (Math.round(v * 10) / 10).toFixed(1); return window.LANG === 'en' ? x : x.replace('.', ','); }
+  /** The pictures of the saver: 'lib' the titles of the stick, 'cw' the profile's "Continuă vizionarea", 'disc' what is new
+   *  or popular on the services (the answers "Descoperă" keeps; titles already on the stick are left out). */
+  Saver.source(function (kind) {
+    var lib = Data.lib(), top = stack[stack.length - 1];
+    if (kind === 'lib') return Object.keys(lib.titles).map(function (k) {
+      var t = lib.titles[k], m = Meta.get(k); if (!m || !(m.backdrop || m.poster)) return null;
+      var dk = Meta.kindOf(t), n = t.entries.length;
+      var meta = [dk === 'anime' ? T.anime : dk === 'movie' ? T.saverFilm : T.saverSeries, Meta.years(t), dk !== 'movie' ? n + (n === 1 ? T.episode : T.episodesN) + T.saverOnStickSuffix : ''];
+      return { id: 'lib:' + k, kind: 'lib', own: true, bg: m.backdrop || null, poster: m.poster || null, lbl: T.saverOnStick, title: t.title,
+        meta: esc(meta.filter(Boolean).join(' · ')) };
+    }).filter(Boolean);
+    if (kind === 'cw') {
+      if (!profile || !top || top.name === 'profiles') return [];
+      return continueRow(lib, progress, 8).map(function (r) {
+        var e = lib.byItem[r.itemId]; if (!e) return null;
+        var t = lib.titles[e.titleKey], m = Meta.get(e.titleKey), ep = Meta.episode(e), bg = (m && m.backdrop) || (ep && ep.still) || null;
+        if (!t || !(bg || (m && m.poster))) return null;
+        var el = e.kind !== 'movie' ? '<b>' + esc(HH.library.episodeLabel(e)) + '</b>' : '', next = r.upNext && r.positionMs < 5000;
+        var mins = Math.max(1, Math.round(((r.durationMs || 0) - (r.positionMs || 0)) / 60000));
+        var meta = next ? (el ? T.saverNext.replace('{ep}', el) : '') : r.durationMs ? (el ? T.saverLeft : T.saverLeftMovie).replace('{n}', '<b>' + mins + ' min</b>').replace('{ep}', el) : el;
+        return { id: 'cw:' + e.itemId, kind: 'cw', own: true, bg: bg, poster: (m && m.poster) || null, lbl: T.saverContinue + ' · ' + profile.name, title: t.title,
+          meta: meta, pct: !next && r.durationMs ? r.positionMs / r.durationMs : null };
+      }).filter(Boolean);
+    }
+    if (kind === 'disc') {
+      var D = HH.discover, out = [], seen = {}, onStick = Recs.stickCheck();
+      var add = function (c, lbl, key) {
+        var pr = c && D.provider(key); if (!pr || seen[c.id] || !(c.backdrop || c.poster) || onStick(c)) return; seen[c.id] = 1;
+        var note = c.note === 'newSeries' ? T.saverNewSeries : c.note === 'newEpisodes' ? T.saverNewEps : '';
+        var meta = [c.type === 'movie' ? T.saverFilm : T.saverSeries, c.year, note, c.vote ? '★ ' + saverVote(c.vote) : ''];
+        out.push({ id: 'disc:' + c.id, kind: 'disc', own: false, bg: c.backdrop || null, poster: c.poster || null, color: pr.color, lbl: lbl.replace('{p}', pr.name),
+          title: c.name, meta: esc(meta.filter(Boolean).join(' · ')) });
+      };
+      var nw = Disc.cached('new');
+      if (nw) nw.rows.forEach(function (r) { r.ids.slice(0, 12).forEach(function (id) { var c = nw.items[id]; add(c, T.saverNewOn, c && c.prov); }); });
+      D.PROVIDERS.forEach(function (p) {
+        var pg = Disc.cached(p.key); if (!pg) return;
+        pg.rows.forEach(function (r) { if (r.name === 'popularOn') r.ids.slice(0, 8).forEach(function (id) { add(pg.items[id], T.saverPopularOn, p.key); }); });
+      });
+      return out;
+    }
+    return [];
+  });
+  /* While the saver is up, what "Descoperă" has not asked lately (new on the services, popular on each) is asked quietly,
+   * one category after another, at most once an hour; it stops at the first problem (no key, no internet) or when woken. */
+  var saverAskedAt = 0;
+  Saver.on({ started: function () {
+    var top = stack[stack.length - 1];
+    if (Date.now() - saverAskedAt < 3600e3 || (top && top.name === 'discover')) return;   // "Descoperă" open: it asks for its own
+    saverAskedAt = Date.now();
+    var chips = ['new'].concat(HH.discover.PROVIDERS.map(function (p) { return p.key; })).filter(function (k) { var c = Disc.cached(k); return !c || c.stale; });
+    (function next() {
+      var k = chips.shift(); if (!k || !Saver.isOn() || Player.isOpen()) return;
+      Disc.load(k).then(function (out) { var p = out.problems || {}; if (!(p.noKey || p.badKey || p.keyUnread || p.offline)) next(); }, function () {});
+    })();
+  } });
+
   // ---------- keys ----------
   Nav.on('key', function (e) { return Player.onKey(e) || (!!searchKey && !Player.isOpen() && searchKey(e)); });
   Nav.on('back', function () { if (Player.isOpen() || (discPanel && discPanel())) return; if (!homeBack()) back(); });

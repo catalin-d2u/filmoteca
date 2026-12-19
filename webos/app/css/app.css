@@ -740,3 +740,47 @@ body.pointer [data-f] { cursor: pointer; }
 .card.nep { width: 290px; }
 .card.nep .art-box { height: 360px; }
 .card.nep .cap2 { white-space: normal; line-height: 1.3; height: 50px; }
+/* ---------- screensaver of the menus (saver.js): only opacity and transform animate ---------- */
+.msaver { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; z-index: 60; background: #000; opacity: 0; transition: opacity .3s ease; overflow: hidden; }
+.msaver.on { opacity: 1; transition: opacity 1.5s ease; }
+.msaver .mslide { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: 0; transition: opacity 1.6s ease; }
+.msaver .mslide.on { opacity: 1; }
+.msaver .mkb { position: absolute; left: -40px; top: -40px; width: 2000px; height: 1160px; }
+.msaver .mslide.kb0 .mkb { animation: hh-kb0 14s linear both; } .msaver .mslide.kb1 .mkb { animation: hh-kb1 14s linear both; }
+.msaver .mslide.kb2 .mkb { animation: hh-kb2 14s linear both; } .msaver .mslide.kb3 .mkb { animation: hh-kb3 14s linear both; }
+.msaver .mbg { position: absolute; left: 0; top: 0; width: 2000px; height: 1160px; overflow: hidden; }
+.msaver .mbg .mimg { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .8s ease; }
+.msaver .mbg .mimg.in { opacity: 1; }
+.msaver .mblur { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .8s ease; }
+.msaver .mblur.in { opacity: .9; }
+.msaver .mshade { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,.45), rgba(0,0,0,.8) 75%, rgba(0,0,0,.9)); }
+.msaver .mgrp { position: absolute; left: 0; top: 0; }
+.msaver .mdr { display: flex; align-items: center; animation: hh-drift 22s ease-in-out infinite alternate; }
+.msaver .mgrp.flip .mdr { flex-direction: row-reverse; text-align: right; }
+.msaver .mpst { width: 330px; height: 495px; flex: none; border-radius: 18px; overflow: hidden; background: rgba(255,255,255,.06); box-shadow: 0 30px 80px rgba(0,0,0,.7); }
+.msaver .mpst .mp { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .8s ease; }
+.msaver .mpst .mp.in { opacity: 1; }
+.msaver .mtxt { width: 860px; margin-left: 56px; }
+.msaver .mgrp.flip .mtxt { margin-left: 0; margin-right: 56px; }
+.msaver .mclk { font-size: 120px; font-weight: 200; letter-spacing: -3px; line-height: 1; color: #fff; }
+.msaver .mday { font-size: 28px; color: #aab2c2; margin-top: 6px; }
+.msaver .mlbl { margin-top: 40px; font-size: 24px; font-weight: 800; letter-spacing: 3px; color: #9aa3b5; text-transform: uppercase; display: flex; align-items: center; gap: 12px; }
+.msaver .mgrp.flip .mlbl { justify-content: flex-end; }
+.msaver .mlbl i { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.msaver .mlbl.cw { color: var(--accent); } .msaver .mlbl.dc { color: #e6e9ef; }
+.msaver .mttl { font-size: 68px; font-weight: 900; line-height: 1.05; margin-top: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.msaver .mmeta { font-size: 30px; color: #c8cdd8; margin-top: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msaver .mmeta b { color: var(--accent); }
+.msaver .mbar { display: inline-block; width: 460px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.2); margin-top: 20px; overflow: hidden; }
+.msaver .mbar i { display: block; width: 100%; height: 100%; transform-origin: 0 50%; background: var(--accent); }
+.msaver .mhint { font-size: 24px; color: #8d95a6; margin-top: 30px; }
+.msaver .mdark { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000; opacity: 0; transition: opacity 4s ease; }
+.msaver.night .mdark { opacity: 1; }
+.msaver .mnb { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 1.2s ease; }
+.msaver.night .mnb { opacity: .75; } .msaver.night .mnb.out { opacity: 0; }
+.msaver .mnb .mdr { display: block; }
+.msaver .mnb .mclk { font-size: 150px; color: #d8dbe2; letter-spacing: -4px; }
+.msaver .mnb .mday { font-size: 30px; color: #6f7686; }
+.msaver .mnb .mbrand { display: flex; align-items: center; gap: 12px; margin-top: 26px; font-size: 26px; color: #5f6676; font-weight: 700; white-space: nowrap; }
+.msaver .mnb .mbrand i { width: 14px; height: 14px; border-radius: 50%; background: #7a5a22; }
+.msaver:not(.night) .mnb .mdr, .msaver.night .mslide .mdr { animation-play-state: paused; }
