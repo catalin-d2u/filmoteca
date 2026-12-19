@@ -61,13 +61,13 @@ final class AppModel: ObservableObject {
                      "Filme/The Matrix (1999).mkv", "Seriale/Breaking Bad/Season 1/Breaking.Bad.S01E01.mkv"]
         let files = paths.enumerated().map { i, p in MediaFile(itemId: "f1_demo\(i)", path: p, size: 1_000_000 + Int64(i), mtime: 1_700_000_000_000 + Int64(i) * 1000, smbPath: p) }
         library = Library(files: files)
-        profile = ["profileId": "demo0001", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"]
+        profile = ["profileId": "demo0001", "name": "Cătălin", "avatar": "cozy-cat", "color": "#3e63dd"]   // a picture: the corner shows its head
         progress = ["f1_demo0": ["itemId": "f1_demo0", "positionMs": 535_000, "durationMs": 1_400_000, "hlc": "001795300000000-0000-demo", "watched": false],
                     "f1_demo1": ["itemId": "f1_demo1", "positionMs": 1_400_000, "durationMs": 1_400_000, "hlc": "001795200000000-0000-demo", "watched": true]]   // a green mark on the detail page
         if (AppModel.demoScreen ?? "").hasSuffix("away") { away = true; status = awayText }   // "profilesaway", "homeaway": on mobile data
         if ["profiles", "addprofile", "manage", "editprofile", "profilesaway"].contains(AppModel.demoScreen ?? "") {   // the profile screens, with a few profiles
             profile = nil; isConnected = AppModel.demoScreen != "profilesaway"
-            profiles = [["profileId": "d1", "name": "Cătălin", "avatar": "smile", "color": "#3e63dd"], ["profileId": "d2", "name": "Ana", "avatar": "cat", "color": "#d6409f"],
+            profiles = [["profileId": "d1", "name": "Cătălin", "avatar": "cozy-cat", "color": "#3e63dd"], ["profileId": "d2", "name": "Ana", "avatar": "cozy-fox", "color": "#d6409f"],
                         ["profileId": "d3", "name": "Copii", "avatar": "bear", "color": "#ffc53d"], ["profileId": "d4", "name": "Bunica", "avatar": "owl", "color": "#46a758"]]   // Bunica: an old animal id, drawn as its face
         }
     }
