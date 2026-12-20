@@ -65,35 +65,48 @@
     return best;
   }
 
-  /** Did the profile see at least one season? A season counts when every episode of it on the stick is watched (at least
-   *  two in a series' first season, or all it has if it aired fewer; one aired in the last NEW_MS may still wait to be
-   *  watched), and none of the episodes after the last one there aired more than NEW_MS ago:
+  /** Seen to the end for this rule: marked watched, or stopped in the last tenth (a season finale has no next-episode
+   *  countdown to mark it, and is often left during the end credits). */
+  function seenToEnd(r) { return !!r && (!!r.watched || (r.durationMs > 0 && r.positionMs >= 0.9 * r.durationMs)); }
+
+  /** Did the profile see at least one season? A season counts when every episode of it on the stick is seen to the end (two
+   *  at least, or all it aired if fewer; one is enough past the first episode of the season, or in a later season when
+   *  no earlier season on the stick was left unwatched; one aired in the last NEW_MS may still wait), and none of the episodes after the last one there aired more than NEW_MS ago:
    *  a whole season seen, or one still airing that the profile is caught up with. Episodes deleted from the stick to make
    *  room do not count against it. A series tried for an episode or two and left gives no news: the rest of its season
-   *  is on the stick unwatched, or aired long ago and was never put there. prog: {itemId: progress record}. */
+   *  is on the stick unwatched, or aired long ago and was never put there. prog: {itemId: progress record}.
+   *  (An old missing episode put on the stick and not watched yet stops the news until it is watched.) */
   function seasonSeen(prog, aired, entries, now) {
     now = now || Date.now();
     var at = placesIndex(aired), old = now - NEW_MS, S = {}, first = Infinity;
     aired.forEach(function (ep) { if (ep.s < first) first = ep.s; });
     (entries || []).forEach(function (en) {
       if (!en) return;
-      var r = prog && prog[en.itemId], w = !!(r && r.watched);
+      var w = seenToEnd(prog && prog[en.itemId]);
       places(aired, at, en.parsed || {}).forEach(function (i) {
-        var g = S[aired[i].s] || (S[aired[i].s] = { last: -1, all: true, seen: {}, n: 0 });
+        var g = S[aired[i].s] || (S[aired[i].s] = { last: -1, all: true, seen: {}, n: 0, top: -1 });
         if (i > g.last) g.last = i;
-        if (w) { if (!g.seen[i]) { g.seen[i] = true; g.n++; } }
+        if (w) { if (!g.seen[i]) { g.seen[i] = true; g.n++; } if (i > g.top) g.top = i; }
         else if (!(aired[i].at !== null && aired[i].at >= old)) g.all = false;   // a new one just put on the stick may wait
       });
     });
+    function done(k) { return S[k].all; }
     return Object.keys(S).some(function (k) {
-      var g = S[k], out = 0, gap = false;
+      var g = S[k], out = 0, gap = false, start = -1;
       if (!g.all) return false;
       aired.forEach(function (ep, j) {
-        if (String(ep.s) !== k || ep.at === null) return;
+        if (String(ep.s) !== k) return;
+        if (start < 0) start = j;
+        if (ep.at === null) return;
         if (ep.at <= now) out++;
         if (j > g.last && ep.at < old) gap = true;   // aired long ago and never put on the stick
       });
-      return !gap && g.n >= (+k === first ? Math.min(2, out) : 1);   // later seasons: the earlier ones were seen (maybe deleted)
+      if (gap || !g.n) return false;
+      if (g.n >= Math.min(2, out)) return true;
+      // one episode watched: enough past the season's first one (the ones before deleted to make room), or in a later
+      // season when no earlier season on the stick was left unwatched by this profile (not just a taste of it)
+      if (+k === first) return g.top > start;
+      return Object.keys(S).every(function (e) { return +e >= +k || done(e); });
     });
   }
 
@@ -108,10 +121,13 @@
     Object.keys(keys).forEach(function (key) {
       var groups = {};
       lib.titles[key].entries.forEach(function (en) {
-        var p = en.parsed || {}, s = p.season || (p.absolute ? 1 : 0), r = prog[en.itemId], g = groups[s] || (groups[s] = { all: true, at: 0 });
-        if (!r || !r.watched) g.all = false; else g.at = Math.max(g.at, P.playedAt(r));
+        var p = en.parsed || {}, s = p.season || (p.absolute ? 1 : 0), r = prog[en.itemId], g = groups[s] || (groups[s] = { all: true, at: 0, n: 0, past1: false });
+        g.n++;
+        if (!seenToEnd(r)) g.all = false;
+        else { g.at = Math.max(g.at, P.playedAt(r)); if ((p.episodes && p.episodes[0] > 1) || p.absolute > 1) g.past1 = true; }
       });
-      Object.keys(groups).forEach(function (s) { var g = groups[s]; if (g.all && !(out[key] >= g.at)) out[key] = g.at; });
+      // a single first episode tried and left is not asked about for ever
+      Object.keys(groups).forEach(function (s) { var g = groups[s]; if (g.all && (g.n > 1 || g.past1) && !(out[key] >= g.at)) out[key] = g.at; });
     });
     return out;
   }

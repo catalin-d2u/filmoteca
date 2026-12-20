@@ -104,6 +104,8 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   await sleep(1500);
   var row = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.card.nep .cap2'), function (c) { return c.textContent; }); });
   check(row.length === 4, 'Lista mea row: ' + JSON.stringify(row));
+  check(await page.evaluate(function () { return !/Dandadan/.test(document.querySelector('.card.nep') ? Array.prototype.map.call(document.querySelectorAll('.card.nep'), function (c) { return c.textContent; }).join('|') : '') && !NewEps.all().some(function (x) { return /Dandadan/.test(x.title); }); }),
+    'Dandadan (one episode tried, season 2 out now) gives no news');
   await page.screenshot({ path: path.join(out, '5-lista-mea.jpg'), type: 'jpeg', quality: 85 });
   await page.evaluate(function () { App.go('newProfile'); });
   await sleep(800);

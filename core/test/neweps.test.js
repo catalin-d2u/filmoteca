@@ -79,11 +79,27 @@ test('seasonSeen: a season seen (or caught up), never a series tried and left', 
   assert.ok(!N.seasonSeen({ y34: W(3) }, SPY, ents(SPYLIB, ['y34']), NOW));
   assert.ok(N.seasonSeen({ y34: W(9), y35: W(8), y36: W(7), y37: W(6) }, SPY, ents(SPYLIB, ['y34', 'y35', 'y36', 'y37']), NOW), 'season 2 finished: season 3 is news');
   assert.ok(!N.seasonSeen({}, FRIEREN, [], NOW));
+  // the finale left during the end credits (no next episode to mark it): still a season seen
+  var a2stop = rec(299, { positionMs: 1320000 });
+  assert.ok(N.seasonSeen({ a1: W(300), a2: a2stop }, FRIEREN, s1, NOW), 'finale stopped in the credits');
+  assert.ok(!N.seasonSeen({ a1: W(300), a2: rec(299, { positionMs: 700000 }) }, FRIEREN, s1, NOW), 'finale stopped in the middle');
+  // watched ones deleted as the season airs: only the last watched one and the new one on the stick
+  var keep = [{ itemId: 'k4', parsed: { season: 1, episodes: [4] } }, { itemId: 'k5', parsed: { season: 1, episodes: [5] } }];
+  var AIR1 = N.parseAired([ep(1, 1, 60), ep(1, 2, 53), ep(1, 3, 46), ep(1, 4, 39), ep(1, 5, 4)]);
+  assert.ok(N.seasonSeen({ k4: W(30) }, AIR1, keep, NOW), 'E04 watched, the older ones deleted, E05 new');
+  assert.ok(!N.seasonSeen({ n1: W(19) }, NEWSHOW, ns.slice(0, 1).concat(ns.slice(1)), NOW), 'still: E01 alone is a taste');
+  // a second profile that tasted a later season while the earlier one sits on the stick unwatched by it
+  var AIR2 = N.parseAired([ep(1, 1, 300), ep(1, 2, 293), ep(2, 1, 20), ep(2, 2, 13), ep(2, 3, 6)]);
+  var two = [[1, 1], [1, 2], [2, 1], [2, 2], [2, 3]].map(function (x) { return { itemId: 'e' + x[0] + x[1], parsed: { season: x[0], episodes: [x[1]] } }; });
+  assert.ok(!N.seasonSeen({ e21: W(19) }, AIR2, two, NOW), 'Ana: one episode of season 2, season 1 left on the stick');
+  assert.ok(N.seasonSeen({ e11: W(200), e12: W(199), e21: W(19) }, AIR2, two, NOW), 'Cătălin: season 1 seen');
+  assert.ok(N.seasonSeen({ e21: W(19) }, AIR2, two.slice(2), NOW), 'season 1 not on the stick (deleted): one episode of season 2 is enough');
 });
 
 test('candidates: played lately, or one season on the stick all watched', function () {
   var c = N.candidates({ b16: W(200), o1: rec(90), f4: rec(2) }, lib, NOW);
   assert.deepStrictEqual(Object.keys(c).sort(), [key('b16'), key('f4')].sort(), 'Breaking Bad finished months ago; Old Show opened only');
+  assert.deepStrictEqual(Object.keys(N.candidates({ o1: W(200) }, lib, NOW)), [], 'one first episode tried long ago is not asked about');
 });
 
 test('build: per profile, newest first, the followers on each episode', function () {
