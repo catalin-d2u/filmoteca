@@ -16,14 +16,16 @@ var FILES = [
   ['Anime/SPY x FAMILY/SPY x FAMILY - S03E09.mkv', 'f1_spy9'],
   ['Anime/Mob Psycho 100/Mob Psycho 100 - S04E01.mkv', 'f1_mob1'],
   ['Anime/Jujutsu Kaisen/Jujutsu Kaisen - S01E16.mkv', 'f1_jjk16'],
+  ['Anime/Dandadan/Dandadan - S01E01.mkv', 'f1_dan1'], ['Anime/Dandadan/Dandadan - S01E02.mkv', 'f1_dan2'],   // tried, left: no news
   ['Filme/The Matrix (1999).mkv', 'f1_mx']
 ].map(function (f, i) { return { itemId: f[1], path: f[0], size: 1e9 + i, mtime: NOW - i * DAY, durationMs: 1440000, dlna: { url: 'http://127.0.0.1:9/' + f[1] + '.mkv', mime: 'video/x-matroska' }, subs: [] }; });
 function eps(season, upTo, lastDaysAgo, step) { var l = []; for (var n = 1; n <= upTo; n++) l.push({ s: season, n: n, at: NOW - (lastDaysAgo + (upTo - n) * step) * DAY + 3600000 * (n % 5), name: 'Episode ' + n }); return l; }
 var AIRED = {
   'anime:frieren': { at: NOW, eps: eps(1, 28, 400, 7).concat(eps(2, 6, 1, 7)) },
   'anime:spy-x-family': { at: NOW, eps: eps(1, 25, 900, 7).concat(eps(2, 12, 400, 7), [{ s: 3, n: 1, at: NOW - 70 * DAY }]).concat(eps(3, 10, 0.1, 7).slice(1)) },
-  'anime:mob-psycho-100': { at: NOW, eps: eps(4, 2, 3, 7) },
-  'anime:jujutsu-kaisen': { at: NOW, eps: eps(1, 24, 700, 7) }
+  'anime:mob-psycho-100': { at: NOW, eps: eps(3, 12, 400, 7).concat(eps(4, 2, 3, 7)) },
+  'anime:jujutsu-kaisen': { at: NOW, eps: eps(1, 24, 700, 7) },
+  'anime:dandadan': { at: NOW, eps: eps(1, 12, 300, 7).concat(eps(2, 2, 2, 7)) }
 };
 var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk: 'Jujutsu Kaisen' };
 
@@ -47,7 +49,7 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
     localStorage.setItem('hh.library', JSON.stringify({ files: a.files, scannedAt: new Date().toISOString() }));
     localStorage.setItem('hh.profiles', JSON.stringify([{ profileId: 'pcat', name: 'Cătălin', avatar: 'cozy-cat', color: '#3e63dd', createdAt: '1' }, { profileId: 'pana', name: 'Ana', avatar: 'cozy-bunny', color: '#d6409f', createdAt: '2' }]));
     function rec(id, w) { return { itemId: id, positionMs: w ? 1440000 : 600000, durationMs: 1440000, watched: !!w, hlc: hlc.tick(), device: 'tv' }; }
-    localStorage.setItem('hh.progress.pcat', JSON.stringify({ f1_fr4: rec('f1_fr4', true), f1_spy9: rec('f1_spy9', true), f1_jjk16: rec('f1_jjk16') }));
+    localStorage.setItem('hh.progress.pcat', JSON.stringify({ f1_fr4: rec('f1_fr4', true), f1_spy9: rec('f1_spy9', true), f1_jjk16: rec('f1_jjk16'), f1_dan1: rec('f1_dan1', true) }));
     localStorage.setItem('hh.progress.pana', JSON.stringify({ f1_fr3: rec('f1_fr3', true), f1_mob1: rec('f1_mob1', true) }));
     localStorage.setItem('hh.aired', JSON.stringify(a.aired));
     var meta = {};

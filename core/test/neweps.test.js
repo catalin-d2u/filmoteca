@@ -1,4 +1,4 @@
-/* "Episoade noi": followed series, the episodes aired after the last one on the stick, arrivals, TVmaze answers. */
+/* "Episoade noi": followed series (at least one season seen), the episodes aired after the last one on the stick, arrivals, TVmaze answers. */
 var test = require('node:test'), assert = require('assert');
 var core = require('../src'), N = core.neweps, S = core.store;
 
@@ -54,26 +54,65 @@ test('newEpisodes: after the last one on the stick, aired in the last 30 days, n
   assert.deepStrictEqual(N.newEpisodes(FRIEREN, lib.titles[key('o1')].entries.map(function (e) { return { parsed: { season: 9, episodes: [40] } }; }), NOW), []);
 });
 
+function W(daysAgo) { return rec(daysAgo, { watched: true }); }
+var SPYLIB = core.library.build([34, 35, 36, 37].map(function (n, i) { return { itemId: 'y' + n, path: 'Anime/SPY x FAMILY/SPY x FAMILY - ' + n + '.mkv', size: 50 + i }; }), {});
+function ents(l, ids) { return ids.map(function (id) { return l.byItem[id]; }); }
+
+test('seasonSeen: a season seen (or caught up), never a series tried and left', function () {
+  var fr = lib.titles[key('f4')].entries;   // Frieren S02E03 + S02E04 on the stick (the earlier ones deleted)
+  assert.ok(N.seasonSeen({ f3: W(20), f4: W(19) }, FRIEREN, fr, NOW), 'caught up with the airing season: E05, E06 are new');
+  assert.ok(N.seasonSeen({ f3: W(20), f4: rec(19) }, FRIEREN, fr, NOW), 'the last one (aired lately) still being watched');
+  assert.ok(!N.seasonSeen({ f4: rec(19) }, FRIEREN, fr, NOW), 'nothing watched to the end');
+  var fr5 = fr.concat([{ itemId: 'f5', parsed: { season: 2, episodes: [5] } }]);
+  assert.ok(N.seasonSeen({ f3: W(20), f4: W(19) }, FRIEREN, fr5, NOW), 'the new E05 just put on the stick, not watched yet');
+  var NEWSHOW = N.parseAired([ep(1, 1, 20), ep(1, 2, 13), ep(1, 3, 6)]), ns = [1, 2, 3].map(function (n) { return { itemId: 'n' + n, parsed: { season: 1, episodes: [n] } }; });
+  assert.ok(!N.seasonSeen({ n1: W(19) }, NEWSHOW, ns, NOW), 'a new series: the first episode tried, two more waiting');
+  assert.ok(N.seasonSeen({ n1: W(19), n2: W(12) }, NEWSHOW, ns, NOW), 'two seen of a new series: followed');
+  var S4 = N.parseAired([ep(3, 1, 400), ep(4, 1, 10), ep(4, 2, 3)]);
+  assert.ok(N.seasonSeen({ m1: W(5) }, S4, [{ itemId: 'm1', parsed: { season: 4, episodes: [1] } }], NOW), 'a later season started (the earlier ones seen, deleted from the stick)');
+  var S1 = core.library.build([1, 2].map(function (n) { return { itemId: 'a' + n, path: 'Anime/Frieren/Season 1/Frieren.S01E0' + n + '.mkv', size: n }; }), {});
+  var s1 = S1.titles[S1.byItem.a1.titleKey].entries;
+  assert.ok(N.seasonSeen({ a1: W(300), a2: W(299) }, FRIEREN, s1, NOW), 'a whole season seen long ago: its next season gives news');
+  assert.ok(!N.seasonSeen({ a1: W(300) }, FRIEREN, s1, NOW), 'only the first episode watched');
+  assert.ok(!N.seasonSeen({ a1: W(300) }, FRIEREN, s1.slice(0, 1), NOW), 'only the first episode was put on the stick (tried and left)');
+  // anime numbered 1–37: 34 = S02E09; S02E10–12 aired a year ago and never came to the stick → behind, not followed
+  assert.ok(!N.seasonSeen({ y34: W(3) }, SPY, ents(SPYLIB, ['y34']), NOW));
+  assert.ok(N.seasonSeen({ y34: W(9), y35: W(8), y36: W(7), y37: W(6) }, SPY, ents(SPYLIB, ['y34', 'y35', 'y36', 'y37']), NOW), 'season 2 finished: season 3 is news');
+  assert.ok(!N.seasonSeen({}, FRIEREN, [], NOW));
+});
+
+test('candidates: played lately, or one season on the stick all watched', function () {
+  var c = N.candidates({ b16: W(200), o1: rec(90), f4: rec(2) }, lib, NOW);
+  assert.deepStrictEqual(Object.keys(c).sort(), [key('b16'), key('f4')].sort(), 'Breaking Bad finished months ago; Old Show opened only');
+});
+
 test('build: per profile, newest first, the followers on each episode', function () {
   var aired = {}; aired[key('f4')] = { eps: FRIEREN }; aired[key('y34')] = { eps: SPY };
-  var r = N.build([{ profileId: 'cat', prog: { f4: rec(1), y34: rec(3) } }, { profileId: 'ana', prog: { f3: rec(20), m1: rec(1) } }, { profileId: 'kid', prog: {} }], lib, aired, NOW);
-  assert.deepStrictEqual(r.byProfile.cat.map(function (x) { return x.title + ' ' + x.label; }), ['SPY x FAMILY S03E02', 'Frieren S02E06', 'SPY x FAMILY S03E01', 'Frieren S02E05']);
-  assert.deepStrictEqual(r.byProfile.ana.map(function (x) { return x.label; }), ['S02E06', 'S02E05']);
+  var r = N.build([{ profileId: 'cat', prog: { f3: W(20), f4: W(19), y34: W(3) } }, { profileId: 'ana', prog: { f4: rec(1), m1: rec(1) } }, { profileId: 'kid', prog: {} }], lib, aired, NOW);
+  assert.deepStrictEqual(r.byProfile.cat.map(function (x) { return x.title + ' ' + x.label; }), ['Frieren S02E06', 'Frieren S02E05'], 'SPY: behind (old episodes missing)');
+  assert.deepStrictEqual(r.byProfile.ana, [], 'Ana only opened an episode');
   assert.deepStrictEqual(r.byProfile.kid, []);
-  assert.strictEqual(r.all.length, 4);
-  assert.deepStrictEqual(r.all.filter(function (x) { return x.label === 'S02E05'; })[0].followers, ['cat', 'ana']);
-  assert.strictEqual(r.byProfile.cat[1].id, key('f4') + '|s2e6');
-  var none = N.build([{ profileId: 'cat', prog: { f4: rec(1) } }], lib, {}, NOW);
+  assert.strictEqual(r.all.length, 2);
+  assert.deepStrictEqual(r.all[0].followers, ['cat']);
+  assert.strictEqual(r.byProfile.cat[0].id, key('f4') + '|s2e6');
+  assert.deepStrictEqual(r.followed, [key('f4')]);
+  assert.deepStrictEqual(r.candidates.sort(), [key('f4'), key('y34')].sort(), 'both asked about: the seasons are checked with the dates');
+  var both = N.build([{ profileId: 'cat', prog: { f3: W(20), f4: W(19) } }, { profileId: 'ana', prog: { f3: W(10), f4: W(9) } }], lib, aired, NOW);
+  assert.deepStrictEqual(both.all.filter(function (x) { return x.label === 'S02E05'; })[0].followers, ['cat', 'ana']);
+  var none = N.build([{ profileId: 'cat', prog: { f3: W(20), f4: W(19) } }], lib, {}, NOW);
   assert.deepStrictEqual(none.byProfile.cat, [], 'no air dates yet');
+  var spy = {}; spy[SPYLIB.byItem.y34.titleKey] = { eps: SPY };
+  var r2 = N.build([{ profileId: 'cat', prog: { y34: W(9), y35: W(8), y36: W(7), y37: W(6) } }], SPYLIB, spy, NOW);
+  assert.deepStrictEqual(r2.byProfile.cat.map(function (x) { return x.label; }), ['S03E02', 'S03E01']);
 });
 
 test('arrivals and history: an episode put on the stick leaves the new list and is remembered 30 days', function () {
   var aired = {}; aired[key('f4')] = { eps: FRIEREN };
-  var before = N.build([{ profileId: 'cat', prog: { f4: rec(1) } }], lib, aired, NOW).byProfile.cat;
+  var before = N.build([{ profileId: 'cat', prog: { f3: W(2), f4: W(1) } }], lib, aired, NOW).byProfile.cat;
   var files2 = FILES.concat([{ itemId: 'f5', path: 'Anime/Frieren/Season 2/Frieren.S02E05.mkv', size: 99 }]), lib2 = core.library.build(files2, {});
   var got = N.arrivals(before, lib2, aired);
   assert.deepStrictEqual(got.map(function (x) { return x.label; }), ['S02E05']);
-  var after = N.build([{ profileId: 'cat', prog: { f4: rec(1) } }], lib2, aired, NOW).byProfile.cat;
+  var after = N.build([{ profileId: 'cat', prog: { f3: W(2), f4: W(1) } }], lib2, aired, NOW).byProfile.cat;   // E05 not watched yet: still followed
   assert.deepStrictEqual(after.map(function (x) { return x.label; }), ['S02E06']);
   var h = N.keepHistory([{ id: 'old', arrivedAt: NOW - 31 * DAY }, { id: 'x', arrivedAt: NOW - DAY }], got.map(function (x) { return { id: x.id, arrivedAt: NOW }; }).concat([{ id: 'x', arrivedAt: NOW }]), NOW);
   assert.deepStrictEqual(h.map(function (x) { return x.id; }), [key('f4') + '|s2e5', 'x']);

@@ -22,7 +22,7 @@
     var lib = Data.lib(), ps = profiles(), sig = ps.map(function (p) { return p.profileId; }).join(',');
     if (memo && memo.lib === lib && memo.sig === sig && memo.airedAt === airedAt && Date.now() - memo.at < 3600000) return memo.r;
     var now = Date.now(), r = N.build(ps.map(function (p) { return { profileId: p.profileId, prog: progOf(p.profileId) }; }), lib, aired, now);
-    var fol = {}; r.followed.forEach(function (k) { fol[k] = true; });
+    var fol = {}; r.candidates.forEach(function (k) { fol[k] = true; });
     ps.forEach(function (p) {
       var pid = p.profileId, before = list('hh.neweps.last.', pid, []), mine = r.byProfile[pid] || [], ids = {};
       mine.forEach(function (x) { ids[x.id] = true; });
@@ -66,7 +66,7 @@
       var lib = Data.lib(), r = current(), now = Date.now(), failures = 0;
       var progChanged = sigOf(r) !== sigBefore;
       // a series that ended (by the details already known) is asked again only once a week
-      var todo = r.followed.filter(function (k) {
+      var todo = r.candidates.filter(function (k) {
         if (!lib.titles[k] || !N.stale(aired[k], now)) return false;
         var m = Meta.get(k), a = aired[k];
         return !(m && m.endYear && !m.running && a && a.eps && !a.failed && now - a.at < 7 * 864e5);
@@ -86,7 +86,7 @@
       return next(0).then(function () {
         if (!todo.length) return progChanged;
         // series no one follows any more are forgotten
-        var keepKeys = {}; r.followed.forEach(function (k) { keepKeys[k] = true; });
+        var keepKeys = {}; r.candidates.forEach(function (k) { keepKeys[k] = true; });
         Object.keys(aired).forEach(function (k) { if (!keepKeys[k]) delete aired[k]; });
         Data.lsSet('hh.aired', aired); airedAt = Date.now();
         return true;

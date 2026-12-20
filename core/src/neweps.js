@@ -1,5 +1,6 @@
 /* "Episoade noi" (TV, 2026-12-19): episodes of the series and anime a profile follows that have aired but are not on the
- * stick yet. A profile follows a series when it played one of its episodes in the last FOLLOW_MS. The air dates come from
+ * stick yet. A profile follows a series when it saw at least one season of it (2026-12-20, the user's rule: a series
+ * started and dropped after an episode or two gives no news); see seasonSeen. The air dates come from
  * TVmaze (free, no key; only the series name and year go out, never what was watched). An episode counts as new when it
  * aired in the last NEW_MS and comes after the last episode that the stick has, so a series with old seasons missing does
  * not flood the list. Pure functions, tested in core/test; the TV's JS service runs fetchAired (Node 12, ES5 only).
@@ -38,26 +39,81 @@
     return out;
   }
 
-  /** Where the last episode on the stick is in the aired list (-1: none of them could be placed). Same matching as the
-   *  artwork (meta.episodeFor): season and number, else the absolute number (anime). A file with two episodes counts its last. */
+  function placesIndex(aired) { var at = {}; aired.forEach(function (ep, i) { at['s' + ep.s + 'e' + ep.n] = i; }); return at; }
+  /** Where one file sits in the aired list: its indexes (a file with two episodes has two; none when it cannot be placed).
+   *  Same matching as the artwork (meta.episodeFor): season and number, else the absolute number (anime). */
+  function places(aired, at, p) {
+    var out = [];
+    if (p.episodes && p.episodes.length) {
+      p.episodes.forEach(function (n) {
+        var k = 's' + (p.season || 1) + 'e' + n;
+        if (at.hasOwnProperty(k)) out.push(at[k]);
+        else if (!p.season && n >= 1 && n <= aired.length) out.push(n - 1);
+      });
+    } else if (p.absolute && p.absolute >= 1) {
+      // "Season 2/Frieren - 03.mkv": the number counts inside that season when TVmaze has it; otherwise it is absolute
+      var ks = 's' + (p.season || 0) + 'e' + p.absolute;
+      if (p.season && at.hasOwnProperty(ks)) out.push(at[ks]);
+      else if (p.absolute <= aired.length) out.push(p.absolute - 1);
+    }
+    return out;
+  }
+  /** Where the last episode on the stick is in the aired list (-1: none of them could be placed). */
   function stickIndex(aired, entries) {
-    var at = {}, best = -1;
-    aired.forEach(function (ep, i) { at['s' + ep.s + 'e' + ep.n] = i; });
-    (entries || []).forEach(function (en) {
-      var p = (en && en.parsed) || {}, eps = p.episodes, i = -1;
-      if (eps && eps.length) {
-        var last = eps[eps.length - 1], k = 's' + (p.season || 1) + 'e' + last;
-        if (at.hasOwnProperty(k)) i = at[k];
-        else if (!p.season && last >= 1 && last <= aired.length) i = last - 1;
-      } else if (p.absolute && p.absolute >= 1) {
-        // "Season 2/Frieren - 03.mkv": the number counts inside that season when TVmaze has it; otherwise it is absolute
-        var ks = 's' + (p.season || 0) + 'e' + p.absolute;
-        if (p.season && at.hasOwnProperty(ks)) i = at[ks];
-        else if (p.absolute <= aired.length) i = p.absolute - 1;
-      }
-      if (i > best) best = i;
-    });
+    var at = placesIndex(aired), best = -1;
+    (entries || []).forEach(function (en) { places(aired, at, (en && en.parsed) || {}).forEach(function (i) { if (i > best) best = i; }); });
     return best;
+  }
+
+  /** Did the profile see at least one season? A season counts when every episode of it on the stick is watched (at least
+   *  two in a series' first season, or all it has if it aired fewer; one aired in the last NEW_MS may still wait to be
+   *  watched), and none of the episodes after the last one there aired more than NEW_MS ago:
+   *  a whole season seen, or one still airing that the profile is caught up with. Episodes deleted from the stick to make
+   *  room do not count against it. A series tried for an episode or two and left gives no news: the rest of its season
+   *  is on the stick unwatched, or aired long ago and was never put there. prog: {itemId: progress record}. */
+  function seasonSeen(prog, aired, entries, now) {
+    now = now || Date.now();
+    var at = placesIndex(aired), old = now - NEW_MS, S = {}, first = Infinity;
+    aired.forEach(function (ep) { if (ep.s < first) first = ep.s; });
+    (entries || []).forEach(function (en) {
+      if (!en) return;
+      var r = prog && prog[en.itemId], w = !!(r && r.watched);
+      places(aired, at, en.parsed || {}).forEach(function (i) {
+        var g = S[aired[i].s] || (S[aired[i].s] = { last: -1, all: true, seen: {}, n: 0 });
+        if (i > g.last) g.last = i;
+        if (w) { if (!g.seen[i]) { g.seen[i] = true; g.n++; } }
+        else if (!(aired[i].at !== null && aired[i].at >= old)) g.all = false;   // a new one just put on the stick may wait
+      });
+    });
+    return Object.keys(S).some(function (k) {
+      var g = S[k], out = 0, gap = false;
+      if (!g.all) return false;
+      aired.forEach(function (ep, j) {
+        if (String(ep.s) !== k || ep.at === null) return;
+        if (ep.at <= now) out++;
+        if (j > g.last && ep.at < old) gap = true;   // aired long ago and never put on the stick
+      });
+      return !gap && g.n >= (+k === first ? Math.min(2, out) : 1);   // later seasons: the earlier ones were seen (maybe deleted)
+    });
+  }
+
+  /** The series worth asking TVmaze about (their seasons are checked with the air dates): played in the last FOLLOW_MS, or
+   *  with every file of one season on the stick watched (finished a while ago, its next season may be out now). */
+  function candidates(prog, lib, now) {
+    var out = followed(prog, lib, now), keys = {};
+    Object.keys(prog || {}).forEach(function (itemId) {
+      var e = lib && lib.byItem && lib.byItem[itemId];
+      if (e && e.kind !== 'movie' && lib.titles[e.titleKey] && !out.hasOwnProperty(e.titleKey)) keys[e.titleKey] = true;
+    });
+    Object.keys(keys).forEach(function (key) {
+      var groups = {};
+      lib.titles[key].entries.forEach(function (en) {
+        var p = en.parsed || {}, s = p.season || (p.absolute ? 1 : 0), r = prog[en.itemId], g = groups[s] || (groups[s] = { all: true, at: 0 });
+        if (!r || !r.watched) g.all = false; else g.at = Math.max(g.at, P.playedAt(r));
+      });
+      Object.keys(groups).forEach(function (s) { var g = groups[s]; if (g.all && !(out[key] >= g.at)) out[key] = g.at; });
+    });
+    return out;
   }
 
   /** The new episodes of one series: aired after the last one on the stick, in the last NEW_MS, not in the future. */
@@ -83,15 +139,19 @@
 
   /**
    * Everything for the screens. profiles: [{profileId, prog}], aired: {titleKey: {eps}}.
-   * Answers {byProfile: {pid: [ep]}, all: [ep with followers]} where ep = {id, key, title, s, n, label, at, name}; newest first.
+   * Answers {byProfile: {pid: [ep]}, all: [ep with followers], followed: [titleKey], candidates: [titleKey to ask TVmaze about]} where ep = {id, key, title, s, n, label, at, name}; newest first.
    */
   function build(profiles, lib, aired, now) {
     now = now || Date.now();
-    var byTitle = {}, byProfile = {}, followers = {};
+    var byTitle = {}, byProfile = {}, followers = {}, cand = {};
     profiles.forEach(function (p) {
-      var f = followed(p.prog, lib, now);
+      var c = candidates(p.prog, lib, now);
       byProfile[p.profileId] = [];
-      Object.keys(f).forEach(function (key) { (followers[key] = followers[key] || []).push(p.profileId); });
+      Object.keys(c).forEach(function (key) {
+        cand[key] = true;
+        var t = lib.titles[key], a = aired && aired[key];
+        if (t && a && a.eps && seasonSeen(p.prog, a.eps, t.entries, now)) (followers[key] = followers[key] || []).push(p.profileId);
+      });
     });
     Object.keys(followers).forEach(function (key) {
       var t = lib.titles[key], a = aired && aired[key];
@@ -110,7 +170,7 @@
     function newest(a, b) { return (b.at - a.at) || (a.id < b.id ? -1 : 1); }
     Object.keys(byProfile).forEach(function (pid) { byProfile[pid].sort(newest); });
     all.sort(newest);
-    return { byProfile: byProfile, all: all, followed: Object.keys(followers) };
+    return { byProfile: byProfile, all: all, followed: Object.keys(followers), candidates: Object.keys(cand) };
   }
 
   /** Episodes that were new before and are on the stick now: they go to the profile's history ("A apărut pe stick"). */
@@ -150,7 +210,7 @@
     });
   }
 
-  var api = { followed: followed, parseAired: parseAired, stickIndex: stickIndex, newEpisodes: newEpisodes, onStick: onStick, stale: stale,
+  var api = { followed: followed, candidates: candidates, seasonSeen: seasonSeen, parseAired: parseAired, stickIndex: stickIndex, newEpisodes: newEpisodes, onStick: onStick, stale: stale,
     build: build, arrivals: arrivals, keepHistory: keepHistory, fetchAired: fetchAired, label: label, idOf: idOf,
     FOLLOW_MS: FOLLOW_MS, NEW_MS: NEW_MS, REFRESH_MS: REFRESH_MS, RETRY_MS: RETRY_MS, HISTORY_MS: HISTORY_MS };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.neweps = api; }
