@@ -370,8 +370,11 @@ final class AppModel: ObservableObject {
     /// spot of a later viewing of the same episode.
     func persistPending(_ key: String, _ list: [(body: Record, createdAt: Int64)], _ observed: String, session: String, offline: Bool = false) {
         var all = defaults.dictionary(forKey: "hh.pending") ?? [:]
-        if let have = waitingSaves()[key], have.body["sessionId"] as? String != session {
-            guard let mine = list.last, mine.createdAt >= have.createdAt else { return }
+        var offline = offline
+        if let have = waitingSaves()[key] {
+            if have.body["sessionId"] as? String ?? "" != session {
+                guard let mine = list.last, mine.createdAt >= have.createdAt else { return }
+            } else if have.offline { offline = true }   // handed over when the viewing ended: stays so, even if its last save fails later
         }
         if let last = list.last, let data = JSON.data(["body": last.body, "createdAt": last.createdAt, "observed": observed, "offline": offline] as [String: Any]) { all[key] = data } else { all[key] = nil }
         defaults.set(all, forKey: "hh.pending"); pendingCount = all.count
