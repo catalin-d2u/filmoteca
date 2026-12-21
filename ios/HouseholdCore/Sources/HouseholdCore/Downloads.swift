@@ -20,7 +20,9 @@ public struct OfflineShare: ShareAdapter {
 /// A save waiting on the phone for the stick (one per profile and item, the newest).
 public struct WaitingSave {
     public var body: Record, createdAt: Int64, observed: String
-    public init(body: Record, createdAt: Int64, observed: String) { self.body = body; self.createdAt = createdAt; self.observed = observed }
+    /// Made without the stick: it wins over anything played earlier, not only over what this phone had read.
+    public var offline: Bool
+    public init(body: Record, createdAt: Int64, observed: String, offline: Bool = true) { self.body = body; self.createdAt = createdAt; self.observed = observed; self.offline = offline }
 }
 
 public enum OfflineProgress {
@@ -31,9 +33,10 @@ public enum OfflineProgress {
         for w in waiting {
             guard let id = w.body["itemId"] as? String, !id.isEmpty else { continue }
             let at = ProgressRules.validMs(w.body["at"]) ?? max(0, w.createdAt)
-            // another device saved something this viewing never saw: the waiting save will lose to it (ProgressSession.flush),
-            // so it is not shown either
-            if let cur = base[id], HLC.compare(cur["hlc"] as? String, w.observed) > 0, HLC.parse(cur["hlc"] as? String ?? "")?.device != device { continue }
+            // another device saved something this viewing never saw, played later: the waiting save will lose to it
+            // (ProgressSession.flush), so it is not shown either
+            if let cur = base[id], HLC.compare(cur["hlc"] as? String, w.observed) > 0, HLC.parse(cur["hlc"] as? String ?? "")?.device != device,
+               !(w.offline && at > ProgressRules.playedAt(cur)) { continue }
             var r = w.body
             r["hlc"] = HLC.format(at, 0, device)
             r["waiting"] = true

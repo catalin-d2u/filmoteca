@@ -67,7 +67,11 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, p in
             if p == .background { wasInBackground = true }
-            else if p == .active && wasInBackground { wasInBackground = false; Task { await model.resumeFromBackground() } }
+            else if p == .active && wasInBackground { 
+                wasInBackground = false
+                // not connected yet: first started away (another Wi-Fi), now maybe home
+                Task { if model.isConnected || !model.isConfigured { await model.resumeFromBackground() } else { await boot() } }
+            }
             else if p == .active && model.isConfigured && !model.isConnected { Task { await boot() } }   // e.g. right after "Allow" for Local Network
         }
     }

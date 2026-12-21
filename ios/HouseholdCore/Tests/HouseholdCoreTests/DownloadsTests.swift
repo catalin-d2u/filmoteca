@@ -45,7 +45,7 @@ final class DownloadsTests: XCTestCase {
         }
         func deliver(_ w: WaitingSave) async throws -> Bool {
             let s = try ProgressSession(store: homeStore, profileId: "abcd1234", itemId: "f1_ep", sessionId: w.body["sessionId"] as? String, now: { clock.t })
-            s.restoreQueue([(w.body, w.createdAt)], observed: w.observed)
+            s.restoreQueue([(w.body, w.createdAt)], observed: w.observed, byPlayTime: true)
             return try await s.flush()
         }
         let first = try await road(nil, to: 900_000)
@@ -69,6 +69,31 @@ final class DownloadsTests: XCTestCase {
         got = try await homeStore.get(col, "f1_ep")
         XCTAssertEqual(got?["watched"] as? Bool, true)
         XCTAssertEqual(OfflineProgress.overlay(["f1_ep": got!], waiting: [third], device: "ios")["f1_ep"]?["watched"] as? Bool, true)
+    }
+    /// The TV played a bit of it after the phone last read the stick, but before the trip: the trip was later, so it counts.
+    func testRoadViewingWinsOverAnEarlierTvRecordThePhoneNeverSaw() async throws {
+        let share = MemShare(), clock = ClockBox(1_795_400_000_000), col = "progress/abcd1234"
+        let tv = RecordStore(adapter: MemView(share), hlc: HLC(device: "tv", now: { clock.t }))
+        let a = try ProgressSession(store: tv, profileId: "abcd1234", itemId: "f1_ep", durationMs: 1_500_000, now: { clock.t })
+        _ = try await a.start(); clock.t += 600_000; _ = try await a.stop(600_000)
+        clock.t += 40_000_000
+        let off = RecordStore(adapter: OfflineShare(), hlc: HLC(device: "ios", now: { clock.t }))
+        let s = try ProgressSession(store: off, profileId: "abcd1234", itemId: "f1_ep", durationMs: 1_500_000, now: { clock.t })
+        var kept: WaitingSave?
+        s.persistQueue = { list, obs in kept = list.last.map { WaitingSave(body: $0.body, createdAt: $0.createdAt, observed: obs) } }
+        s.startOffline(observed: "")
+        _ = try? await s.complete()
+        let w = try XCTUnwrap(kept)
+        clock.t += 3_600_000
+        let home = RecordStore(adapter: MemView(share), hlc: HLC(device: "ios", now: { clock.t }))
+        let stick = try await home.get(col, "f1_ep")
+        XCTAssertEqual(OfflineProgress.overlay(["f1_ep": stick!], waiting: [w], device: "ios")["f1_ep"]?["watched"] as? Bool, true)
+        let d = try ProgressSession(store: home, profileId: "abcd1234", itemId: "f1_ep", sessionId: w.body["sessionId"] as? String, now: { clock.t })
+        d.restoreQueue([(w.body, w.createdAt)], observed: w.observed, byPlayTime: true)
+        let ok = try await d.flush()
+        XCTAssertTrue(ok)
+        let got = try await home.get(col, "f1_ep")
+        XCTAssertEqual(got?["watched"] as? Bool, true)
     }
 
     // MARK: the media server

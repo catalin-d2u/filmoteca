@@ -376,8 +376,22 @@ final class SelfTest: ObservableObject {
         Task { await p.open(e, model: f.m, meta: nil, fromStart: false) }
         guard await waitFor(9, { p.timeMs >= 300 }) else { return "waited for the stick (time \(p.timeMs) ms after \(Int(Date().timeIntervalSince(t0))) s)" }
         guard p.offline else { return "the viewing still counts on the stick" }
+        guard await waitFor(15, { p.timeMs >= 8_000 }) else { return "did not play on (time \(p.timeMs) ms)" }
         p.leave()
         guard await waitFor(5, { self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot was not kept on the device" }
+        // opened again at once, while the stick is still being asked; then at home, before anything was delivered
+        for home in [false, true] {
+            if home { f.share.delayMs = 0 }
+            let q = await newPlayer()
+            Task { await q.open(e, model: f.m, meta: nil, fromStart: false) }
+            guard await waitFor(12, { q.timeMs > 0 }) else { return "did not open again (home: \(home))" }
+            guard q.timeMs >= 6_000 else { return "started again at \(q.timeMs) ms instead of about 8 s (home: \(home))" }
+            if home && q.offline { return "at home, but the viewing does not count on the stick" }
+            q.leave()
+            await sleep(home ? 1500 : 500)
+        }
+        guard await waitFor(10, { !self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot still waits at home" }
+        guard let r = await record(f.m, e), ProgressRules.int64(r["positionMs"]) >= 6_000 else { return "the stick has \(String(describing: await record(f.m, e)))" }
         return nil
     }
     func downloadDeletesItself() async -> String? {

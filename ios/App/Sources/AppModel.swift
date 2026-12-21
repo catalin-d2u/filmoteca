@@ -98,7 +98,8 @@ final class AppModel: ObservableObject {
         JSCore.shared.attach(store: store)   // Pentru tine, Lista mea, Descoperă: the same records as the TV
         if dlnaLocation.isEmpty, let cfg = try? await store?.get("config", "dlna"), let loc = cfg["location"] as? String { dlnaLocation = loc }
         await flushLeftovers()
-        DownloadCenter.shared.pump(self)   // downloads that waited for the stick
+        if profile != nil { Task { await refreshProgress() } }   // picked before the stick answered
+        DownloadCenter.shared.pump(self, fresh: true)   // downloads that waited for the stick
     }
     #if DEBUG
     /// Self-test only: works on a share in memory instead of the stick.
@@ -108,7 +109,7 @@ final class AppModel: ObservableObject {
     func resumeFromBackground() async {
         adapter?.reset()
         await refreshProgress()
-        DownloadCenter.shared.pump(self)
+        DownloadCenter.shared.pump(self, fresh: true)
     }
     /// Connects if needed, retrying a few times: on first launch iOS asks for Local Network access,
     /// and the attempt made while that question is on screen fails.
@@ -259,9 +260,9 @@ final class AppModel: ObservableObject {
         if progressOf != pid {   // another profile: what this phone kept of it, until the stick answers (or on the road)
             progressOf = pid
             stickProgress = Self.keptProgress(pid)
-            layOver(pid)
         }
-        guard !Reach.shared.away, let s = store else { layOver(pid); return }
+        layOver(pid)   // before the stick is asked: a spot from the road shows at once, however long it takes to answer
+        guard !Reach.shared.away, let s = store else { return }
         if !waitingSaves(offlineOnly: true).isEmpty { await flushLeftovers(offlineOnly: true) }   // watched on the road: to the stick first
         // records that did not change since the last refresh are not read again (thousands of files on a big library)
         let all = try? await s.getAll(col, known: stickProgress)
@@ -276,6 +277,11 @@ final class AppModel: ObservableObject {
     }
     private func layOver(_ pid: String) {
         progress = OfflineProgress.overlay(stickProgress, waiting: waitingSaves().filter { $0.key.hasPrefix(pid + "|") }.map { $0.value }, device: deviceId)
+    }
+    /// The record to resume from without the stick: the spot waiting on this phone, else what was last read.
+    func offlineRecord(_ itemId: String) -> Record? {
+        if let pid = profile?["profileId"] as? String, progressOf == pid { layOver(pid) }
+        return progress[itemId]
     }
     /// What each profile watched, kept on this device for the road (not in the cache folder, which iOS may empty).
     private static func keptURL(_ pid: String) -> URL {
@@ -371,34 +377,32 @@ final class AppModel: ObservableObject {
         for (key, v) in defaults.dictionary(forKey: "hh.pending") ?? [:] {
             guard let d = v as? Data, let o = try? JSONSerialization.jsonObject(with: d) as? Record, let body = o["body"] as? Record else { continue }
             if offlineOnly && (o["offline"] as? Bool) != true { continue }
-            out[key] = WaitingSave(body: body, createdAt: ProgressRules.int64(o["createdAt"]), observed: o["observed"] as? String ?? "")
+            out[key] = WaitingSave(body: body, createdAt: ProgressRules.int64(o["createdAt"]), observed: o["observed"] as? String ?? "", offline: (o["offline"] as? Bool) == true)
         }
         return out
     }
     func flushLeftovers(offlineOnly: Bool = false) async {
-        guard let s = store else { return }
-        for (key, w) in waitingSaves(offlineOnly: offlineOnly) {
-            guard let pid = w.body["profileId"] as? String, let item = w.body["itemId"] as? String,
-                  let sess = try? ProgressSession(store: s, profileId: pid, itemId: item, sessionId: w.body["sessionId"] as? String) else { continue }
-            sess.restoreQueue([(w.body, w.createdAt)], observed: w.observed)
-            // delivered, or refused because another device went further: either way done, unless this phone saved a newer
-            // spot meanwhile (still watching), which stays
-            guard (try? await sess.flush()) != nil, sess.pending.isEmpty else { continue }
-            if let now = waitingSaves()[key], now.createdAt == w.createdAt, now.body["sessionId"] as? String == w.body["sessionId"] as? String { persistPending(key, [], "") }
+        guard store != nil else { return }
+        var failed = 0
+        for key in waitingSaves(offlineOnly: offlineOnly).keys {
+            do { try await deliver(key) } catch { failed += 1; if failed >= 2 { return } }   // the stick does not answer: later
         }
     }
-}
-
-/// JSONSerialization stops the app (an Objective-C exception that `try?` does not catch) on a value JSON can't hold,
-/// such as an infinite number in a damaged record; this checks first.
-enum JSON {
-    static func data(_ o: Any) -> Data? { JSONSerialization.isValidJSONObject(o) ? try? JSONSerialization.data(withJSONObject: o) : nil }
-}
-
-extension AppModel {
-    /// "Continuă vizionarea": one card per series, the episode played last, or after a finished one the next one not
-    /// watched yet (core/src/progress.js continueWatching with groupOf + nextOf, as on the TV).
-    nonisolated static func continueRow(_ progress: [String: Record], _ lib: Library, limit: Int = 30) -> [Record] {
-        ProgressSession.continueWatching(progress, limit: limit, groupOf: { lib.byItem[$0]?.titleKey }, nextOf: { lib.nextEpisode(after: $0)?.id })
+    /// Brings the save waiting for "profile|item" to the stick. Throws when the stick does not answer; nothing waiting is fine.
+    func deliver(_ key: String) async throws {
+        guard let s = store, let w = waitingSaves()[key], let pid = w.body["profileId"] as? String, let item = w.body["itemId"] as? String else { return }
+        let sess = try ProgressSession(store: s, profileId: pid, itemId: item, sessionId: w.body["sessionId"] as? String)
+        sess.restoreQueue([(w.body, w.createdAt)], observed: w.observed, byPlayTime: w.offline)
+        let written = try await sess.flush()
+        guard sess.pending.isEmpty else { return }
+        // what the stick has now, known here before the next refresh (without "key", so that one reads it again)
+        if progressOf == pid {
+            var r = sess.superseded ?? w.body
+            r["key"] = nil; if written { r["hlc"] = sess.observed }
+            stickProgress[item] = r
+        }
+        // delivered, or refused because another device went further: either way done, unless this phone saved a newer spot
+        // meanwhile (still watching), which stays
+        if let now = waitingSaves()[key], now.createdAt == w.createdAt, now.body["sessionId"] as? String == w.body["sessionId"] as? String { persistPending(key, [], "") }
     }
 }

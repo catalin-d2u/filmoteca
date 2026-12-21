@@ -37,7 +37,7 @@ struct DownloadMark: View {
         Group {
             if let i = center.item(entry.id) { DownloadStateMenu(item: i) } else {
                 Button {
-                    if DownloadPlan.fits(entry.file.size, free: DownloadFiles.freeBytes()) { center.add([entry], autoDelete: DownloadSheet.savedAutoDelete, model: model, meta: meta) } else { full = true }
+                    if DownloadPlan.fits(entry.file.size, free: center.room(DownloadFiles.freeBytes())) { center.add([entry], autoDelete: DownloadSheet.savedAutoDelete, model: model, meta: meta) } else { full = true }
                 } label: {
                     Image(systemName: "arrow.down.to.line").font(.system(size: 20, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -139,7 +139,7 @@ struct DownloadSheet: View {
     var options: [Option] {
         if title.kind == "movie" { return [Option(name: L("Filmul", "The film"), detail: formatBytes(first.file.size), entries: [first])] }
         func take(_ n: Int?, season: Bool = false) -> [Entry] {
-            DownloadPlan.next(title.entries, from: first, count: n, sameSeason: season) { center.item($0.id) != nil || (model.progress[$0.id]?["watched"] as? Bool) == true }
+            DownloadPlan.next(title.entries, from: first, count: n, sameSeason: season) { center.item($0.id).map { $0.state != .failed } ?? false || (model.progress[$0.id]?["watched"] as? Bool) == true }
         }
         func span(_ l: [Entry]) -> String { l.count == 1 ? Library.episodeLabel(l[0]) : Library.episodeLabel(l[0]) + " – " + Library.episodeLabel(l[l.count - 1]) }
         var out = [Option]()
@@ -165,7 +165,7 @@ struct DownloadSheet: View {
                     .font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 6)
                 if all.isEmpty { Text(L("Episoadele nevăzute sunt deja descărcate sau se descarcă.", "The episodes not seen yet are already downloaded or on their way.")).font(.callout).padding(.vertical, 12) }
                 ForEach(Array(all.enumerated()), id: \.offset) { n, o in
-                    let on = o.entries == now?.entries, fits = DownloadPlan.fits(o.bytes, free: free)
+                    let on = o.entries == now?.entries, fits = DownloadPlan.fits(o.bytes, free: center.room(free))
                     Button { picked = n } label: {
                         HStack {
                             Text(o.name).font(.body.weight(.semibold))
@@ -184,7 +184,7 @@ struct DownloadSheet: View {
                 if let o = now {
                     Toggle(title.kind == "movie" ? L("Șterge-l singur după ce îl văd", "Delete it by itself once I watched it") : L("Șterge-le singure după ce le văd", "Delete them by themselves once I watched them"), isOn: $autoDelete)
                         .font(.subheadline.weight(.semibold)).tint(Theme.seen).padding(.vertical, 6)
-                    let fits = DownloadPlan.fits(o.bytes, free: free)
+                    let fits = DownloadPlan.fits(o.bytes, free: center.room(free))
                     HStack {
                         Text(L("Cu tot cu subtitrări", "Subtitles included"))
                         Spacer()

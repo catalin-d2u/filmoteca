@@ -83,6 +83,9 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var titleMeta: TitleMeta?
     private var chapters: [Skips.Chapter] = [], chapterTries = 0, lastChapterTry = Date.distantPast
     private(set) var completed = false
+    /// Really seen to the end (the credits, or the last seconds): only then a downloaded file may delete itself.
+    private var finished: Bool { creditsReached || (lengthMs > 0 && sampled && ProgressRules.isWatched(timeMs, lengthMs)) }
+    private var creditsReached = false
     private var delayKey: String { "hh.subDelay." + (entry?.titleKey ?? "") }
     /// The episode now in the player; the screen follows it when the next episode starts.
     @Published private(set) var current: Entry?
@@ -171,7 +174,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         model = m; entry = e; current = e; closing = false; sampled = false; ended = false; startWall = Date()
         starting = true; lastAdvance = Date(); lastSeenTime = -1; watchBusy()
         audioTracks = []; subtitleTracks = []; timeMs = 0; lengthMs = 0; userPickedSub = false
-        titleMeta = meta; chapters = []; chapterTries = 0; completed = false; skipped = []
+        titleMeta = meta; chapters = []; chapterTries = 0; completed = false; creditsReached = false; skipped = []
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
@@ -182,22 +185,24 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             syncText = m.away ? L("Filmele de pe stick pornesc doar acasă, pe Wi-Fi", "The stick's videos play only at home, on Wi-Fi") : L("Neconectat", "Not connected"); return
         }
         fromDevice = local != nil
-        if local != nil { DownloadCenter.shared.started(e.id) }
+        DownloadCenter.shared.started(e.id, fromStick: local == nil)
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         subPref = localPref("hh.subPref.\(pid).\(e.titleKey)")
         // A downloaded episode never waits long for the stick: on another Wi-Fi (a hotel) the router is not there, and only
         // the time limit tells. Then the viewing is kept on this device and reaches the stick at home.
         var store = stick
         var s: ProgressSession?, resume: Int64 = 0
+        let key = pid + "|" + e.id
         if let st = stick {
             let live = try? ProgressSession(store: st, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
             if local != nil {
-                if let r = await Self.within(3, { try await live?.start().resumeMs ?? 0 }) { s = live; resume = r } else { store = nil }
+                // a spot from the road still waiting goes to the stick first, or it would start from the older one there
+                if let r = await Self.within(3, { try await m.deliver(key); return try await live?.start().resumeMs ?? 0 }) { s = live; resume = r } else { store = nil }
             }
             if let st = store, let c = try? Subtitles.prefCollection(pid) {
-                let key = Subtitles.prefKey(e.titleKey)
-                if local != nil { if let got = await Self.within(2, { try await st.get(c, key) }), let r = got { subPref = Self.newerPref(subPref, r) } }
-                else if let r = try? await st.get(c, key) { subPref = Self.newerPref(subPref, r) }
+                let pk = Subtitles.prefKey(e.titleKey)
+                if local != nil { if let got = await Self.within(2, { try await st.get(c, pk) }), let r = got { subPref = Self.newerPref(subPref, r) } }
+                else if let r = try? await st.get(c, pk) { subPref = Self.newerPref(subPref, r) }
             }
             if local == nil { s = live }
         }
@@ -206,14 +211,17 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if offline {
             s = try? ProgressSession(store: m.offlineStore, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
             s?.startOffline(observed: m.observedVersion(e.id))
-            resume = ProgressRules.resumePoint(m.progress[e.id])
+            resume = ProgressRules.resumePoint(m.offlineRecord(e.id))
+        } else if local == nil {
+            try? await m.deliver(key)
+            guard gen == generation, !closing else { return }
         }
         session = s
-        let key = pid + "|" + e.id, off = offline
+        let off = offline
         s?.persistQueue = { [weak m] l, obs in Task { @MainActor in m?.persistPending(key, l, obs, offline: off) } }
         s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = off ? L("Se ține minte pe acest dispozitiv", "Remembered on this device") : st.superseded ? L("Progres mai nou de pe alt dispozitiv păstrat", "Kept newer progress from another device") : st.error != nil ? L("Se așteaptă sincronizarea…", "Waiting to sync…") : st.waitingToSync ? L("Se salvează…", "Saving…") : "✓ Salvat" } }
         if local == nil {
-            do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = L("Folderul partajat nu răspunde – se continuă local", "The shared folder is not answering – carrying on locally"); resume = ProgressRules.resumePoint(m.progress[e.id]) }
+            do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = L("Folderul partajat nu răspunde – se continuă local", "The shared folder is not answering – carrying on locally"); resume = ProgressRules.resumePoint(m.offlineRecord(e.id)) }
             guard gen == generation, !closing else { return }
         }
         if fromStart { resume = 0; if (m.progress[e.id].map { ProgressRules.int64($0["positionMs"]) } ?? 0) > 0 { _ = try? await s?.startOver() } }
@@ -572,9 +580,10 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// The countdown (or "Redă acum") moves on from the end credits: this episode counts as watched.
     func markCompleted() async {
         guard !completed else { return }
-        completed = true
+        completed = true; creditsReached = true
         statsDone()
-        _ = try? await session?.complete()
+        let s = session
+        if fromDevice { _ = await Self.within(2, { try await s?.complete() }) } else { _ = try? await s?.complete() }
     }
 
     func background() { inBackground = true; if player.isPlaying { wantsPlay = false; player.pause() }; sendStats(flush: true); Task { try? await session?.background(Int64(player.time.intValue)) } }
@@ -596,7 +605,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let pos = Int64(player.time.intValue)
         // stopped in the last seconds (the file counts as watched): one more episode or film in the statistics too
         if sampled, !completed, !ended, ProgressRules.isWatched(pos, lengthMs) { statsDone() } else { sendStats(flush: true) }
-        if fromDevice, let id = entry?.id, completed || ended || (sampled && ProgressRules.isWatched(pos, lengthMs)) { DownloadCenter.shared.watched(id) }
+        if fromDevice, let id = entry?.id, finished { DownloadCenter.shared.watched(id) }
         closing = true; generation &+= 1; busy = false; starting = false
         sizeTask?.cancel(); resumeToken &+= 1
         player.stop()
@@ -612,6 +621,13 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     func close() async {
         guard let c = shutDown() else { return }
+        if fromDevice {   // nothing of a downloaded episode waits for a stick that may not be there
+            if c.save { _ = await Self.within(2, { try await c.session?.stop(c.pos) }) }
+            Self.handOver(c.session, model)
+            let m = model
+            Task { await m?.refreshProgress() }
+            return
+        }
         if c.save { _ = try? await c.session?.stop(c.pos) }
         Self.handOver(c.session, model)
         await model?.refreshProgress()
