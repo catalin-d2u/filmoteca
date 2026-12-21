@@ -89,6 +89,11 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     step('profiles: two profiles created and stored on the share, each with its own drawn face and colour', pa.length >= 2 && A && B && A.avatar === 'glasses' && B.avatar !== A.avatar && B.color !== A.color && faces === pa.length,
       pa.map(function (p) { return p.name + ' ' + p.avatar + ' ' + p.color; }).join(', ') + '; ' + faces + ' faces drawn');
     await page.screenshot({ path: path.join(shots, '02-profiles.png') });
+    // "Cine se uită?" (2026-12-21): a greeting by the hour above the title and the clock in the corner
+    var who = await page.evaluate(function () { var g = document.getElementById('who-greet'), c = document.getElementById('who-clock'), k = HH.cozy.greeting(new Date());
+      return { greet: g && g.textContent, want: T['greet_' + k], ico: !!(g && g.querySelector('svg')), clock: c && c.textContent, top: c && c.getBoundingClientRect().top, right: c && c.getBoundingClientRect().right }; });
+    step('profiles: the greeting for this hour above "Cine se uită?" and the clock in the corner',
+      who.greet === who.want && who.ico && /^\d\d:\d\d$/.test(who.clock) && who.top < 120 && who.right > 1700, JSON.stringify(who));
     // remote control: arrow to "Ana" and press OK
     await page.keyboard.press('Home');
     await page.evaluate(function () { Nav.first(); });
@@ -450,6 +455,19 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var pdGone = await page.evaluate(function () { return !document.querySelector('#pausescr .desc') && !document.getElementById('pausescr').classList.contains('withd'); });
     step('pause screen: the episode description shows under the name (as text, at most 3 lines) when known, and no empty line when not',
       !ps.desc && pd && pd.text === D && pd.tags === 0 && pd.lines <= 3 && pd.lines >= 2 && pd.withd && pdGone, JSON.stringify({ before: ps.desc, pd: pd, gone: pdGone }));
+    // the cozy part (2026-12-21): the clock, a message that changes each time (generic only, some with the profile's name) and
+    // when the episode would end; the block stays on the screen, above the bottom edge, even with a description
+    var cz = [];
+    for (var ci = 0; ci < 4; ci++) {
+      if (ci) { await page.keyboard.press('ArrowUp'); await page.evaluate(function () { Player.onKey({ keyCode: 27 }); }); await page.waitForSelector('#pausescr.on', { timeout: 5000 }); }
+      cz.push(await page.evaluate(function () { var b = document.getElementById('pausescr'), m = b.querySelector('.cmsg span'), q = b.querySelector('.q');
+        return { clk: (b.querySelector('.cclk') || {}).textContent, msg: m && m.textContent, mug: !!b.querySelector('.cmsg svg'), end: (b.querySelector('.cend') || {}).textContent, bottom: q.getBoundingClientRect().bottom,
+          known: T.pauseMsgs.some(function (x) { return Data.lsGet('hh.profiles', []).some(function (p) { return x[0].split('{name}').join(p.name) === (m && m.textContent); }); }) }; }));
+    }
+    await page.screenshot({ path: path.join(shots, '12b3-pause-screen-cozy.png') });
+    step('pause screen: clock, a message that changes every time (from the generic list, the name put in) and the time the episode would end',
+      cz.every(function (x) { return /^\d\d:\d\d$/.test(x.clk) && x.msg && x.known && x.mug && /\d\d:\d\d$/.test(x.end || '') && x.bottom < 1040 && x.msg.indexOf('{name}') < 0; }) &&
+      cz.every(function (x, i) { return !i || x.msg !== cz[i - 1].msg; }), JSON.stringify(cz));
     // in motion (OLED): the title's pictures take turns, the text moves to another spot, and later (5 min on the TV) only a dim clock block
     // is left, moving; any key stops it all and the pictures are dropped once it has faded out
     await page.keyboard.press('ArrowUp');

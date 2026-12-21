@@ -572,7 +572,7 @@
     busyTimer = setTimeout(function () { if (state === st && !st.closing && !(v && v.paused && st.firstFrame && !v.seeking)) el.classList.add('on'); }, 500);
   }
   // ---------- pause screen: paused for 10 s with no bar → "Te uiți la", the title and the episode (any key goes back) ----------
-  var pauseTimer = null;
+  var pauseTimer = null, lastPauseMsg = null;
   function armPauseScreen() { clearTimeout(pauseTimer); var st = state; pauseTimer = setTimeout(function () { if (state === st) showPauseScreen(); }, window.__hhPauseScreenMs || 10000); }
   function showPauseScreen() {
     if (!v || !v.paused || v.ended || !session || !state.firstFrame || state.closing || state.nextPending || state.loading || state.upnext || state.userSeekTarget !== null ||
@@ -586,13 +586,20 @@
     var md = entry.kind !== 'movie' ? Meta.episode(entry) : Meta.get(entry.titleKey), desc = md && md.overview ? String(md.overview) : '';
     var left = d ? T.pauseLeft.replace('{n}', Math.max(1, Math.round((d - t) / 60))) : '', bar = d ? '<div class="bar"><i style="transform:scaleX(' + Math.min(1, t / d) + ')"></i></div>' : '';
     var arts = pauseArt(), title = esc($('osd-title').textContent), hint = '<span class="ic">' + Icon.x('pause') + '</span>';
+    // the cozy part (2026-12-21, mockup 7): the clock, a message that changes (some with the profile's name) and when the
+    // episode would end if it went on now
+    var now = new Date(), msg = HH.cozy.pausePick(T.pauseMsgs, now, profile && profile.name, lastPauseMsg);
+    if (msg) lastPauseMsg = msg.raw;
+    var ends = d ? T.pauseEndsAt.replace('{t}', HH.cozy.hhmm(new Date(now.getTime() + Math.max(0, d - t) * 1000))) : '';
+    var cozy = '<div class="cozy"><div class="cclk">' + HH.cozy.hhmm(now) + '</div>' + (msg ? '<div class="cmsg">' + Icon.x('mug') + '<span>' + esc(msg.text) + '</span></div>' : '') +
+      (ends ? '<div class="cend">' + esc(ends) + '</div>' : '') + '</div>';
     stopPauseMotion();
     box.classList.toggle('withd', !!desc); box.classList.toggle('withbg', arts.length > 0); box.classList.remove('amb');
     // B: pictures of the title in turn (slow zoom/pan) with the text drifting; C (after 5 min): the pictures darkened, a clock block that wanders
     box.innerHTML = (arts.length ? '<div class="pbg">' + arts.map(function (u, i) { return '<div class="pslide" data-i="' + i + '">' + Meta.img(u, 'pimg') + '</div>'; }).join('') + '</div>' : '') +
       '<div class="pshade"></div><div class="pdark"></div>' +
       '<div class="pmv pmq"><div class="pdr"><div class="q"><div class="k">' + T.watchingNow + '</div><h1>' + title + '</h1>' + (sub ? '<div class="epl">' + ep + '</div>' : '') +
-      (desc ? '<div class="desc">' + esc(desc) + '</div>' : '') + (d ? '<div class="pos">' + left + bar + '</div>' : '') + '</div></div></div>' +
+      (desc ? '<div class="desc">' + esc(desc) + '</div>' : '') + (d ? '<div class="pos">' + left + bar + '</div>' : '') + cozy + '</div></div></div>' +
       '<div class="pmv pmz"><div class="pdr r"><div class="pz">' + hint + '<div><div class="l">' + T.pausedLbl + '</div><div class="s">' + T.pauseAnyKey + '</div></div></div></div></div>' +
       '<div class="pmv psv"><div class="pdr"><div class="svi"><div class="clk"></div><div class="t">' + title + '</div><div class="e">' + ep + (left ? ' · ' + esc(left) : '') + '</div>' + bar +
       '<div class="p">' + hint + T.pausedLbl + ' · ' + T.pauseAnyKey + '</div></div></div></div>';
@@ -613,7 +620,7 @@
   // the pictures change every 8 s, and after 5 minutes only a dim clock block is left, moving every 45 s
   var QSPOTS = [[0, 0], [0, 90], [160, 60], [160, -110], [60, -60]], ZSPOTS = [[0, 0], [-40, -30], [-60, 10], [0, -50], [-20, -20]];   // paired so the two never meet
   var SVSPOTS = [[160, 560], [1060, 160], [180, 160], [1000, 600], [560, 380]];
-  var pm = { slide: null, spot: null, amb: null, clock: null, fade: null, idx: 0, n: 0, k: 0 };
+  var pm = { slide: null, spot: null, amb: null, clock: null, fade: null, cozy: null, idx: 0, n: 0, k: 0 };
   function startPauseMotion(box) {
     var slides = box.querySelectorAll('.pslide'), slideMs = window.__hhPauseSlideMs || 8000;
     pm.idx = 0; pm.n = slides.length; pm.k = 0;
@@ -624,6 +631,7 @@
       setTimeout(function () { if (!prev.classList.contains('on')) prev.className = 'pslide'; }, 2000);   // its zoom stops once it has faded out
     }, slideMs);
     pm.spot = setInterval(function () { moveSpot(box, false); }, window.__hhPauseSpotMs || 60000);
+    pm.cozy = setInterval(function () { var c = box.querySelector('.cclk'); if (c) c.textContent = HH.cozy.hhmm(new Date()); }, 15000);
     pm.amb = setTimeout(function () {
       box.classList.add('amb'); clearInterval(pm.spot); clearTimeout(pm.fade); pm.k = 0;
       [box.querySelector('.pmq'), box.querySelector('.pmz')].forEach(function (el) { if (el) el.classList.remove('out'); }); placeSaver(box); tickClock(box);
@@ -645,7 +653,7 @@
   }
   function placeSaver(box) { var el = box.querySelector('.psv'), p = SVSPOTS[pm.k % SVSPOTS.length]; if (el) el.style.transform = 'translate3d(' + p[0] + 'px,' + p[1] + 'px,0)'; }
   function tickClock(box) { var c = box.querySelector('.psv .clk'), n = new Date(); if (c) c.textContent = (n.getHours() < 10 ? '0' : '') + n.getHours() + ':' + (n.getMinutes() < 10 ? '0' : '') + n.getMinutes(); }
-  function stopPauseMotion() { clearInterval(pm.slide); clearInterval(pm.spot); clearTimeout(pm.amb); clearInterval(pm.clock); clearTimeout(pm.fade); pm.slide = pm.spot = pm.amb = pm.clock = pm.fade = null; }
+  function stopPauseMotion() { clearInterval(pm.slide); clearInterval(pm.spot); clearTimeout(pm.amb); clearInterval(pm.clock); clearTimeout(pm.fade); clearInterval(pm.cozy); pm.slide = pm.spot = pm.amb = pm.clock = pm.fade = pm.cozy = null; }
   var pauseClear = null;
   function hidePauseScreen() {
     clearTimeout(pauseTimer); stopPauseMotion();
