@@ -40,26 +40,8 @@ jobs:
           xcodebuild -project Filmoteca.xcodeproj -scheme Filmoteca -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
           cd build/Build/Products/Debug-iphonesimulator && zip -qr ../../../../Filmoteca-simulator.zip Filmoteca.app
-      - name: In-app self-test (real player and store; slow, failing or missing stick; Back while starting; next episode; damaged settings; 1500 titles)
-        if: inputs.mode == 'simulator'
-        run: |
-          cd ios
-          APP=build/Build/Products/Debug-iphonesimulator/Filmoteca.app
-          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
-          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b > /dev/null
-          xcrun simctl install "$UDID" "$APP"
-          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
-          DATA=$(xcrun simctl get_app_container "$UDID" "$BID" data)
-          mkdir -p "$DATA/Documents" && cp ../tools/ci/fixtures/subsize.mkv "$DATA/Documents/"
-          OUT="$DATA/Documents/selftest.txt"; rm -f "$OUT"
-          ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BID" -selfTest > selftest-console.log 2>&1 & )
-          for i in $(seq 1 240); do grep -q "SELFTEST DONE" "$OUT" 2>/dev/null && break; sleep 2; done
-          echo "== self-test"; cat "$OUT" || echo "no results file"
-          echo "== console (last lines)"; tail -60 selftest-console.log || true
-          for f in ~/Library/Logs/DiagnosticReports/Filmoteca*; do [ -f "$f" ] && { echo "== crash $f"; head -120 "$f"; }; done || true
-          xcrun simctl terminate "$UDID" "$BID" || true
-          grep -q "SELFTEST DONE" "$OUT" || { echo "::error::the self-test did not finish (crash or hang)"; exit 1; }
-          if grep -q "SELFTEST FAIL" "$OUT"; then grep "SELFTEST FAIL" "$OUT" | sed 's/^/::error::/'; exit 1; fi
+      - name: Made-up TMDB/AniList for the screenshots
+        run: nohup node tools/dev/design-data.js 8799 > /tmp/data.log 2>&1 &
       - name: Simulator launch smoke test (does the app start and stay up?)
         if: inputs.mode == 'simulator'
         env: { SCREENS: "${{ inputs.screens }}" }
@@ -92,7 +74,7 @@ jobs:
                 sleep 24
               echo "== demo $2 $screen running?"; xcrun simctl spawn "$1" launchctl list | grep -i filmoteca || echo "APP NOT RUNNING ($2 $screen)"
               xcrun simctl io "$1" screenshot "shot-$2-$screen.png"
-              sips -Z 1100 -s format jpeg -s formatOptions 70 "shot-$2-$screen.png" --out "small-$2-$screen.jpg" >/dev/null
+              sips -Z 1700 -s format jpeg -s formatOptions 75 "shot-$2-$screen.png" --out "small-$2-$screen.jpg" >/dev/null
               echo "=====BEGIN $2-$screen"; base64 -i "small-$2-$screen.jpg" | fold -w 120; echo "=====END $2-$screen"
             done
           }

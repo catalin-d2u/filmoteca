@@ -62,20 +62,23 @@ final class AppModel: ObservableObject {
     static var demoScreen: String? { CommandLine.arguments.firstIndex(of: "-demoScreen").flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil } }
     private func loadDemo() {
         share = ShareSettings(host: "demo", share: "demo")
+        Keychain.set("tmdb-key", "e2efake0123456789abcdef01234567")
         let paths = ["Seriale/Bleach/Season 17/Bleach.S17E40.mkv", "Seriale/Bleach/Season 17/Bleach.S17E41.mkv", "Seriale/Bleach/Season 1/Bleach.S01E01.mkv",
                      "Seriale/Desperate Housewives/Season 1/Desperate.Housewives.S01E01.mkv", "Seriale/Monster (2004)/Monster.S01E01.mkv",
                      "Anime/[Shinobi] Fairy Tail [720p]/[Shinobi] Fairy Tail - 01 [720p].mkv", "Filme/Inception (2010)/Inception.2010.1080p.mkv",
-                     "Filme/The Matrix (1999).mkv", "Seriale/Breaking Bad/Season 1/Breaking.Bad.S01E01.mkv"]
+                     "Filme/The Matrix (1999).mkv", "Seriale/Breaking Bad/Season 1/Breaking.Bad.S01E01.mkv", "Seriale/Stranger Things/Season 1/Stranger.Things.S01E01.mkv", "Anime/Frieren/Season 1/Frieren.S01E01.mkv", "Anime/Jujutsu Kaisen/Season 1/Jujutsu.Kaisen.S01E01.mkv", "Anime/Mob Psycho 100/Season 1/Mob.Psycho.100.S01E01.mkv"]
         let files = paths.enumerated().map { i, p in MediaFile(itemId: "f1_demo\(i)", path: p, size: 1_000_000 + Int64(i), mtime: 1_700_000_000_000 + Int64(i) * 1000, smbPath: p) }
         library = Library(files: files)
-        profile = ["profileId": "demo0001", "name": "Cătălin", "avatar": "cozy-cat", "color": "#3e63dd"]   // a picture: the corner shows its head
+        profile = ["profileId": "demo0001", "name": "Alex", "avatar": "cozy-cat", "color": "#3e63dd"]   // a picture: the corner shows its head
         progress = ["f1_demo0": ["itemId": "f1_demo0", "positionMs": 535_000, "durationMs": 1_400_000, "hlc": "001795300000000-0000-demo", "watched": false],
-                    "f1_demo1": ["itemId": "f1_demo1", "positionMs": 1_400_000, "durationMs": 1_400_000, "hlc": "001795200000000-0000-demo", "watched": true]]   // a green mark on the detail page
+                    "f1_demo1": ["itemId": "f1_demo1", "positionMs": 1_400_000, "durationMs": 1_400_000, "hlc": "001795200000000-0000-demo", "watched": true],
+                    "f1_demo8": ["itemId": "f1_demo8", "positionMs": 1_400_000, "durationMs": 1_400_000, "hlc": "001795100000000-0000-demo", "watched": true],
+                    "f1_demo9": ["itemId": "f1_demo9", "positionMs": 900_000, "durationMs": 1_400_000, "hlc": "001795150000000-0000-demo", "watched": false]]   // a green mark on the detail page
         if (AppModel.demoScreen ?? "").hasSuffix("away") { away = true; status = awayText }   // "profilesaway", "homeaway": on mobile data
         if ["profiles", "addprofile", "manage", "editprofile", "profilesaway"].contains(AppModel.demoScreen ?? "") {   // the profile screens, with a few profiles
             profile = nil; isConnected = AppModel.demoScreen != "profilesaway"
-            profiles = [["profileId": "d1", "name": "Cătălin", "avatar": "cozy-cat", "color": "#3e63dd"], ["profileId": "d2", "name": "Ana", "avatar": "cozy-fox", "color": "#d6409f"],
-                        ["profileId": "d3", "name": "Copii", "avatar": "bear", "color": "#ffc53d"], ["profileId": "d4", "name": "Bunica", "avatar": "owl", "color": "#46a758"]]   // Bunica: an old animal id, drawn as its face
+            profiles = [["profileId": "d1", "name": "Alex", "avatar": "cozy-cat", "color": "#3e63dd"], ["profileId": "d2", "name": "Maria", "avatar": "cozy-fox", "color": "#d6409f"],
+                        ["profileId": "d3", "name": "Copii", "avatar": "cozy-bear", "color": "#ffc53d"], ["profileId": "d4", "name": "Dan", "avatar": "cozy-bunny", "color": "#46a758"]]   // Bunica: an old animal id, drawn as its face
         }
     }
     var isConfigured: Bool { !share.host.isEmpty && !share.share.isEmpty }
@@ -254,7 +257,7 @@ final class AppModel: ObservableObject {
     /// "Aplicația expiră mâine la 14:20. …" during the last day, nil before.
     var expiryNotice: String? { Signing.notice(expiry: signingExpiry, now: Date(), english: AppLanguage.isEnglish) }
     /// Demo screenshots: the notice of the last day.
-    static var demoExpiry: Date? { ["home", "profiles"].contains(demoScreen ?? "") ? Date().addingTimeInterval(20 * 3600) : nil }
+    static var demoExpiry: Date? { nil }
     func refreshProgress() async {
         guard !AppModel.isDemo, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
         if progressOf != pid {   // another profile: what this phone kept of it, until the stick answers (or on the road)

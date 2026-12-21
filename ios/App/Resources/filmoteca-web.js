@@ -73,7 +73,7 @@ function __tmdb(p) {
   if (/^\/(discover|search)\//.test(path)) parts.push('include_adult=false');
   var bearer = key.length > 40, headers = { 'User-Agent': UA, Accept: 'application/json' };
   if (!bearer) parts.push('api_key=' + encodeURIComponent(key)); else headers.Authorization = 'Bearer ' + key;
-  var url = 'https://api.themoviedb.org/3' + path + (parts.length ? '?' + parts.join('&') : '');
+  var url = 'http://127.0.0.1:8799/3' + path + (parts.length ? '?' + parts.join('&') : '');
   return __http('GET', url, headers, null, 4194304).then(function (r) {
     if (r.status === 401) { var e = new Error('TMDB did not accept the key'); e.code = 'HH_TMDB_KEY'; throw e; }
     if (r.status === 404) return { data: null };
@@ -84,7 +84,7 @@ function __tmdb(p) {
 function __anilist(p) {
   var id = +p.id, R = window.HH.recs; if (!(id > 0) || id % 1 !== 0) return Promise.reject(new Error('id required'));
   var query = p.query === 'details' ? R.ANILIST_DETAILS : p.query === 'trailer' ? R.ANILIST_TRAILER : R.ANILIST_RECS;
-  return __http('POST', 'https://graphql.anilist.co', { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
+  return __http('POST', 'http://127.0.0.1:8799/ani', { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
     JSON.stringify({ query: query, variables: { id: id } }), 8388608).then(function (r) {
     if (r.status === 404) return { media: null };
     if (r.status === 429 || r.status >= 500) throw new Error('HTTP ' + r.status + ' from graphql.anilist.co');

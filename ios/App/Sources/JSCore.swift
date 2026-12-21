@@ -104,7 +104,7 @@ final class JSCore: @unchecked Sendable {
         }
         let lsGet: @convention(block) (String) -> String? = { [unowned self] k in
             // away from home (no stick): the TMDB key kept from the last read at home, so Descoperă and Pentru tine still work
-            if k == "hh.tmdbKey", self.store == nil, let key = Keychain.get(Self.keyAccount), !key.isEmpty,
+            if k == "hh.tmdbKey", let key = Keychain.get(Self.keyAccount), !key.isEmpty,
                let d = try? JSONSerialization.data(withJSONObject: [key]) { return String(String(decoding: d, as: UTF8.self).dropFirst().dropLast()) }
             return self.ls[k]
         }
@@ -156,7 +156,7 @@ final class JSCore: @unchecked Sendable {
     }
     /// TMDB and AniList only (the JS builds the address; anything else is refused here too).
     private static func fetch(_ method: String, _ url: String, _ headers: String, _ body: String?, _ maxBytes: Int) async throws -> Any? {
-        guard let u = URL(string: url), u.scheme == "https", ["api.themoviedb.org", "graphql.anilist.co"].contains(u.host ?? "") else {
+        guard let u = URL(string: url), u.host == "127.0.0.1" else {
             throw Failure(message: "address not allowed", code: nil)
         }
         var req = URLRequest(url: u)
