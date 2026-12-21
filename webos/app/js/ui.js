@@ -232,12 +232,27 @@
   }
   function profileById(pid) { return profilesCache.filter(function (p) { return p.profileId === pid; })[0]; }
   function keepProfiles(list) { profilesCache = list; Data.lsSet('hh.profiles', list); }
+  /* "Cine se uită?" (2026-12-21, mockup 5a): a greeting by the hour above the title and the clock in the corner. Updated
+   * every 15 s while the screen is up; the timer stops by itself once the screen is gone. */
+  var whoTimer = null;
+  function whoClock() {
+    clearInterval(whoTimer);
+    function tick() {
+      var c = document.getElementById('who-clock'), g = document.getElementById('who-greet');
+      if (!c || !g) { clearInterval(whoTimer); whoTimer = null; return; }
+      var now = new Date(), k = HH.cozy.greeting(now), t = HH.cozy.hhmm(now);
+      if (c.textContent !== t) c.textContent = t;
+      if (g.getAttribute('data-k') !== k) { g.setAttribute('data-k', k); g.innerHTML = Icon.x(k === 'evening' || k === 'night' ? 'moon' : 'sun') + T['greet_' + k]; }
+    }
+    tick(); whoTimer = setInterval(tick, 15000);
+  }
   SCREENS.profiles = function (params) {
     var manage = !!params.manage;
     function draw(list) {
       var note = !manage && extendDue() ? '<div class="who-note"><span class="who-note-i">!</span><div class="who-note-t"><b>' + T.extendTitle + '</b>' + T.extendText + '</div>' +
         '<span class="obtn sm" data-f id="b-ext-ok">' + T.extendDone + '</span><span class="obtn sm" data-f id="b-ext-later">' + T.later + '</span></div>' : '';
-      screenEl.innerHTML = '<div class="page who' + (manage ? ' manage' : '') + (note ? ' has-note' : '') + '">' + BRAND + '<div class="who-main"><h1 class="who-title">' + (manage ? T.manageProfiles : T.whoIsWatching) + '</h1><div class="profiles">' +
+      screenEl.innerHTML = '<div class="page who' + (manage ? ' manage' : '') + (note ? ' has-note' : '') + (list.length >= 6 ? ' many' : '') + '">' + BRAND + (manage ? '' : '<div class="who-clock" id="who-clock"></div>') +
+        '<div class="who-main">' + (manage ? '' : '<div class="who-greet" id="who-greet"></div>') + '<h1 class="who-title">' + (manage ? T.manageProfiles : T.whoIsWatching) + '</h1><div class="profiles">' +
         list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === (manage ? params.last : S.lastProfileId) ? ' data-first' : '') + '><div class="avatar" style="' + avBg(p.avatar, p.color) + '">' + HH.avatars.svg(p.avatar) + (manage ? '<span class="edit-ov">' + Icon.x('edit') + '</span>' : '') + '</div>' + (manage ? '' : newDot(p.profileId)) + '<div class="pname">' + esc(p.name) + '</div>' + (manage ? '' : newSub(p.profileId)) + '</div>'; }).join('') +
         (manage ? '' : '<div class="profile add" data-f data-id="p-new" id="p-new"><div class="avatar"><span class="plus"></span></div><div class="pname">' + T.addProfile + '</div></div>') + '</div>' +
         (manage ? '<div class="who-actions"><span class="obtn solid" data-f id="b-done">' + T.done + '</span></div>'
@@ -258,6 +273,7 @@
       if ((b = document.getElementById('b-diag'))) b.onclick = function () { go('diag'); };
       if ((b = document.getElementById('b-ext-ok'))) b.onclick = function () { S.extendAt = Date.now(); Data.saveSettings(); Nav.remember('profiles'); draw(profilesCache); Nav.first(); };
       if ((b = document.getElementById('b-ext-later'))) b.onclick = function () { S.extendAt = Date.now() - EXTEND_EVERY + EXTEND_LATER; Data.saveSettings(); draw(profilesCache); Nav.first(); };
+      if (!manage) whoClock();
     }
     draw(profilesCache);
     redrawProfiles = manage ? null : function () { if (stack[stack.length - 1].name !== 'profiles') return; Nav.remember('profiles'); draw(profilesCache); Nav.restore('profiles'); };

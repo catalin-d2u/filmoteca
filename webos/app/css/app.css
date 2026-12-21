@@ -284,6 +284,11 @@ body.pointer [data-f] { cursor: pointer; }
 .who-brand { position: absolute; left: 96px; top: 56px; display: flex; align-items: center; gap: 18px; font-size: 44px; font-weight: 800; color: var(--accent); letter-spacing: .5px; }
 .who-logo { width: 60px; height: 60px; }
 .who-main { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+/* greeting by the hour above the title and the clock in the corner (2026-12-21, mockup 5a) */
+.who-clock { position: absolute; right: 96px; top: 62px; font-size: 40px; font-weight: 600; color: #c8c8c8; font-variant-numeric: tabular-nums; }
+.who-greet { display: flex; align-items: center; gap: 14px; height: 48px; margin-bottom: 18px; font-size: 36px; font-weight: 600; color: var(--accent); }
+.who-greet .ico { width: 40px; height: 40px; fill: currentColor; }
+.who.has-note .who-greet { margin-bottom: 8px; } .who.has-note.many .who-greet { display: none; }   /* two rows of profiles and the note: no room for it */
 .who-title { font-size: 84px; font-weight: 500; color: #fff; letter-spacing: 0; margin: 0; }
 .who .profiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 48px; max-width: 1760px; margin: 72px 0 96px; }
 .who .profile { width: 230px; text-align: center; border: 0; padding: 0; border-radius: 0; }
@@ -323,7 +328,7 @@ body.pointer [data-f] { cursor: pointer; }
 .addp-col { width: 64px; height: 64px; border-radius: 50%; border: 4px solid transparent; }
 .addp-av.sel, .addp-col.sel { border-color: #bdbdbd; }
 .who .addp-av.focus, .who .addp-col.focus { border-color: #fff !important; box-shadow: none; }
-.screen-in .who-title { animation: hh-fade .4s ease both; }
+.screen-in .who-title, .screen-in .who-greet { animation: hh-fade .4s ease both; }
 /* "Gestionează profilurile": a pencil over each face */
 .who .edit-ov { position: absolute; inset: 0; border-radius: 12px; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; color: #fff; }
 .who .edit-ov .ico { width: 84px; height: 84px; fill: #fff; padding: 18px; border: 4px solid #fff; border-radius: 50%; }
@@ -629,17 +634,23 @@ body.pointer [data-f] { cursor: pointer; }
 .pausescr { position: absolute; inset: 0; z-index: 6; pointer-events: none; display: block !important; opacity: 0; visibility: hidden; transition: opacity .3s ease, visibility 0s linear .3s;
   background: linear-gradient(90deg, rgba(4,5,8,.9) 0%, rgba(4,5,8,.7) 42%, rgba(4,5,8,.25) 75%, rgba(4,5,8,.1) 100%); }
 .pausescr.on { opacity: 1; visibility: visible; transition: opacity .8s ease, visibility 0s; }
-.pausescr .q { position: absolute; left: 140px; top: 320px; white-space: normal; width: 1100px; transform: translateY(20px); transition: transform .8s cubic-bezier(.2,.8,.2,1); }
+.pausescr .q { position: absolute; left: 140px; top: 210px; white-space: normal; width: 1100px; transform: translateY(20px); transition: transform .8s cubic-bezier(.2,.8,.2,1); }
 .pausescr.on .q { transform: none; }
 .pausescr .k { font-size: 30px; color: #c8cdd8; }
 .pausescr h1 { font-size: 92px; font-weight: 900; margin: 10px 0 8px; letter-spacing: -1px; line-height: 1.05; }
 .pausescr .epl { font-size: 38px; font-weight: 700; margin-bottom: 26px; }
 .pausescr .epl b { color: var(--accent); }
 .pausescr .pos { font-size: 30px; color: #c8cdd8; }
-.pausescr.withd .q { top: 250px; }
+.pausescr.withd .q { top: 140px; }
 .pausescr .desc { font-size: 32px; line-height: 1.4; color: #d6dae3; max-width: 1060px; margin: -6px 0 30px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .pausescr .pos .bar { width: 520px; height: 6px; margin-top: 16px; border-radius: 3px; background: rgba(255,255,255,.22); overflow: hidden; }
 .pausescr .pos .bar i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; background: var(--accent); }
+/* the cozy part (2026-12-21, mockup 7): clock, a changing message, when the episode would end (the block above sits higher for it) */
+.pausescr .cozy { margin-top: 30px; max-width: 900px; }   /* narrower than the block: never under the "Pauză" pill */
+.pausescr .cclk { font-size: 88px; font-weight: 800; letter-spacing: -3px; line-height: 1; font-variant-numeric: tabular-nums; }
+.pausescr .cmsg { display: flex; align-items: center; gap: 18px; margin-top: 14px; font-size: 40px; font-weight: 700; color: #f6e7cf; line-height: 1.2; }
+.pausescr .cmsg .ico { flex: none; width: 54px; height: 54px; fill: var(--accent); }
+.pausescr .cend { margin-top: 12px; font-size: 28px; color: #c8cdd8; }
 #player.paused-scr #subs-overlay, #player.paused-scr #video::-webkit-media-text-track-container { opacity: 0; }
 /* "Episoade": the season's episodes, the one playing marked */
 .panel .eps .item { gap: 22px; }
@@ -696,7 +707,7 @@ body.pointer [data-f] { cursor: pointer; }
 .pausescr .svi .bar i { display: block; width: 100%; height: 100%; transform-origin: 0 50%; background: var(--accent); }
 .pausescr .svi .p { display: flex; align-items: center; gap: 14px; margin-top: 26px; font-size: 28px; color: #e6e9ef; }
 .pausescr .svi .p .ic { width: 46px; height: 46px; } .pausescr .svi .p .ic svg { width: 22px; height: 22px; }
-.pausescr h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pausescr h1 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }   /* one line since the cozy block (0.3.39): a long title ends in … */
 .pausescr .pimg { opacity: 0; transition: opacity .8s ease; } .pausescr .pimg.in { opacity: 1; }
 .pausescr:not(.withbg).amb .pdark { background: #000; }   /* no pictures: the still video frame goes fully dark */
 .pausescr.amb .pmq .pdr, .pausescr.amb .pmz .pdr, .pausescr:not(.amb) .psv .pdr { animation-play-state: paused; }
