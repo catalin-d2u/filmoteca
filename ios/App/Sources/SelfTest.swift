@@ -403,6 +403,9 @@ final class SelfTest: ObservableObject {
         guard spot() == 2 else { return "an older viewing replaced a newer spot" }
         m.persistPending(key, [], "", session: "a")
         guard spot() == 2 else { return "an older viewing cleared a newer spot" }
+        m.persistPending(key, [(body("b", 4), 300)], "", session: "b", offline: true)
+        m.persistPending(key, [(body("b", 5), 310)], "", session: "b")
+        guard m.waitingSaves()[key]?.offline == true else { return "a spot handed over at the end lost its mark" }
         m.persistPending(key, [], "", session: "b")
         guard m.waitingSaves()[key] == nil else { return "the spot stays after its own viewing delivered it" }
         return nil
