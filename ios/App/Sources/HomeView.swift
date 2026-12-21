@@ -27,6 +27,7 @@ struct HomeView: View {
     @State private var demoSearch = false
 
     var regular: Bool { hsc == .regular }
+    @ObservedObject private var downloads = DownloadCenter.shared
     var posterWidth: CGFloat { regular ? 160 : 112 }
 
     @State private var cache = HomeRows()
@@ -96,7 +97,7 @@ struct HomeView: View {
             try? await Task.sleep(for: .seconds(6))
             if screen == "settings" { showSettings = true }
             if screen == "search" { demoSearch = true }
-            if screen == "detail" { openDetail = model.library.titles.values.first { $0.title == "Bleach" } }
+            if ["detail", "downloadsheet", "downloading"].contains(screen) { openDetail = model.library.titles.values.first { $0.title == "Bleach" } }
             if screen == "autoscan" { scanning = true; scanText = L("Caut episoade noi…", "Looking for new episodes…") }
             if ["player", "tracks", "upnext", "swipe", "episodes", "speed", "doubletap", "scrub", "locked"].contains(screen) || screen.hasPrefix("subsize") { demoPlayer = model.library.byItem["f1_demo0"] }
         }
@@ -178,7 +179,8 @@ struct HomeView: View {
     var awayBanner: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "house.slash").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
-            Text(L("Departe de casă: filmele de pe stick pornesc doar pe Wi-Fi-ul de acasă.", "Away from home: the stick's videos play only on the home Wi-Fi."))
+            Text(downloads.ready.isEmpty ? L("Departe de casă: filmele de pe stick pornesc doar pe Wi-Fi-ul de acasă.", "Away from home: the stick's videos play only on the home Wi-Fi.")
+                 : L("Departe de casă: pornesc doar episoadele din „Descărcate”.", "Away from home: only the episodes in “Downloads” play."))
                 .font(.footnote).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
             Button { withAnimation { awayClosed = true } } label: { Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.7)).frame(width: 28, height: 28) }
                 .accessibilityLabel(L("Închide", "Close"))
@@ -386,6 +388,7 @@ struct TitleDetailView: View {
     @State private var markError: String? = nil
     @State private var trailerBusy = false
     @State private var trailerNote: String? = nil
+    @State private var choosingDownloads = false
     func trailer() {
         trailerBusy = true; trailerNote = nil
         Task {
@@ -458,6 +461,7 @@ struct TitleDetailView: View {
                     NavigationLink { PlayerView(entry: p.entry, fromStart: false) } label: {
                         Label(p.label, systemImage: p.icon).frame(maxWidth: .infinity)
                     }.buttonStyle(PrimaryButtonStyle(fullWidth: true))
+                    DownloadButton(title: title) { choosingDownloads = true }
                     NavigationLink { PlayerView(entry: p.entry, fromStart: true) } label: {
                         Label(L("De la început", "From the beginning"), systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
                     }.buttonStyle(SecondaryButtonStyle(fullWidth: true))
@@ -534,6 +538,8 @@ struct TitleDetailView: View {
             if seasons[season] == nil { season = keys.first ?? 0 }
         }
         .sheet(item: $correcting) { e in CorrectionView(entry: e).environmentObject(model).environmentObject(meta) }
+        .sheet(isPresented: $choosingDownloads) { DownloadSheet(title: title, first: primary.entry).environmentObject(model).environmentObject(meta) }
+        .task { if AppModel.isDemo, AppModel.demoScreen == "downloadsheet" { try? await Task.sleep(for: .seconds(2)); choosingDownloads = true } }
     }
 
     /// Episode count (series), then up to three genres.
@@ -595,18 +601,21 @@ struct TitleDetailView: View {
                     Button { toggle(e) } label: { Label(watched ? L("Marchează ca nevăzut", "Mark as unwatched") : L("Marchează ca văzut", "Mark as watched"), systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle") }
                     Button { correcting = e } label: { Label(L("Corectează", "Fix"), systemImage: "pencil") }
                 }
-                // the round mark, as on the TV: green once seen, a tap marks it seen or not seen
-                Button { toggle(e) } label: {
-                    ZStack {
-                        if marking.contains(e.id) { ProgressView().tint(.white) } else {
-                            Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle").font(.system(size: 26))
-                                .foregroundStyle(watched ? Theme.seen : Color.white.opacity(0.5))
+                VStack(spacing: 0) {
+                    // the round mark, as on the TV: green once seen, a tap marks it seen or not seen
+                    Button { toggle(e) } label: {
+                        ZStack {
+                            if marking.contains(e.id) { ProgressView().tint(.white) } else {
+                                Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle").font(.system(size: 26))
+                                    .foregroundStyle(watched ? Theme.seen : Color.white.opacity(0.5))
+                            }
                         }
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(watched ? L("Marchează ca nevăzut", "Mark as unwatched") : L("Marchează ca văzut", "Mark as watched"))
+                    DownloadMark(entry: e)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(watched ? L("Marchează ca nevăzut", "Mark as unwatched") : L("Marchează ca văzut", "Mark as watched"))
             }
             if let o = ep?.overview { Text(o).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
         }

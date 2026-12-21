@@ -56,7 +56,7 @@ public final class ProgressSession: @unchecked Sendable {
     private struct Vars {
         var durationMs: Int64
         var observed = "", lastAckAt: Int64 = 0, lastTickSaveAt: Int64 = 0, startedAt: Int64 = 0
-        var pending: [Queued] = [], superseded: Record?, attempt = 0
+        var pending: [Queued] = [], superseded: Record?, attempt = 0, byPlayTime = false
     }
     private var v: Vars
     private let lock = NSLock()
@@ -91,6 +91,13 @@ public final class ProgressSession: @unchecked Sendable {
             if v.durationMs == 0, let d = rec?["durationMs"] { v.durationMs = ProgressRules.int64(d) }
         }
         return (rec, ProgressRules.resumePoint(rec))
+    }
+    /// Starts a viewing while the stick can't be reached (a downloaded episode on the road): `observed` is the stick's
+    /// version this phone knew (OfflineProgress.observed), so the save delivered later replaces that one, and still loses
+    /// to anything another device saved meanwhile.
+    public func startOffline(observed: String) {
+        store.hlc.observe(observed)
+        with { v in v.observed = observed; v.superseded = nil }
     }
     /// Foreground / before resuming playback: adopt a newer record from another device.
     public func refresh() async throws -> (changed: Bool, record: Record?, resumeMs: Int64) {
@@ -154,6 +161,8 @@ public final class ProgressSession: @unchecked Sendable {
                 guard let cur = current, cur["sessionId"] as? String != sessionId else { return nil }
                 let (obs, startedAt, lastAck) = with { ($0.observed, $0.startedAt, $0.lastAckAt) }
                 guard HLC.compare(cur["hlc"] as? String, obs) > 0 else { return nil }   // we already saw it
+                // a viewing on the road that this phone could not compare with the stick: the one played last counts
+                if with({ $0.byPlayTime }), (ProgressRules.validMs(body["at"]) ?? created) > ProgressRules.playedAt(cur) { return nil }
                 // Written by this same device before this viewing began, e.g. when the share did not answer at the start
                 // and the record could not be read: same clock, so the order is certain, and nothing another device did
                 // is overwritten (same rule as core/src/progress.js).
@@ -177,8 +186,10 @@ public final class ProgressSession: @unchecked Sendable {
     public var state: SyncState { with { SyncState(waitingToSync: !$0.pending.isEmpty, superseded: $0.superseded != nil, error: nil, attempt: $0.attempt) } }
     /// After an abrupt exit: restored saves are not live, so they lose to a newer foreign record. The leftover counts as
     /// made when it was queued, so a record this device wrote after it is not overwritten by it.
-    public func restoreQueue(_ list: [Queued], observed obs: String) {
+    /// `byPlayTime`: a save of a viewing without the stick; it replaces another device's record when it was played later.
+    public func restoreQueue(_ list: [Queued], observed obs: String, byPlayTime: Bool = false) {
         with { v in
+            v.byPlayTime = byPlayTime
             v.pending = Array(list.suffix(1)); v.observed = obs.isEmpty ? (v.pending.first?.body["basis"] as? String ?? "") : obs
             v.lastAckAt = 0; v.startedAt = v.pending.first?.createdAt ?? 0
         }

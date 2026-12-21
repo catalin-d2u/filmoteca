@@ -1,6 +1,7 @@
 #if DEBUG
 import SwiftUI
 import UIKit
+import Network
 import HouseholdCore
 
 /// Checks of the app itself, run by CI in the simulator with the launch argument -selfTest: the iOS twin of the TV's
@@ -73,6 +74,10 @@ final class SelfTest: ObservableObject {
         await check("signature expiry read from the provisioning profile; the notice shows only on the last day") { self.signingExpiry() }
         await check("Pentru tine, Descoperă, Lista mea: the TV's code runs in JavaScriptCore (texts, categories, the stick, no key file)") { await self.jsCore() }
         await check("away from home: a cold start shows the kept profiles at once and never waits for the stick") { await self.awayFromHome() }
+        await check("download over HTTP with its subtitle file, watched away from home, the spot reaches the stick at home") { await self.downloadForTheRoad() }
+        await check("download without a media server: copied from the shared folder, goes on after the stick stopped answering") { await self.downloadOverShare() }
+        await check("a downloaded episode starts at once when the stick does not answer (another Wi-Fi)") { await self.downloadedOnOtherWifi() }
+        await check("a downloaded episode watched to the end deletes itself, and only then") { await self.downloadDeletesItself() }
         await check("app language: Română by default, English after picking it in Settings, back to Română") { self.language() }
         log("SELFTEST DONE \(passed)/\(total)")
     }
@@ -284,6 +289,130 @@ final class SelfTest: ObservableObject {
         guard !ok, Date().timeIntervalSince(t0) < 2.5 else { return "the attempt kept waiting after leaving the Wi-Fi (\(Date().timeIntervalSince(t0)) s)" }
         try? await Task.sleep(for: .milliseconds(100))
         guard !m2.connecting, m2.status == m2.awayText else { return "still connecting after leaving the Wi-Fi" }
+        return nil
+    }
+    // MARK: downloads
+    /// The four episodes as real videos: the clip plus an empty Matroska element, so each one has its own content.
+    func roadModel(subtitle: Bool = true) async -> Fixture? {
+        guard let clip, let base = try? Data(contentsOf: clip) else { return nil }
+        DownloadCenter.shared.resetForTest()
+        for key in ["hh.ids", "hh.library", "hh.pending"] { UserDefaults.standard.removeObject(forKey: key) }
+        let share = FakeShare(clip: clip)
+        for (n, p) in Self.episodes.enumerated() { share.put(p, base + Data([0xEC, 0x84, 0, 0, 0, UInt8(n + 1)])) }
+        if subtitle { share.put("Seriale/Serial Test/Season 1/Serial.Test.S01E01.ro.srt", Data("1\n00:00:00,500 --> 00:00:04,000\nPrima replică\n\n".utf8)) }
+        let m = await makeModel(share)
+        _ = try? await m.scan { _ in }
+        return m.library.byItem.count == Self.episodes.count ? Fixture(share: share, m: m) : nil
+    }
+    func downloadForTheRoad() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await roadModel(), let e1 = episode(f.m, 1), let e2 = episode(f.m, 2) else { return "library" }
+        let m = f.m, share = f.share, center = DownloadCenter.shared, meta = MetaService()
+        defer { Reach.shared.simulate(away: nil); center.resetForTest(); m.dlnaLocation = "" }
+        let server = TestMediaServer()
+        for e in [e1, e2] { guard let d = try? await share.read(e.file.path) else { return "read" }; server.files.append((e.fileName, d)) }
+        guard await server.start() else { return "the test's media server did not start" }
+        defer { server.stop() }
+        m.dlnaLocation = "http://127.0.0.1:\(server.port)/rootDesc.xml"
+        // half seen on the TV, before the trip
+        let tv = RecordStore(adapter: share, hlc: HLC(device: "tv"))
+        guard let ts = try? ProgressSession(store: tv, profileId: pid, itemId: e1.id, durationMs: 60_000) else { return "session" }
+        _ = try? await ts.start(); _ = try? await ts.stop(6_000)
+        await m.refreshProgress()
+        center.add([e1, e2], autoDelete: false, model: m, meta: meta)
+        guard await waitFor(60, { center.ready.count == 2 }) else { return "not downloaded: \(center.items.map { "\($0.state) overSmb=\($0.overSmb) tries=\($0.tries)" }), served \(server.served)" }
+        if center.items.contains(where: { $0.overSmb }) { return "came over the shared folder, not over HTTP (served \(server.served))" }
+        guard await waitFor(10, { center.item(e1.id).map { center.missingSubs($0).isEmpty && !$0.subs.isEmpty } ?? false }) else { return "the subtitle file did not come" }
+        // on the road
+        share.offline = true
+        Reach.shared.simulate(away: true); m.reachChanged(true)
+        let p = await newPlayer()
+        await p.open(e1, model: m, meta: nil, fromStart: false)
+        guard p.offline, p.fromDevice else { return "offline \(p.offline), from the device \(p.fromDevice)" }
+        guard await waitFor(12, { p.timeMs >= 7_500 }) else { return "did not go on from the TV's spot (time \(p.timeMs) ms)" }
+        guard p.sidecarFiles.count == 1 else { return "\(p.sidecarFiles.count) subtitle files in the player" }
+        p.leave()
+        guard await waitFor(5, { ProgressRules.int64(m.progress[e1.id]?["positionMs"]) >= 7_000 }) else { return "the spot is not shown on the road: \(m.progress[e1.id] ?? [:])" }
+        let seen = ProgressRules.int64(m.progress[e1.id]?["positionMs"])
+        // a new start of the app on the road
+        let m2 = AppModel(); m2.reachChanged(true)
+        await m2.select(["profileId": pid, "name": "Test"])
+        guard ProgressRules.int64(m2.progress[e1.id]?["positionMs"]) == seen else { return "after a restart on the road: \(m2.progress[e1.id] ?? [:]) instead of \(seen)" }
+        // home again
+        share.offline = false
+        Reach.shared.simulate(away: false); m.reachChanged(false)
+        await m.resumeFromBackground()
+        guard let r = await record(m, e1), ProgressRules.int64(r["positionMs"]) == seen, r["device"] as? String == m.deviceId else { return "the stick has \(String(describing: await record(m, e1))) instead of \(seen)" }
+        guard !pendingKeys().contains(pid + "|" + e1.id) else { return "the save still waits after it was delivered" }
+        return nil
+    }
+    func downloadOverShare() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await roadModel(), let e = episode(f.m, 1) else { return "library" }
+        let center = DownloadCenter.shared
+        defer { center.resetForTest() }
+        f.share.failReads = [e.file.path]
+        center.add([e], autoDelete: false, model: f.m, meta: MetaService())
+        guard await waitFor(20, { (center.item(e.id)?.tries ?? 0) >= 1 }) else { return "no attempt: \(center.items)" }
+        if center.localVideo(e.id) != nil { return "counts as downloaded without its content" }
+        f.share.failReads = []
+        guard await waitFor(25, { center.localVideo(e.id) != nil }) else { return "not copied: \(center.items)" }
+        do { try DownloadFiles.check(DownloadFiles.video(e.file), e.file) } catch { return "content: \(error)" }
+        let dir = DownloadFiles.dir(e.id)
+        center.remove([e.id])
+        if FileManager.default.fileExists(atPath: dir.path) || center.localVideo(e.id) != nil { return "files left after deleting" }
+        return nil
+    }
+    func downloadedOnOtherWifi() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await roadModel(), let e = episode(f.m, 1) else { return "library" }
+        let center = DownloadCenter.shared
+        defer { f.share.delayMs = 0; center.resetForTest() }
+        center.add([e], autoDelete: false, model: f.m, meta: MetaService())
+        guard await waitFor(25, { center.localVideo(e.id) != nil && !(center.item(e.id)?.subs.isEmpty ?? true) }) else { return "not downloaded: \(center.items)" }
+        f.share.delayMs = 20_000
+        let p = await newPlayer()
+        let t0 = Date()
+        Task { await p.open(e, model: f.m, meta: nil, fromStart: false) }
+        guard await waitFor(9, { p.timeMs >= 300 }) else { return "waited for the stick (time \(p.timeMs) ms after \(Int(Date().timeIntervalSince(t0))) s)" }
+        guard p.offline else { return "the viewing still counts on the stick" }
+        guard await waitFor(15, { p.timeMs >= 8_000 }) else { return "did not play on (time \(p.timeMs) ms)" }
+        p.leave()
+        guard await waitFor(5, { self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot was not kept on the device" }
+        // opened again at once, while the stick is still being asked; then at home, before anything was delivered
+        for home in [false, true] {
+            if home { f.share.delayMs = 0 }
+            let q = await newPlayer()
+            Task { await q.open(e, model: f.m, meta: nil, fromStart: false) }
+            guard await waitFor(12, { q.timeMs > 0 }) else { return "did not open again (home: \(home))" }
+            guard q.timeMs >= 6_000 else { return "started again at \(q.timeMs) ms instead of about 8 s (home: \(home))" }
+            if home && q.offline { return "at home, but the viewing does not count on the stick" }
+            q.leave()
+            await sleep(home ? 1500 : 500)
+        }
+        guard await waitFor(10, { !self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot still waits at home" }
+        guard let r = await record(f.m, e), ProgressRules.int64(r["positionMs"]) >= 6_000 else { return "the stick has \(String(describing: await record(f.m, e)))" }
+        return nil
+    }
+    func downloadDeletesItself() async -> String? {
+        guard clip != nil else { return "no clip" }
+        guard let f = await roadModel(subtitle: false), let e1 = episode(f.m, 1), let e2 = episode(f.m, 2) else { return "library" }
+        let center = DownloadCenter.shared
+        defer { center.resetForTest() }
+        center.add([e1], autoDelete: true, model: f.m, meta: MetaService())
+        center.add([e2], autoDelete: false, model: f.m, meta: MetaService())
+        guard await waitFor(30, { center.ready.count == 2 }) else { return "not downloaded: \(center.items)" }
+        for (e, finish) in [(e1, false), (e1, true), (e2, true)] {
+            let p = await newPlayer()
+            await p.open(e, model: f.m, meta: nil, fromStart: true)
+            guard await waitFor(12, { p.timeMs >= 800 }) else { return "did not play" }
+            if finish { await p.markCompleted() }
+            p.leave()
+            await sleep(5500)
+            let there = center.localVideo(e.id) != nil, want = !(finish && e.id == e1.id)
+            guard there == want else { return "\(e.fileName) finished=\(finish): on the device \(there)" }
+        }
+        guard (await record(f.m, e1))?["watched"] as? Bool == true else { return "not marked as watched" }
         return nil
     }
     func damagedSettings() async -> String? {
@@ -747,6 +876,62 @@ final class FakeShare: AppShare, @unchecked Sendable {
     func playback(_ path: String, user: String, password: String, domain: String) throws -> (URL, [String]) {
         guard let c = clip else { throw CoreError.notFound("no clip") }
         return (c, [])
+    }
+}
+
+/// The router's media server, small: a description, one list of videos, and the files with byte ranges.
+final class TestMediaServer: @unchecked Sendable {
+    var files: [(name: String, data: Data)] = []
+    private var listener: NWListener?
+    private let q = DispatchQueue(label: "filmoteca.test.dlna")
+    private let lock = NSLock()
+    private var _served = [String]()
+    var served: [String] { lock.withLock { _served } }
+    var port: UInt16 { listener?.port?.rawValue ?? 0 }
+
+    func start() async -> Bool {
+        guard let l = try? NWListener(using: .tcp) else { return false }
+        listener = l
+        l.newConnectionHandler = { [weak self] c in guard let self else { return }; c.start(queue: self.q); self.read(c, Data()) }
+        l.start(queue: q)
+        for _ in 0..<50 { if port != 0 { return true }; try? await Task.sleep(for: .milliseconds(50)) }
+        return false
+    }
+    func stop() { listener?.cancel() }
+    private func read(_ c: NWConnection, _ had: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] d, _, done, err in
+            guard let self else { return }
+            let all = had + (d ?? Data())
+            if let r = all.range(of: Data("\r\n\r\n".utf8)) {
+                let head = String(decoding: all[..<r.lowerBound], as: UTF8.self)
+                let len = self.header(head, "content-length").flatMap { Int($0) } ?? 0
+                if all.count - r.upperBound >= len { self.answer(c, head); return }
+            }
+            if done || err != nil { c.cancel() } else { self.read(c, all) }
+        }
+    }
+    private func header(_ head: String, _ name: String) -> String? {
+        head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix(name + ":") }.map { String($0.dropFirst(name.count + 1)).trimmingCharacters(in: .whitespaces) }
+    }
+    private func answer(_ c: NWConnection, _ head: String) {
+        let first = head.components(separatedBy: "\r\n")[0].components(separatedBy: " "), path = first.count > 1 ? first[1] : "/"
+        lock.withLock { _served.append(first.prefix(2).joined(separator: " ") + (header(head, "range").map { " " + $0 } ?? "")) }
+        var status = "200 OK", extra = "", type = "text/xml", body = Data()
+        if path == "/rootDesc.xml" {
+            body = Data("<root><device><friendlyName>Test</friendlyName><serviceList><service><serviceType>\(DLNA.cds)</serviceType><controlURL>/ctl</controlURL></service></serviceList></device></root>".utf8)
+        } else if path == "/ctl" {
+            let items = files.enumerated().map { n, f in "<item id=\"\(n)\"><dc:title>\((f.name as NSString).deletingPathExtension)</dc:title><upnp:class>object.item.videoItem</upnp:class><res size=\"\(f.data.count)\" protocolInfo=\"http-get:*:video/x-matroska:*\">http://127.0.0.1:\(port)/MediaItems/\(n)</res></item>" }.joined()
+            let didl = "<DIDL-Lite xmlns:dc=\"d\" xmlns:upnp=\"u\">\(items)</DIDL-Lite>".replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+            body = Data("<s:Envelope><s:Body><u:BrowseResponse><Result>\(didl)</Result><NumberReturned>\(files.count)</NumberReturned><TotalMatches>\(files.count)</TotalMatches></u:BrowseResponse></s:Body></s:Envelope>".utf8)
+        } else if path.hasPrefix("/MediaItems/"), let n = Int(path.dropFirst(12)), files.indices.contains(n) {
+            type = "video/x-matroska"; body = files[n].data
+            if let r = header(head, "range"), let m = r.wholeMatch(of: #/bytes=(\d+)-(\d*)/#), let a = Int(m.1), a < body.count {
+                let b = min(body.count - 1, Int(m.2) ?? body.count - 1), all = body.count
+                body = body.subdata(in: a..<(b + 1)); status = "206 Partial Content"; extra = "Content-Range: bytes \(a)-\(b)/\(all)\r\n"
+            }
+        } else { status = "404 Not Found" }
+        let h = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nAccept-Ranges: bytes\r\n\(extra)Connection: close\r\n\r\n"
+        c.send(content: Data(h.utf8) + body, completion: .contentProcessed { _ in c.cancel() })
     }
 }
 
