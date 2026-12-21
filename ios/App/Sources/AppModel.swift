@@ -16,6 +16,13 @@ final class AppModel: ObservableObject {
     private(set) var libraryVersion = 0, progressVersion = 0
     /// The profile whose records are in `progress` (a refresh rereads only what changed for the same profile).
     private var progressOf = ""
+    /// The records as the stick last had them; `progress` is these with the saves still waiting on this phone laid over
+    /// (an episode watched on the road shows where it was left, before the stick knows).
+    private var stickProgress: [String: Record] = [:]
+    /// Saves of a viewing without the stick go only to this phone (see OfflineShare).
+    private(set) lazy var offlineStore = RecordStore(adapter: OfflineShare(), hlc: HLC(device: deviceId))
+    /// The stick can't be used now: on mobile data, or it did not answer yet.
+    var offline: Bool { away || store == nil }
     @Published var status: String = ""
     @Published var pendingCount = 0
     /// "ro" or "en": the language of this device's app (Settings). The whole screen is drawn again when it changes.
@@ -91,6 +98,7 @@ final class AppModel: ObservableObject {
         JSCore.shared.attach(store: store)   // Pentru tine, Lista mea, Descoperă: the same records as the TV
         if dlnaLocation.isEmpty, let cfg = try? await store?.get("config", "dlna"), let loc = cfg["location"] as? String { dlnaLocation = loc }
         await flushLeftovers()
+        DownloadCenter.shared.pump(self)   // downloads that waited for the stick
     }
     #if DEBUG
     /// Self-test only: works on a share in memory instead of the stick.
@@ -100,6 +108,7 @@ final class AppModel: ObservableObject {
     func resumeFromBackground() async {
         adapter?.reset()
         await refreshProgress()
+        DownloadCenter.shared.pump(self)
     }
     /// Connects if needed, retrying a few times: on first launch iOS asks for Local Network access,
     /// and the attempt made while that question is on screen fails.
@@ -153,7 +162,8 @@ final class AppModel: ObservableObject {
     }
     /// Said on the profile screen on mobile data.
     var awayText: String { L("Ești departe de casă: filmele de pe stick merg doar acasă, pe Wi-Fi. Descoperă, Pentru tine și Lista mea merg și acum.",
-                             "You are away from home: the stick's videos play only at home, on Wi-Fi. Discover, For you and My list work now too.") }
+                             "You are away from home: the stick's videos play only at home, on Wi-Fi. Discover, For you and My list work now too.")
+        + (DownloadCenter.shared.ready.isEmpty ? "" : L(" Episoadele descărcate merg oriunde.", " Downloaded episodes play anywhere.")) }
     /// Said on the profile screen when away and no profile was ever kept on this device.
     var noCachedProfilesText: String { L("Profilurile vin de pe stick. Deschide aplicația o dată acasă, pe Wi-Fi, și de atunci le vei avea și pe drum.",
                                          "The profiles come from the stick. Open the app once at home, on Wi-Fi, and from then on you will have them on the go too.") }
@@ -245,11 +255,42 @@ final class AppModel: ObservableObject {
     /// Demo screenshots: the notice of the last day.
     static var demoExpiry: Date? { ["home", "profiles"].contains(demoScreen ?? "") ? Date().addingTimeInterval(20 * 3600) : nil }
     func refreshProgress() async {
-        guard !Reach.shared.away, let s = store, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
+        guard !AppModel.isDemo, let pid = profile?["profileId"] as? String, let col = try? ProgressRules.collection(pid) else { return }
+        if progressOf != pid {   // another profile: what this phone kept of it, until the stick answers (or on the road)
+            progressOf = pid
+            stickProgress = Self.keptProgress(pid)
+            layOver(pid)
+        }
+        guard !Reach.shared.away, let s = store else { layOver(pid); return }
+        if !waitingSaves(offlineOnly: true).isEmpty { await flushLeftovers(offlineOnly: true) }   // watched on the road: to the stick first
         // records that did not change since the last refresh are not read again (thousands of files on a big library)
-        if let all = try? await s.getAll(col, known: progressOf == pid ? progress : [:]) { progress = all; progressOf = pid }
+        let all = try? await s.getAll(col, known: stickProgress)
+        guard progressOf == pid else { return }   // the profile was changed meanwhile
+        if let all { stickProgress = all }
+        layOver(pid)
+        guard let all, let d = JSON.data(all) else { return }
+        let to = Self.keptURL(pid)
+        Task.detached(priority: .utility) { try? d.write(to: to, options: .atomic) }
         // what the profile watched, kept for "Pentru tine" (it waits 20 s and never runs while a video plays, as on the TV)
-        if JSON.data(progress) != nil { _ = try? await JSCore.shared.call("remember", [pid, progress]) }
+        _ = try? await JSCore.shared.call("remember", [pid, all])
+    }
+    private func layOver(_ pid: String) {
+        progress = OfflineProgress.overlay(stickProgress, waiting: waitingSaves().filter { $0.key.hasPrefix(pid + "|") }.map { $0.value }, device: deviceId)
+    }
+    /// What each profile watched, kept on this device for the road (not in the cache folder, which iOS may empty).
+    private static func keptURL(_ pid: String) -> URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("progress-\(pid).json")
+    }
+    private static func keptProgress(_ pid: String) -> [String: Record] {
+        guard let d = try? Data(contentsOf: keptURL(pid)) else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Record] ?? [:]
+    }
+    /// The stick's version a viewing without the stick starts from.
+    func observedVersion(_ itemId: String) -> String {
+        guard let pid = profile?["profileId"] as? String else { return "" }
+        return OfflineProgress.observed(known: progressOf == pid ? stickProgress[itemId] : nil, waiting: waitingSaves()[pid + "|" + itemId])
     }
     func loadCorrections() async -> [String: Correction] {
         guard let s = store, let all = try? await s.getAll("corrections") else { return [:] }
@@ -318,21 +359,32 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: pending saves after an abrupt exit
-    func persistPending(_ key: String, _ list: [(body: Record, createdAt: Int64)], _ observed: String) {
+    /// `offline`: from a viewing without the stick; those are delivered whenever the stick answers again, not only after a restart.
+    func persistPending(_ key: String, _ list: [(body: Record, createdAt: Int64)], _ observed: String, offline: Bool = false) {
         var all = defaults.dictionary(forKey: "hh.pending") ?? [:]
-        if let last = list.last, let data = JSON.data(["body": last.body, "createdAt": last.createdAt, "observed": observed] as [String: Any]) { all[key] = data } else { all[key] = nil }
+        if let last = list.last, let data = JSON.data(["body": last.body, "createdAt": last.createdAt, "observed": observed, "offline": offline] as [String: Any]) { all[key] = data } else { all[key] = nil }
         defaults.set(all, forKey: "hh.pending"); pendingCount = all.count
     }
-    func flushLeftovers() async {
+    /// The saves waiting on this phone, by "profile|item".
+    func waitingSaves(offlineOnly: Bool = false) -> [String: WaitingSave] {
+        var out = [String: WaitingSave]()
+        for (key, v) in defaults.dictionary(forKey: "hh.pending") ?? [:] {
+            guard let d = v as? Data, let o = try? JSONSerialization.jsonObject(with: d) as? Record, let body = o["body"] as? Record else { continue }
+            if offlineOnly && (o["offline"] as? Bool) != true { continue }
+            out[key] = WaitingSave(body: body, createdAt: ProgressRules.int64(o["createdAt"]), observed: o["observed"] as? String ?? "")
+        }
+        return out
+    }
+    func flushLeftovers(offlineOnly: Bool = false) async {
         guard let s = store else { return }
-        let all = defaults.dictionary(forKey: "hh.pending") ?? [:]
-        for (key, v) in all {
-            guard let d = v as? Data, let o = try? JSONSerialization.jsonObject(with: d) as? Record, let body = o["body"] as? Record,
-                  let pid = body["profileId"] as? String, let item = body["itemId"] as? String,
-                  let sess = try? ProgressSession(store: s, profileId: pid, itemId: item, sessionId: body["sessionId"] as? String) else { continue }
-            sess.restoreQueue([(body, ProgressRules.int64(o["createdAt"]))], observed: o["observed"] as? String ?? "")
-            sess.persistQueue = { [weak self] l, obs in Task { @MainActor in self?.persistPending(key, l, obs) } }
-            _ = try? await sess.flush()
+        for (key, w) in waitingSaves(offlineOnly: offlineOnly) {
+            guard let pid = w.body["profileId"] as? String, let item = w.body["itemId"] as? String,
+                  let sess = try? ProgressSession(store: s, profileId: pid, itemId: item, sessionId: w.body["sessionId"] as? String) else { continue }
+            sess.restoreQueue([(w.body, w.createdAt)], observed: w.observed)
+            // delivered, or refused because another device went further: either way done, unless this phone saved a newer
+            // spot meanwhile (still watching), which stays
+            guard (try? await sess.flush()) != nil, sess.pending.isEmpty else { continue }
+            if let now = waitingSaves()[key], now.createdAt == w.createdAt, now.body["sessionId"] as? String == w.body["sessionId"] as? String { persistPending(key, [], "") }
         }
     }
 }

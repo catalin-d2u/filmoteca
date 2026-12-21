@@ -82,6 +82,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         AppDelegate.orientationLock
     }
+    /// iOS finished downloads while the app was not running (or suspended): it is woken to put them in their place.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        DownloadCenter.shared.wokenByDownloads(completionHandler)
+    }
 }
 
 enum Orientation {

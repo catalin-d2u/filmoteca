@@ -83,6 +83,10 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var delayKey: String { "hh.subDelay." + (entry?.titleKey ?? "") }
     /// The episode now in the player; the screen follows it when the next episode starts.
     @Published private(set) var current: Entry?
+    /// This viewing runs without the stick: only downloaded episodes can follow it.
+    @Published private(set) var offline = false
+    /// Played from this device (a downloaded episode).
+    private(set) var fromDevice = false
     /// Bumped by every open and close: work started for an earlier episode (or before Back) sees it changed and stops,
     /// so a slow stick can never start the picture again behind a closed player.
     private(set) var generation = 0
@@ -168,37 +172,73 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         sizeTask?.cancel(); restoreSub = nil; restoreAudio = nil; pauseAfterStart = false; applyingSize = false; sidecarFiles = []; reopenCount = 0; subPref = nil
         subDelayMs = Self.savedDelay(e.titleKey); subScale = Self.savedScale
         updateSkips()
-        guard let store = m.store, let pid = m.profile?["profileId"] as? String, let adapter = m.adapter, !m.away else {
-            starting = false
+        let local = DownloadCenter.shared.localVideo(e.id)   // downloaded: played from this device, at home too
+        let stick = m.away ? nil : m.store, adapter = m.away ? nil : m.adapter
+        guard let pid = m.profile?["profileId"] as? String, local != nil || (stick != nil && adapter != nil) else {
+            starting = false; offline = m.offline
             syncText = m.away ? L("Filmele de pe stick pornesc doar acasă, pe Wi-Fi", "The stick's videos play only at home, on Wi-Fi") : L("Neconectat", "Not connected"); return
         }
+        fromDevice = local != nil
+        if local != nil { DownloadCenter.shared.started(e.id) }
         subPrefKey = "hh.subPref.\(pid).\(e.titleKey)"
         subPref = localPref("hh.subPref.\(pid).\(e.titleKey)")
-        if let c = try? Subtitles.prefCollection(pid), let r = try? await store.get(c, Subtitles.prefKey(e.titleKey)) { subPref = Self.newerPref(subPref, r) }
+        // A downloaded episode never waits long for the stick: on another Wi-Fi (a hotel) the router is not there, and only
+        // the time limit tells. Then the viewing is kept on this device and reaches the stick at home.
+        var store = stick
+        var s: ProgressSession?, resume: Int64 = 0
+        if let st = stick {
+            let live = try? ProgressSession(store: st, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
+            if local != nil {
+                if let r = await Self.within(3, { try await live?.start().resumeMs ?? 0 }) { s = live; resume = r } else { store = nil }
+            }
+            if let st = store, let c = try? Subtitles.prefCollection(pid) {
+                let key = Subtitles.prefKey(e.titleKey)
+                if local != nil { if let got = await Self.within(2, { try await st.get(c, key) }), let r = got { subPref = Self.newerPref(subPref, r) } }
+                else if let r = try? await st.get(c, key) { subPref = Self.newerPref(subPref, r) }
+            }
+            if local == nil { s = live }
+        }
         guard gen == generation, !closing else { return }   // Back while the stick answered
-        let s = try? ProgressSession(store: store, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
+        offline = store == nil
+        if offline {
+            s = try? ProgressSession(store: m.offlineStore, profileId: pid, itemId: e.id, durationMs: Int64(e.file.durationMs ?? 0))
+            s?.startOffline(observed: m.observedVersion(e.id))
+            resume = ProgressRules.resumePoint(m.progress[e.id])
+        }
         session = s
-        let key = pid + "|" + e.id
-        s?.persistQueue = { [weak m] l, obs in Task { @MainActor in m?.persistPending(key, l, obs) } }
-        s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = st.superseded ? L("Progres mai nou de pe alt dispozitiv păstrat", "Kept newer progress from another device") : st.error != nil ? L("Se așteaptă sincronizarea…", "Waiting to sync…") : st.waitingToSync ? L("Se salvează…", "Saving…") : "✓ Salvat" } }
-        var resume: Int64 = 0
-        do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = L("Folderul partajat nu răspunde – se continuă local", "The shared folder is not answering – carrying on locally"); resume = ProgressRules.resumePoint(m.progress[e.id]) }
-        guard gen == generation, !closing else { return }
+        let key = pid + "|" + e.id, off = offline
+        s?.persistQueue = { [weak m] l, obs in Task { @MainActor in m?.persistPending(key, l, obs, offline: off) } }
+        s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = off ? L("Se ține minte pe acest dispozitiv", "Remembered on this device") : st.superseded ? L("Progres mai nou de pe alt dispozitiv păstrat", "Kept newer progress from another device") : st.error != nil ? L("Se așteaptă sincronizarea…", "Waiting to sync…") : st.waitingToSync ? L("Se salvează…", "Saving…") : "✓ Salvat" } }
+        if local == nil {
+            do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = L("Folderul partajat nu răspunde – se continuă local", "The shared folder is not answering – carrying on locally"); resume = ProgressRules.resumePoint(m.progress[e.id]) }
+            guard gen == generation, !closing else { return }
+        }
         if fromStart { resume = 0; if (m.progress[e.id].map { ProgressRules.int64($0["positionMs"]) } ?? 0) > 0 { _ = try? await s?.startOver() } }
         guard gen == generation, !closing else { return }
         targetMs = resume
-        guard let pb = try? adapter.playback(e.file.smbPath ?? e.file.path, user: m.share.username, password: m.password, domain: m.share.domain) else {
-            starting = false
-            syncText = L("Adresa fișierului nu e bună", "The file address is not valid"); return
+        if let local { mediaURL = local; mediaOpts = [] } else {
+            guard let pb = try? adapter?.playback(e.file.smbPath ?? e.file.path, user: m.share.username, password: m.password, domain: m.share.domain) else {
+                starting = false
+                syncText = L("Adresa fișierului nu e bună", "The file address is not valid"); return
+            }
+            mediaURL = pb.0; mediaOpts = pb.1
         }
-        mediaURL = pb.0; mediaOpts = pb.1
         if playerScale != subScale { retire(player); install(Self.makePlayer(scale: subScale), scale: subScale) }
         player.media = makeMedia(startMs: resume)
         player.delegate = self
-        await attachSidecars(e, adapter: adapter, gen: gen)
+        await attachSidecars(e, adapter: offline ? nil : adapter, gen: gen)
         guard gen == generation, !closing else { return }
         wantsPlay = true
         player.play()
+    }
+    /// The answer of `work`, or nil when it failed or took longer than `seconds` (it then ends on its own, unheard).
+    static func within<T>(_ seconds: Double, _ work: @escaping () async throws -> T) async -> T? {
+        final class Box { var value: T?, done = false }
+        let box = Box()
+        Task { @MainActor in box.value = try? await work(); box.done = true }
+        let end = Date().addingTimeInterval(seconds)
+        while !box.done && Date() < end { try? await Task.sleep(for: .milliseconds(30)) }
+        return box.done ? box.value : nil
     }
     /// CI screenshots only (-demoScreen subsize…): plays a clip from the app's Documents folder, no share needed.
     func playDemoFile(_ url: URL) {
@@ -207,11 +247,15 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         player.delegate = self
         player.play()
     }
-    private func attachSidecars(_ e: Entry, adapter: AppShare, gen: Int) async {
+    /// `adapter` nil: only the subtitle files downloaded with the episode.
+    private func attachSidecars(_ e: Entry, adapter: AppShare?, gen: Int) async {
         let pick = Subtitles.pickSidecar(e.file.subtitles, remembered: rememberedSub)
         var missed: [Int] = []
         for (i, t) in e.file.subtitles.enumerated() where t.kind != "bitmap" {
-            let got = await Self.readSidecar(t, adapter)
+            if fromDevice, let raw = DownloadCenter.shared.localSubtitle(e.id, t) { addSidecar(e, i, t, raw, enforce: i == pick); continue }
+            guard let adapter else { continue }
+            // a downloaded episode does not wait for a slow stick; the file is asked for again while it plays
+            let got = fromDevice ? await Self.within(2, { await Self.readSidecar(t, adapter) }) ?? .noAnswer : await Self.readSidecar(t, adapter)
             guard gen == generation, !closing else { return }
             switch got {
             case .data(let raw): addSidecar(e, i, t, raw, enforce: i == pick)
@@ -219,7 +263,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             case .noAnswer: missed.append(i)
             }
         }
-        guard !missed.isEmpty else { return }
+        guard !missed.isEmpty, let adapter else { return }
         // The stick answered too slowly (weak Wi-Fi): playback starts without them, and the missing files are asked for
         // again a few times (about 4 minutes of waiting in all) while the same episode is open.
         Diagnostics.shared.log("Subtitle file(s) not read yet, trying again while the episode plays: " + missed.map { e.file.subtitles[$0].name }.joined(separator: ", "))
@@ -550,6 +594,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let pos = Int64(player.time.intValue)
         // stopped in the last seconds (the file counts as watched): one more episode or film in the statistics too
         if sampled, !completed, !ended, ProgressRules.isWatched(pos, lengthMs) { statsDone() } else { sendStats(flush: true) }
+        if fromDevice, let id = entry?.id, completed || ended || (sampled && ProgressRules.isWatched(pos, lengthMs)) { DownloadCenter.shared.watched(id) }
         closing = true; generation &+= 1; busy = false; starting = false
         sizeTask?.cancel(); resumeToken &+= 1
         player.stop()
@@ -566,6 +611,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// one about to start) and the spot is saved in the background, so Back answers at once even on a slow stick.
     func leave() {
         left = true; busyWatch?.cancel(); busyWatch = nil; busy = false
+        defer { DownloadCenter.shared.playerClosed() }
         guard let c = shutDown() else { return }
         let m = model, p = player
         Task {
@@ -646,8 +692,10 @@ struct PlayerView: View {
 
     init(entry: Entry, fromStart: Bool) { _entry = State(initialValue: entry); self.fromStart = fromStart }
 
-    var next: Entry? { model.library.nextEpisode(after: entry.id) }
-    var previous: Entry? { model.library.previousEpisode(before: entry.id) }
+    var next: Entry? { model.library.nextEpisode(after: entry.id).flatMap { playable($0) ? $0 : nil } }
+    var previous: Entry? { model.library.previousEpisode(before: entry.id).flatMap { playable($0) ? $0 : nil } }
+    /// Without the stick only the downloaded episodes are offered.
+    func playable(_ e: Entry) -> Bool { !(pc.offline || model.offline) || AppModel.isDemo || DownloadCenter.shared.localVideo(e.id) != nil }
     var titleText: String { meta.meta(key: entry.titleKey)?.name ?? entry.parsed.title }
     var subtitleText: String? {
         guard entry.kind != "movie" else { return nil }
@@ -658,7 +706,7 @@ struct PlayerView: View {
     var panelOpen: Bool { showTracks || showEpisodes || showSpeed }
     /// The episodes of this series (for "Episoade"); empty for a film or a series of one file.
     var seriesEntries: [Entry] {
-        guard entry.kind != "movie", let list = model.library.titles[entry.titleKey]?.entries, list.count > 1 else { return [] }
+        guard entry.kind != "movie", let list = model.library.titles[entry.titleKey]?.entries.filter({ $0.id == entry.id || playable($0) }), list.count > 1 else { return [] }
         return list
     }
 

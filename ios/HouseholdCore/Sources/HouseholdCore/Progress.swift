@@ -92,6 +92,13 @@ public final class ProgressSession: @unchecked Sendable {
         }
         return (rec, ProgressRules.resumePoint(rec))
     }
+    /// Starts a viewing while the stick can't be reached (a downloaded episode on the road): `observed` is the stick's
+    /// version this phone knew (OfflineProgress.observed), so the save delivered later replaces that one, and still loses
+    /// to anything another device saved meanwhile.
+    public func startOffline(observed: String) {
+        store.hlc.observe(observed)
+        with { v in v.observed = observed; v.superseded = nil }
+    }
     /// Foreground / before resuming playback: adopt a newer record from another device.
     public func refresh() async throws -> (changed: Bool, record: Record?, resumeMs: Int64) {
         await gate.enter(); defer { gate.leave() }

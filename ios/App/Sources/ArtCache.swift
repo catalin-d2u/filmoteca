@@ -12,6 +12,8 @@ actor ArtCache {
     private var shareDirReady = false
     private var inflight: [String: Task<UIImage?, Never>] = [:]
     private let dir: URL
+    /// Pictures of the downloaded episodes: iOS may empty the cache folder when the phone is full, never this one.
+    private let pinned = DownloadFiles.root.appendingPathComponent("art", isDirectory: true)
 
     init() {
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("art", isDirectory: true)
@@ -39,6 +41,7 @@ actor ArtCache {
         let name = String(SHA256Hasher.hex(url).prefix(32)) + ".jpg"
         let file = dir.appendingPathComponent(name)
         if let d = try? Data(contentsOf: file), let i = Self.decode(d) { return i }
+        if let d = try? Data(contentsOf: pinned.appendingPathComponent(name)), let i = Self.decode(d) { return i }
         if let s = share, let d = try? await s.read("HouseholdPlayer/art/" + name), let i = Self.decode(d) {
             try? d.write(to: file)
             return i
@@ -52,6 +55,19 @@ actor ArtCache {
         }
         return i
     }
+
+    /// Keeps a picture on this device for the road. False when it could not be had now.
+    @discardableResult func pin(_ url: String) async -> Bool {
+        let name = String(SHA256Hasher.hex(url).prefix(32)) + ".jpg"
+        let from = dir.appendingPathComponent(name), to = pinned.appendingPathComponent(name)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: to.path) { return true }
+        if !fm.fileExists(atPath: from.path) { _ = await load(url, useShare: true) }
+        try? fm.createDirectory(at: pinned, withIntermediateDirectories: true)
+        return (try? fm.copyItem(at: from, to: to)) != nil
+    }
+    /// Nothing downloaded any more: its pictures go too.
+    func unpinAll() { try? FileManager.default.removeItem(at: pinned) }
 
     private static func decode(_ d: Data) -> UIImage? { UIImage(data: d)?.preparingForDisplay() }
 }

@@ -53,7 +53,7 @@ jobs:
           mkdir -p "$DATA/Documents" && cp ../tools/ci/fixtures/subsize.mkv "$DATA/Documents/"
           OUT="$DATA/Documents/selftest.txt"; rm -f "$OUT"
           ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BID" -selfTest > selftest-console.log 2>&1 & )
-          for i in $(seq 1 150); do grep -q "SELFTEST DONE" "$OUT" 2>/dev/null && break; sleep 2; done
+          for i in $(seq 1 240); do grep -q "SELFTEST DONE" "$OUT" 2>/dev/null && break; sleep 2; done
           echo "== self-test"; cat "$OUT" || echo "no results file"
           echo "== console (last lines)"; tail -60 selftest-console.log || true
           for f in ~/Library/Logs/DiagnosticReports/Filmoteca*; do [ -f "$f" ] && { echo "== crash $f"; head -120 "$f"; }; done || true

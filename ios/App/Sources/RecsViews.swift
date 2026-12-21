@@ -4,13 +4,14 @@ import HouseholdCore
 // MARK: - The tabs (iPhone: a bar at the bottom; iPad: a bar on the side), as chosen on 2026-12-01 (mockup A)
 
 enum MainTab: String, CaseIterable, Identifiable {
-    case home, forYou, discover, myList
+    case home, forYou, discover, myList, downloads
     var id: String { rawValue }
-    var icon: String { ["home": "house.fill", "forYou": "sparkles", "discover": "safari", "myList": "text.badge.plus"][rawValue]! }
+    var icon: String { ["home": "house.fill", "forYou": "sparkles", "discover": "safari", "myList": "text.badge.plus", "downloads": "arrow.down.to.line"][rawValue]! }
     @MainActor func name(_ r: RecsModel) -> String {
         switch self {   // the TV's words once its code is loaded, the same words before
         case .home: return r.t("home", L("Acasă", "Home")); case .forYou: return r.t("forYou", L("Pentru tine", "For you"))
         case .discover: return r.t("discoverTab", L("Descoperă", "Discover")); case .myList: return r.t("myList", L("Lista mea", "My list"))
+        case .downloads: return L("Descărcate", "Downloads")
         }
     }
 }
@@ -19,6 +20,7 @@ struct MainTabs: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var meta: MetaService
     @StateObject var recs = RecsModel.shared
+    @ObservedObject private var downloads = DownloadCenter.shared
     @Environment(\.horizontalSizeClass) var hsc
     @State var tab: MainTab = MainTabs.demoTab
     @State private var demoDetail = false
@@ -31,7 +33,7 @@ struct MainTabs: View {
                         page(t)
                             .environment(\.horizontalSizeClass, hsc)   // the pages keep the real width class
                             .tabItem { Label(t.name(recs), systemImage: t.icon) }
-                            .badge(t == .myList && recs.listCount > 0 ? recs.listCount : 0)
+                            .badge(t == .myList ? recs.listCount : t == .downloads ? downloads.ready.count : 0)
                             .tag(t)
                     }
                 }
@@ -69,11 +71,14 @@ struct MainTabs: View {
         case .forYou: ForYouView()
         case .discover: DiscoverView()
         case .myList: MyListView()
+        case .downloads: DownloadsView()
         }
     }
 
     static var demoTab: MainTab {
-        switch AppModel.demoScreen { case "foryou": return .forYou; case "discover": return .discover; case "mylist": return .myList; default: return .home }
+        // on the road with something downloaded: straight to what plays there
+        if !AppModel.isDemo, Reach.shared.away, !DownloadCenter.shared.ready.isEmpty { return .downloads }
+        switch AppModel.demoScreen { case "downloads": return .downloads; case "foryou": return .forYou; case "discover": return .discover; case "mylist": return .myList; default: return .home }
     }
 }
 
