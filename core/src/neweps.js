@@ -153,25 +153,50 @@
     return age < 0 || age > (rec.failed ? RETRY_MS : REFRESH_MS);
   }
 
+  /** "Lista mea" (2026-12-20, the user's wish): a series a profile keeps in its list is followed even before it is on the
+   *  stick and without a season seen. Its key in the aired answers and in the episodes' ids: LIST + the list item's id. */
+  var LIST = 'list:';
+  function isListKey(key) { return typeof key === 'string' && key.indexOf(LIST) === 0; }
+  function listSeries(it) { return !!(it && typeof it.id === 'string' && it.name && it.kind !== 'movie' && it.format !== 'MOVIE'); }
+  /** The episodes of a series not on the stick that are news: aired in the last NEW_MS, not in the future. */
+  function recentAired(aired, now) { return (aired || []).filter(function (ep) { return ep.at !== null && ep.at <= now && ep.at >= now - NEW_MS; }); }
+
   /**
-   * Everything for the screens. profiles: [{profileId, prog}], aired: {titleKey: {eps}}.
-   * Answers {byProfile: {pid: [ep]}, all: [ep with followers], followed: [titleKey], candidates: [titleKey to ask TVmaze about]} where ep = {id, key, title, s, n, label, at, name}; newest first.
+   * Everything for the screens. profiles: [{profileId, prog, listed: [list item {id, name, original, year, kind, poster}],
+   * arrived: [titleKey of a series of the list that came on the stick lately]}], aired: {key: {eps}}.
+   * Answers {byProfile: {pid: [ep]}, all: [ep with followers], followed: [key], candidates: [key to ask TVmaze about],
+   * listed: {key: list item}} where ep = {id, key, title, s, n, label, at, name, listId?, poster?}; newest first.
    */
   function build(profiles, lib, aired, now) {
     now = now || Date.now();
-    var byTitle = {}, byProfile = {}, followers = {}, cand = {};
+    var byTitle = {}, byProfile = {}, followers = {}, cand = {}, listed = {};
+    function follow(key, pid) { var f = followers[key] || (followers[key] = []); if (f.indexOf(pid) < 0) f.push(pid); }
     profiles.forEach(function (p) {
-      var c = candidates(p.prog, lib, now);
-      byProfile[p.profileId] = [];
+      var c = candidates(p.prog, lib, now), pid = p.profileId;
+      byProfile[pid] = [];
       Object.keys(c).forEach(function (key) {
         cand[key] = true;
         var t = lib.titles[key], a = aired && aired[key];
-        if (t && a && a.eps && seasonSeen(p.prog, a.eps, t.entries, now)) (followers[key] = followers[key] || []).push(p.profileId);
+        if (t && a && a.eps && seasonSeen(p.prog, a.eps, t.entries, now)) follow(key, pid);
+      });
+      (p.arrived || []).forEach(function (key) { if (lib.titles[key] && lib.titles[key].kind !== 'movie') { cand[key] = true; follow(key, pid); } });
+      (p.listed || []).forEach(function (it) {
+        if (!listSeries(it)) return;
+        var key = LIST + it.id; cand[key] = true; listed[key] = it; follow(key, pid);
       });
     });
     Object.keys(followers).forEach(function (key) {
-      var t = lib.titles[key], a = aired && aired[key];
-      if (!t || !a || !a.eps) return;
+      var a = aired && aired[key];
+      if (!a || !a.eps) return;
+      if (isListKey(key)) {
+        var it = listed[key];
+        byTitle[key] = recentAired(a.eps, now).map(function (ep) {
+          return { id: idOf(key, ep), key: key, title: it.name, s: ep.s, n: ep.n, label: label(ep), at: ep.at, name: ep.name, listId: it.id, poster: it.poster || null };
+        });
+        return;
+      }
+      var t = lib.titles[key];
+      if (!t) return;
       byTitle[key] = newEpisodes(a.eps, t.entries, now).map(function (ep) {
         return { id: idOf(key, ep), key: key, title: t.title, s: ep.s, n: ep.n, label: label(ep), at: ep.at, name: ep.name };
       });
@@ -186,7 +211,7 @@
     function newest(a, b) { return (b.at - a.at) || (a.id < b.id ? -1 : 1); }
     Object.keys(byProfile).forEach(function (pid) { byProfile[pid].sort(newest); });
     all.sort(newest);
-    return { byProfile: byProfile, all: all, followed: Object.keys(followers), candidates: Object.keys(cand) };
+    return { byProfile: byProfile, all: all, followed: Object.keys(followers), candidates: Object.keys(cand), listed: listed };
   }
 
   /** Episodes that were new before and are on the stick now: they go to the profile's history ("A apărut pe stick"). */
@@ -226,7 +251,7 @@
     });
   }
 
-  var api = { followed: followed, candidates: candidates, seasonSeen: seasonSeen, parseAired: parseAired, stickIndex: stickIndex, newEpisodes: newEpisodes, onStick: onStick, stale: stale,
+  var api = { followed: followed, candidates: candidates, LIST: LIST, isListKey: isListKey, listSeries: listSeries, seasonSeen: seasonSeen, parseAired: parseAired, stickIndex: stickIndex, newEpisodes: newEpisodes, onStick: onStick, stale: stale,
     build: build, arrivals: arrivals, keepHistory: keepHistory, fetchAired: fetchAired, label: label, idOf: idOf,
     FOLLOW_MS: FOLLOW_MS, NEW_MS: NEW_MS, REFRESH_MS: REFRESH_MS, RETRY_MS: RETRY_MS, HISTORY_MS: HISTORY_MS };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.neweps = api; }

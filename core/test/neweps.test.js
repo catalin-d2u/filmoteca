@@ -122,6 +122,24 @@ test('build: per profile, newest first, the followers on each episode', function
   assert.deepStrictEqual(r2.byProfile.cat.map(function (x) { return x.label; }), ['S03E02', 'S03E01']);
 });
 
+test('Lista mea: a series in the list is followed without the stick or a season seen; films are not', function () {
+  var aired = {}; aired[N.LIST + 'tmt42'] = { eps: FRIEREN }; aired[N.LIST + 'al7'] = { eps: SPY }; aired[key('f4')] = { eps: FRIEREN };
+  var bear = { id: 'tmt42', name: 'Frieren (list)', kind: 'show', poster: 'https://img/p.jpg' }, film = { id: 'tmm1', name: 'Dune', kind: 'movie' }, amovie = { id: 'al9', name: 'X', kind: 'anime', format: 'MOVIE' };
+  var r = N.build([{ profileId: 'cat', prog: {}, listed: [bear, film, amovie, null] }, { profileId: 'ana', prog: {}, listed: [bear, { id: 'al7', name: 'SPY x FAMILY', kind: 'anime' }] }], lib, aired, NOW);
+  assert.deepStrictEqual(r.byProfile.cat.map(function (x) { return x.label; }), ['S02E06', 'S02E05', 'S02E04', 'S02E03'], 'everything aired in the last 30 days (nothing of it is on the stick)');
+  assert.strictEqual(r.byProfile.cat[0].id, 'list:tmt42|s2e6');
+  assert.strictEqual(r.byProfile.cat[0].listId, 'tmt42'); assert.strictEqual(r.byProfile.cat[0].poster, 'https://img/p.jpg'); assert.strictEqual(r.byProfile.cat[0].title, 'Frieren (list)');
+  assert.deepStrictEqual(r.byProfile.ana.map(function (x) { return x.label; }), ['S03E02', 'S02E06', 'S03E01', 'S02E05', 'S02E04', 'S02E03']);
+  assert.deepStrictEqual(r.all.filter(function (x) { return x.id === 'list:tmt42|s2e5'; })[0].followers, ['cat', 'ana']);
+  assert.deepStrictEqual(r.candidates.sort(), ['list:al7', 'list:tmt42'], 'films never asked about');
+  assert.ok(r.listed['list:tmt42'] === bear);
+  // came on the stick from the list lately: followed there (after the last episode on the stick), no season seen yet
+  var r2 = N.build([{ profileId: 'cat', prog: {}, arrived: [key('f4'), key('m1'), 'gone'] }], lib, aired, NOW);
+  assert.deepStrictEqual(r2.byProfile.cat.map(function (x) { return x.label; }), ['S02E06', 'S02E05']);
+  assert.deepStrictEqual(r2.candidates, [key('f4')]);
+  assert.deepStrictEqual(N.build([{ profileId: 'cat', prog: {}, listed: [bear] }], lib, {}, NOW).byProfile.cat, [], 'no air dates yet');
+});
+
 test('arrivals and history: an episode put on the stick leaves the new list and is remembered 30 days', function () {
   var aired = {}; aired[key('f4')] = { eps: FRIEREN };
   var before = N.build([{ profileId: 'cat', prog: { f3: W(2), f4: W(1) } }], lib, aired, NOW).byProfile.cat;

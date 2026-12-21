@@ -25,7 +25,8 @@ var AIRED = {
   'anime:spy-x-family': { at: NOW, eps: eps(1, 25, 900, 7).concat(eps(2, 12, 400, 7), [{ s: 3, n: 1, at: NOW - 70 * DAY }]).concat(eps(3, 10, 0.1, 7).slice(1)) },
   'anime:mob-psycho-100': { at: NOW, eps: eps(3, 12, 400, 7).concat(eps(4, 2, 3, 7)) },
   'anime:jujutsu-kaisen': { at: NOW, eps: eps(1, 24, 700, 7) },
-  'anime:dandadan': { at: NOW, eps: eps(1, 12, 300, 7).concat(eps(2, 2, 2, 7)) }
+  'anime:dandadan': { at: NOW, eps: eps(1, 12, 300, 7).concat(eps(2, 2, 2, 7)) },
+  'list:tmt999': { at: NOW, eps: eps(1, 8, 400, 7).concat(eps(2, 1, 2, 7)) }   // The Bear, in Cătălin's list, not on the stick
 };
 var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk: 'Jujutsu Kaisen' };
 
@@ -49,6 +50,8 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
     localStorage.setItem('hh.library', JSON.stringify({ files: a.files, scannedAt: new Date().toISOString() }));
     localStorage.setItem('hh.profiles', JSON.stringify([{ profileId: 'pcat', name: 'Cătălin', avatar: 'cozy-cat', color: '#3e63dd', createdAt: '1' }, { profileId: 'pana', name: 'Ana', avatar: 'cozy-bunny', color: '#d6409f', createdAt: '2' }]));
     function rec(id, w) { return { itemId: id, positionMs: w ? 1440000 : 600000, durationMs: 1440000, watched: !!w, hlc: hlc.tick(), device: 'tv' }; }
+    localStorage.setItem('hh.recs.pcat', JSON.stringify({ list: { items: { tmt999: { c: { id: 'tmt999', src: 'tmdb', type: 'tv', tmdbId: 999, name: 'The Bear', year: 2022, kind: 'show' }, at: a.now - 5 * 86400000 },
+      tmm5: { c: { id: 'tmm5', src: 'tmdb', type: 'movie', tmdbId: 5, name: 'Dune', year: 2021, kind: 'movie' }, at: a.now - 6 * 86400000 } } } }));
     localStorage.setItem('hh.progress.pcat', JSON.stringify({ f1_fr4: rec('f1_fr4', true), f1_spy9: rec('f1_spy9', true), f1_jjk16: rec('f1_jjk16'), f1_dan1: rec('f1_dan1', true) }));
     localStorage.setItem('hh.progress.pana', JSON.stringify({ f1_fr3: rec('f1_fr3', true), f1_mob1: rec('f1_mob1', true) }));
     localStorage.setItem('hh.aired', JSON.stringify(a.aired));
@@ -63,13 +66,13 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   var keys = await page.evaluate(function () { return Object.keys(Data.lib().titles); });
   console.log('titles: ' + keys.join(', '));
   var dots = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.newdot'), function (d) { return d.textContent; }); });
-  check(dots.join(',') === '3,3', 'numbers on "Cine se uită?": ' + dots.join(','));
+  check(dots.join(',') === '4,3', 'numbers on "Cine se uită?": ' + dots.join(','));
   await page.screenshot({ path: path.join(out, '1-cine-se-uita.jpg'), type: 'jpeg', quality: 85 });
   await page.keyboard.press('Enter');
   await page.waitForSelector('.hero');
   await sleep(1800);
   var pop = await page.evaluate(function () { var p = document.getElementById('nb-pop'); return p ? { auto: p.classList.contains('auto'), items: Array.prototype.map.call(p.querySelectorAll('.ni b'), function (b) { return b.textContent; }) } : null; });
-  check(pop && pop.auto && pop.items.length === 3, 'the window opened by itself: ' + JSON.stringify(pop));
+  check(pop && pop.auto && pop.items.length === 4 && /The Bear S02E01/.test(pop.items.join('|')), 'the window opened by itself: ' + JSON.stringify(pop));
   await page.screenshot({ path: path.join(out, '2-intri-pe-profil.jpg'), type: 'jpeg', quality: 85 });
   await sleep(9500);
   check(await page.evaluate(function () { return !document.getElementById('nb-pop'); }), 'closed by itself after 10 s');
@@ -80,7 +83,7 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   await page.evaluate(function () { document.getElementById('b-bell').click(); });
   await sleep(600);
   var list = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('#nb-pop .ni'), function (n) { return (n.classList.contains('read') ? '(read) ' : '') + n.querySelector('b').textContent; }); });
-  check(list.length === 4 && /read/.test(list[3]), 'the bell: ' + JSON.stringify(list));
+  check(list.length === 5 && /read/.test(list[4]), 'the bell: ' + JSON.stringify(list));
   await page.screenshot({ path: path.join(out, '4-clopotel.jpg'), type: 'jpeg', quality: 85 });
   await page.keyboard.press('Escape'); await sleep(300);
   check(await page.evaluate(function () { return !document.getElementById('nb-pop') && Nav.current().id === 'b-bell'; }), 'Back closes it, focus on the bell');
@@ -103,7 +106,11 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   await page.evaluate(function () { App.go('mylist'); });
   await sleep(1500);
   var row = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.card.nep .cap2'), function (c) { return c.textContent; }); });
-  check(row.length === 4, 'Lista mea row: ' + JSON.stringify(row));
+  check(row.length === 5, 'Lista mea row: ' + JSON.stringify(row));
+  check(await page.evaluate(function () {
+    var c = document.querySelector('.card.nep[data-rec="tmt999"]'), card = document.querySelector('.card.rec[data-rec="tmt999"]');
+    return !!c && /Lista mea/.test(c.textContent) && !!card && !!card.querySelector('.newb') && !document.querySelector('.card.rec[data-rec="tmm5"] .newb');
+  }), 'The Bear (in the list, not on the stick): in the row (opens its list page) and "Episod nou" on its list card; the film has none');
   check(await page.evaluate(function () { return !/Dandadan/.test(document.querySelector('.card.nep') ? Array.prototype.map.call(document.querySelectorAll('.card.nep'), function (c) { return c.textContent; }).join('|') : '') && !NewEps.all().some(function (x) { return /Dandadan/.test(x.title); }); }),
     'Dandadan (one episode tried, season 2 out now) gives no news');
   await page.screenshot({ path: path.join(out, '5-lista-mea.jpg'), type: 'jpeg', quality: 85 });

@@ -14,14 +14,43 @@
   function progOf(pid) { var p = Data.lsGet('hh.progress.' + pid, {}); return p && typeof p === 'object' ? p : {}; }
   function list(key, pid, d) { var v = Data.lsGet(key + pid, d); return Array.isArray(d) ? (Array.isArray(v) ? v : d) : (v && typeof v === 'object' && !Array.isArray(v) ? v : d); }
   function sigOf(r) { return JSON.stringify(Object.keys(r.byProfile).sort().map(function (k) { return k + ':' + r.byProfile[k].map(function (x) { return x.id; }).join(','); })); }
+  /* "Lista mea" (2026-12-20): each profile's series kept in its list (not on the stick yet), and those of the list that
+   * came on the stick in the last 60 days (followed there before a season is seen). */
+  var listsMemo = null;
+  function lists(ps) {
+    var out = {}, since = Date.now() - N.FOLLOW_MS, check = null, lib = Data.lib();
+    if (!window.Recs) return out;
+    // worked out again only when the library or one of the lists changed (each change makes a new record object)
+    var recs = ps.map(function (p) { try { return Recs.local(p.profileId).list; } catch (e) { return null; } });
+    if (listsMemo && listsMemo.lib === lib && listsMemo.recs.length === recs.length && listsMemo.recs.every(function (x, i) { return x === recs[i]; }) &&
+        Date.now() - listsMemo.at < 3600000) return listsMemo.out;
+    ps.forEach(function (p) {
+      var pid = p.profileId, listed = [], arrived = [];
+      try {
+        check = check || Recs.stickCheck();
+        Recs.list(pid).forEach(function (x) { var t = check(x.c); if (t) arrived.push(t.key); else listed.push(x.c); });
+        Recs.arrivedSince(pid, since).forEach(function (c) { var t = check(c); if (t) arrived.push(t.key); });
+      } catch (e) { /* the list is not readable: as if empty */ }
+      out[pid] = { listed: listed, arrived: arrived, sig: listed.map(function (c) { return c.id; }).join(',') + '/' + arrived.join(',') };
+    });
+    listsMemo = { lib: lib, recs: recs, at: Date.now(), out: out };
+    return out;
+  }
+  function norm(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+  /** The same episode under another key (a series of the list that came on the stick): shown once, not twice. */
+  function aliasOf(x) { return 'a:' + norm(x.title) + '|s' + x.s + 'e' + x.n; }
+  function seenIn(seen, x) { return !!(seen[x.id] || seen[aliasOf(x)]); }
   function changed() { memo = null; listeners.forEach(function (fn) { try { fn(); } catch (e) { /* ignore */ } }); }
 
   /* The lists for the library and the progress as they are now; the profile's list from before is compared with it, and
    * the episodes that left it because they are on the stick go to its history. Drawn again only when something changed. */
   function current() {
-    var lib = Data.lib(), ps = profiles(), sig = ps.map(function (p) { return p.profileId; }).join(',');
+    var lib = Data.lib(), ps = profiles(), ls = lists(ps), sig = ps.map(function (p) { return p.profileId + ':' + ls[p.profileId].sig; }).join(',');
     if (memo && memo.lib === lib && memo.sig === sig && memo.airedAt === airedAt && Date.now() - memo.at < 3600000) return memo.r;
-    var now = Date.now(), r = N.build(ps.map(function (p) { return { profileId: p.profileId, prog: progOf(p.profileId) }; }), lib, aired, now);
+    var now = Date.now(), r = N.build(ps.map(function (p) {
+      var l = ls[p.profileId] || {};
+      return { profileId: p.profileId, prog: progOf(p.profileId), listed: l.listed || [], arrived: l.arrived || [] };
+    }), lib, aired, now);
     var fol = {}; r.candidates.forEach(function (k) { fol[k] = true; });
     ps.forEach(function (p) {
       var pid = p.profileId, before = list('hh.neweps.last.', pid, []), mine = r.byProfile[pid] || [], ids = {};
@@ -61,26 +90,30 @@
     if (!(Data.settings.share && Data.settings.share.host)) return Promise.resolve(false);
     busy = true; lastRun = Date.now();
     var ps = profiles(), sigBefore = sigOf(current());
-    return ps.reduce(function (p, x) { return p.then(function () { return Data.progressFor(x.profileId).catch(function () {}); }); }, Promise.resolve()).then(function () {
+    return ps.reduce(function (p, x) {
+      return p.then(function () { return Data.progressFor(x.profileId).catch(function () {}); })
+        .then(function () { return window.Recs ? Recs.load(x.profileId).catch(function () {}) : null; });   // its Lista mea
+    }, Promise.resolve()).then(function () {
       memo = null;
       var lib = Data.lib(), r = current(), now = Date.now(), failures = 0;
       var progChanged = sigOf(r) !== sigBefore;
       // a series that ended (by the details already known) is asked again only once a week
       var todo = r.candidates.filter(function (k) {
-        if (!lib.titles[k] || !N.stale(aired[k], now)) return false;
+        if (!(lib.titles[k] || r.listed[k]) || !N.stale(aired[k], now)) return false;
         var m = Meta.get(k), a = aired[k];
         return !(m && m.endYear && !m.running && a && a.eps && !a.failed && now - a.at < 7 * 864e5);
       }).slice(0, MAX_FETCH);
       function next(i) {
         if (i >= todo.length || failures >= 3 || (window.Player && Player.isOpen())) return Promise.resolve();
-        var key = todo[i], t = lib.titles[key], m = Meta.get(key), old = aired[key] || {};
-        var fromTvmaze = m && m.source === 'tvmaze', q = { title: (fromTvmaze && m.name) || t.title, year: (fromTvmaze ? m.year : t.year) || null,
+        var key = todo[i], t = lib.titles[key], it = r.listed[key], m = t ? Meta.get(key) : null, old = aired[key] || {};
+        var fromTvmaze = m && m.source === 'tvmaze', title = it ? it.name : (fromTvmaze && m.name) || t.title;
+        var q = { title: title, year: (it ? it.year : fromTvmaze ? m.year : t.year) || null,
           tvmazeId: (fromTvmaze ? +m.sourceId || null : null) || old.tvmazeId || null };   // a corrected match wins
         return Luna.svc('airedFetch', q, 40000).then(function (a) {
           aired[key] = { at: Date.now(), tvmazeId: a.tvmazeId || null, eps: a.eps ? slim(a.eps, Date.now()) : null };
         }, function (e) {
           failures++; aired[key] = { at: Date.now(), failed: true, tvmazeId: old.tvmazeId || null, eps: old.eps || null };
-          if (window.Diag) Diag.log('warn', 'new episodes: TVmaze did not answer for "' + t.title + '": ' + e.message);
+          if (window.Diag) Diag.log('warn', 'new episodes: TVmaze did not answer for "' + title + '": ' + e.message);
         }).then(function () { return next(i + 1); });
       }
       return next(0).then(function () {
@@ -95,13 +128,14 @@
   }
 
   function forProfile(pid) { return (current().byProfile[pid] || []).slice(); }
-  function unseen(pid) { var seen = list('hh.neweps.seen.', pid, {}); return forProfile(pid).filter(function (x) { return !seen[x.id]; }); }
+  function unseen(pid) { var seen = list('hh.neweps.seen.', pid, {}); return forProfile(pid).filter(function (x) { return !seenIn(seen, x); }); }
   function markSeen(pid) {
-    var seen = list('hh.neweps.seen.', pid, {}), n = 0;
-    forProfile(pid).forEach(function (x) { if (!seen[x.id]) { seen[x.id] = Date.now(); n++; } });
+    var seen = list('hh.neweps.seen.', pid, {}), n = 0, now = Date.now();
+    forProfile(pid).forEach(function (x) { if (!seenIn(seen, x)) { seen[x.id] = now; seen[aliasOf(x)] = now; n++; } });
     if (n) Data.lsSet('hh.neweps.seen.' + pid, seen);
   }
-  function isSeen(pid, id) { return !!list('hh.neweps.seen.', pid, {})[id]; }
+  /** x: an episode of the lists (or its id). */
+  function isSeen(pid, x) { var seen = list('hh.neweps.seen.', pid, {}); return typeof x === 'string' ? !!seen[x] : seenIn(seen, x); }
   function history(pid) { current(); return N.keepHistory(list('hh.neweps.hist.', pid, []), [], Date.now()); }
   function hasNew(pid, key) { return forProfile(pid).some(function (x) { return x.key === key; }); }
 

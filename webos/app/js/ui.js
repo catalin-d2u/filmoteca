@@ -392,11 +392,11 @@
   }
   function agoText(at) { var d = dayDiff(at); return d <= 0 ? T.neToday : d === 1 ? T.neYesterday : T.neDaysAgo.replace('{n}', d); }
   function bellItem(x, i, read) {
-    var m = Meta.get(x.key), img = m && m.poster;
+    var m = x.listId ? null : Meta.get(x.key), img = x.listId ? x.poster : m && m.poster;
     return '<div class="ni' + (read ? ' read' : '') + '" data-f data-id="nb:' + i + '" data-ne="' + esc(x.id) + '" data-key="' + esc(x.key) + '"' + (read ? ' data-read="1"' : '') + '>' +
-      (read || NewEps.isSeen(profile.profileId, x.id) ? '' : '<i class="nu"></i>') + '<span class="nimg">' + ph(x.title, x.key) + (img ? Meta.img(img) : '') + '</span>' +
+      (read || NewEps.isSeen(profile.profileId, x) ? '' : '<i class="nu"></i>') + '<span class="nimg">' + ph(x.title, x.key) + (img ? (x.listId ? recImg(img) : Meta.img(img)) : '') + '</span>' +
       '<div class="ntx"><b>' + esc((read ? T.neArrived : T.neItem).replace('{title}', x.title).replace('{ep}', x.label)) + '</b><small>' +
-      esc(read ? agoText(x.arrivedAt) : airedText(x.at) + ' · ' + T.neNotOnStick) + '</small></div></div>';
+      esc(read ? agoText(x.arrivedAt) : airedText(x.at) + ' · ' + (x.listId ? T.neFromList : T.neNotOnStick)) + '</small></div></div>';
   }
   /** auto: the window that opens by itself (only the episodes not shown yet); else the bell's whole list. */
   function openBell(auto) {
@@ -1458,11 +1458,14 @@
       var names = {}; profilesCache.forEach(function (p) { names[p.profileId] = p.name; });
       return '<div class="row-block" data-vis="170"><div class="rowname">' + esc(T.neRow) + ' <small>' + all.length + ' · ' + esc(T.neRowHint) + '</small></div><div class="row"><div class="row-track">' +
         all.map(function (x) {
-          var m = Meta.get(x.key), who = x.followers.map(function (id) { return names[id]; }).filter(Boolean);
+          var m = x.listId ? null : Meta.get(x.key), who = x.followers.map(function (id) { return names[id]; }).filter(Boolean);
           var whoText = who.length > 1 ? who.slice(0, -1).join(', ') + T.neAnd + who[who.length - 1] : who[0] || '';
-          return '<div class="card nep" data-f data-id="ln:' + esc(x.id) + '" data-title="' + esc(x.key) + '"><div class="art-box">' + ph(x.title, x.key) + (m && m.poster ? Meta.img(m.poster) : '') +
+          // a series of the list (not on the stick): OK opens its page in the list; one on the stick: its page there
+          var open = x.listId ? 'data-rec="' + esc(x.listId) + '"' : 'data-title="' + esc(x.key) + '"';
+          var art = x.listId ? recImg(x.poster) : m && m.poster ? Meta.img(m.poster) : '';
+          return '<div class="card nep" data-f data-id="ln:' + esc(x.id) + '" ' + open + '><div class="art-box">' + ph(x.title, x.key) + art +
             '<span class="newb">' + esc(T.neNew) + '</span><span class="date">' + esc(x.label) + '</span><span class="nedl">' + Icon.x('download') + ' ' + esc(T.neToDownload) + '</span></div>' +
-            '<div class="cap"><b>' + esc(x.title) + '</b> · ' + esc(x.label) + '</div><div class="cap2">' + esc(airedText(x.at) + (whoText ? ' · ' + T.neFollowedBy.replace('{names}', whoText) : '')) + '</div></div>';
+            '<div class="cap"><b>' + esc(x.title) + '</b> · ' + esc(x.label) + '</div><div class="cap2">' + esc(airedText(x.at) + (whoText ? ' · ' + (x.listId ? T.neListOf : T.neFollowedBy).replace('{names}', whoText) : '')) + '</div></div>';
         }).join('') + '</div></div></div>';
     }
     function draw() {
@@ -1478,7 +1481,7 @@
           var mine = list.filter(function (x) { return x.c.kind === k; }); if (!mine.length) return;
           body += '<div class="row-block" data-vis="170"><div class="rowname">' + esc(kindName(k)) + ' <small>' + mine.length + '</small></div><div class="row"><div class="row-track" data-grow="l' + k + '">' +
             growList('l' + k, 'mylist', mine, function (x) { return 'l' + k + ':' + x.c.id; }, function (x) {
-              return '<div class="card rec" data-f data-onfocus="1" data-id="l' + k + ':' + esc(x.c.id) + '" data-rec="' + esc(x.c.id) + '"><div class="art-box">' + ph(x.c.name, x.c.id) + recImg(x.c.poster) + '</div>' +
+              return '<div class="card rec" data-f data-onfocus="1" data-id="l' + k + ':' + esc(x.c.id) + '" data-rec="' + esc(x.c.id) + '"><div class="art-box">' + ph(x.c.name, x.c.id) + recImg(x.c.poster) + newBadge(HH.neweps.LIST + x.c.id) + '</div>' +
                 '<div class="cap">' + esc(x.c.name) + '</div><div class="cap2">' + esc(whenAdded(x.at)) + '</div></div>';
             }, 12) + '</div></div></div>';
         });

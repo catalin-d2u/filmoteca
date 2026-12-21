@@ -254,6 +254,11 @@
   // ---------- "Lista mea" and "Nu mă interesează" ----------
   function listOf(pid) { return R.listItems(local(pid).list); }
   function inList(pid, id) { var it = local(pid).list.items[id]; return !!(it && !it.removed); }
+  /** Titles of the list that came on the stick since `since` (ms): their short notes {id, name, kind} ("Episoade noi"). */
+  function arrivedSince(pid, since) {
+    var it = local(pid).list.items || {};
+    return Object.keys(it).filter(function (id) { return it[id].removed === 'arrived' && it[id].c && (it[id].at || 0) >= since; }).map(function (id) { return it[id].c; });
+  }
   function addToList(pid, c, from) {
     var L = local(pid), now = Date.now(); known[c.id] = c;
     L.list = R.listAdd(L.list, c, from, now);
@@ -374,7 +379,7 @@
   window.Recs = {
     load: load, remember: remember, rememberNow: rememberNow, compute: compute, cached: cached, visible: visible,
     cancel: function () { gen++; busyFor = null; },
-    list: listOf, inList: inList, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived, englishNames: englishNames,
+    list: listOf, inList: inList, arrivedSince: arrivedSince, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived, englishNames: englishNames,
     details: detailsOf, find: find, local: local, excluder: excluder, stickTrailer: stickTrailer,
     tmdbGet: tmdbGet, stickCheck: stickCheck, know: function (c) { if (c && c.id) known[c.id] = c; }
   };

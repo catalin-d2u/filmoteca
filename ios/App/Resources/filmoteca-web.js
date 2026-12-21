@@ -1582,7 +1582,7 @@ var RO = {
   neAiredToday: 'a apărut azi, {time}', neAiredYesterday: 'a apărut ieri', neAiredDays: 'a apărut acum {n} zile', neDaysAgo: 'acum {n} zile', neToday: 'azi', neYesterday: 'ieri',
   neAutoFoot: 'Dispare singur în 10 s · OK: îl vezi în Lista mea · Back: închide', neFoot: 'OK pe un episod nou: Lista mea · cele de pe stick: pagina serialului · Back: închide',
   neNothing: 'Nimic nou deocamdată. Aici apar episoadele noi ale serialelor și anime-urilor pe care le urmărești.',
-  neRow: 'Episoade noi · de descărcat', neRowHint: 'ale tuturor profilurilor, ca să știi ce să pui pe stick', neFollowedBy: 'urmărit de {names}', neAnd: ' și ',
+  neRow: 'Episoade noi · de descărcat', neRowHint: 'ale tuturor profilurilor, ca să știi ce să pui pe stick', neFollowedBy: 'urmărit de {names}', neListOf: 'în Lista mea: {names}', neFromList: 'din Lista mea, încă nu e pe stick', neAnd: ' și ',
   neToDownload: 'De descărcat',
   srTitle: 'Caută', srType: 'Scrie un titlu…', srSpace: 'Spațiu', srDel: 'Șterge', srClear: 'Golește',
   srHint: 'Rezultatele apar pe măsură ce scrii: întâi ce e pe stick, apoi ce găsește TMDB. Merg și cifrele de pe telecomandă.',
@@ -1692,7 +1692,7 @@ var EN = {
   neAiredToday: 'aired today, {time}', neAiredYesterday: 'aired yesterday', neAiredDays: 'aired {n} days ago', neDaysAgo: '{n} days ago', neToday: 'today', neYesterday: 'yesterday',
   neAutoFoot: 'Closes by itself in 10 s · OK: see it in My list · Back: close', neFoot: 'OK on a new episode: My list · ones on the stick: the series page · Back: close',
   neNothing: 'Nothing new yet. New episodes of the series and anime you follow show up here.',
-  neRow: 'New episodes · to download', neRowHint: 'for every profile, so you know what to put on the stick', neFollowedBy: 'followed by {names}', neAnd: ' and ',
+  neRow: 'New episodes · to download', neRowHint: 'for every profile, so you know what to put on the stick', neFollowedBy: 'followed by {names}', neListOf: 'in My list: {names}', neFromList: 'from My list, not on the stick yet', neAnd: ' and ',
   neToDownload: 'To download',
   srTitle: 'Search', srType: 'Type a title…', srSpace: 'Space', srDel: 'Delete', srClear: 'Clear',
   srHint: 'Results show as you type: first what is on the stick, then what TMDB finds. The number keys on the remote work too.',
@@ -2056,6 +2056,11 @@ document.documentElement.lang = window.LANG;
   // ---------- "Lista mea" and "Nu mă interesează" ----------
   function listOf(pid) { return R.listItems(local(pid).list); }
   function inList(pid, id) { var it = local(pid).list.items[id]; return !!(it && !it.removed); }
+  /** Titles of the list that came on the stick since `since` (ms): their short notes {id, name, kind} ("Episoade noi"). */
+  function arrivedSince(pid, since) {
+    var it = local(pid).list.items || {};
+    return Object.keys(it).filter(function (id) { return it[id].removed === 'arrived' && it[id].c && (it[id].at || 0) >= since; }).map(function (id) { return it[id].c; });
+  }
   function addToList(pid, c, from) {
     var L = local(pid), now = Date.now(); known[c.id] = c;
     L.list = R.listAdd(L.list, c, from, now);
@@ -2176,7 +2181,7 @@ document.documentElement.lang = window.LANG;
   window.Recs = {
     load: load, remember: remember, rememberNow: rememberNow, compute: compute, cached: cached, visible: visible,
     cancel: function () { gen++; busyFor = null; },
-    list: listOf, inList: inList, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived, englishNames: englishNames,
+    list: listOf, inList: inList, arrivedSince: arrivedSince, listCount: function (pid) { return listOf(pid).length; }, addToList: addToList, removeFromList: removeFromList, nope: nope, arrived: arrived, englishNames: englishNames,
     details: detailsOf, find: find, local: local, excluder: excluder, stickTrailer: stickTrailer,
     tmdbGet: tmdbGet, stickCheck: stickCheck, know: function (c) { if (c && c.id) known[c.id] = c; }
   };
