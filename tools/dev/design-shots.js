@@ -107,6 +107,7 @@ var FILES = LIST.map(function (f, i) {
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.readyState >= 2 && v.currentTime > 60; }, null, { timeout: 60000 }); await sleep(1500);
   }
   await part('player', async function () {
+    await ev(function () { window.__hhPauseAmbientMs = 9000; });
     await openAt(); await key('ArrowUp'); await ev(fix); await sleep(500); await ev(fix); await shot('20-player-controale');
     await ev(function () { Nav.focus(document.getElementById('osd-seek')); }); await key('ArrowRight', 5, 120); await ev(fix); await sleep(250); await shot('21-player-derulare'); await sleep(2500);
   });
