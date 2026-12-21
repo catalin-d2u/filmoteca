@@ -23,7 +23,9 @@ test('hhmm pads hours and minutes', function () {
 
 test('tags: time of day only', function () {
   assert.ok(C.fits('any', at(2026, 7, 1, 3)));
-  assert.ok(C.fits('day', at(2026, 7, 1, 5)) && C.fits('day', at(2026, 7, 1, 17, 59)) && !C.fits('day', at(2026, 7, 1, 18)));
+  assert.ok(C.fits('morning', at(2026, 7, 1, 5)) && C.fits('morning', at(2026, 7, 1, 11, 59)) && !C.fits('morning', at(2026, 7, 1, 12)) && !C.fits('morning', at(2026, 7, 1, 4, 59)));
+  assert.ok(C.fits('noon', at(2026, 7, 1, 11)) && C.fits('noon', at(2026, 7, 1, 14, 59)) && !C.fits('noon', at(2026, 7, 1, 15)) && !C.fits('noon', at(2026, 7, 1, 10, 59)));
+  assert.ok(!C.fits('day', at(2026, 7, 1, 12)));
   assert.ok(C.fits('eve', at(2026, 7, 1, 18)) && C.fits('eve', at(2026, 7, 1, 22, 59)) && !C.fits('eve', at(2026, 7, 1, 23)));
   assert.ok(C.fits('night', at(2026, 7, 1, 23)) && C.fits('night', at(2026, 7, 1, 4, 59)) && !C.fits('night', at(2026, 7, 1, 5)));
   ['treats', 'xmas', 'newyear', 'winter'].forEach(function (t) { assert.ok(!C.fits(t, at(2026, 12, 25, 12)), t + ': generic messages only (the user, 2026-12-21)'); });
@@ -72,8 +74,9 @@ test('the TV texts: every message has a known tag and none is about winter or a 
   [RO, EN].forEach(function (L) {
     assert.ok(L.pauseMsgs.length >= 15, L.pauseMsgs.length);
     L.pauseMsgs.forEach(function (m) {
-      assert.ok(['any', 'day', 'eve', 'night'].indexOf(m[1]) >= 0, m[1]);
+      assert.ok(['any', 'morning', 'noon', 'eve', 'night'].indexOf(m[1]) >= 0, m[1]);
       assert.ok(!/frig|cold|ninge|snow|crăciun|christmas|cozonac|cake|la mulți ani|new year/i.test(m[0]), m[0]);
+      assert.ok(!/episod/i.test(m[0]), 'fits films too: ' + m[0]);
     });
     ['greet_morning', 'greet_day', 'greet_evening', 'greet_night', 'pauseEndsAt'].forEach(function (k) { assert.ok(L[k], k); });
   });

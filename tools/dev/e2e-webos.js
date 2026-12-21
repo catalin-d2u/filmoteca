@@ -465,6 +465,27 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
           known: T.pauseMsgs.some(function (x) { return Data.lsGet('hh.profiles', []).some(function (p) { return x[0].split('{name}').join(p.name) === (m && m.textContent); }); }) }; }));
     }
     await page.screenshot({ path: path.join(shots, '12b3-pause-screen-cozy.png') });
+    // the worst case: a long title, a 3-line description and the text moved to each of its spots (OLED): the block stays
+    // inside the screen and the message never goes under the "Pauză" pill
+    await page.keyboard.press('ArrowUp');
+    await page.evaluate(function () { window.__hhOrigEp2 = Meta.episode; Meta.episode = function () { return { overview: 'Words to fill three lines of the description nicely. '.repeat(12) }; };
+      window.__hhOrigTitle = document.getElementById('osd-title').textContent; document.getElementById('osd-title').textContent = 'The Lord of the Rings: The Rings of Power and Some More Words';
+      Player.onKey({ keyCode: 27 }); });
+    await page.waitForSelector('#pausescr.on', { timeout: 5000 });
+    var worst = await page.evaluate(function () {
+      var b = document.getElementById('pausescr'), q = b.querySelector('.pmq'), z = b.querySelector('.pmz'), out = [];
+      [[0, 0, 0, 0], [0, 60, -40, -30], [160, 40, -60, 10], [160, -70, 0, -50], [60, -40, -20, -20]].forEach(function (s) {
+        q.style.transition = z.style.transition = 'none';
+        q.style.transform = 'translate3d(' + s[0] + 'px,' + s[1] + 'px,0)'; z.style.transform = 'translate3d(' + s[2] + 'px,' + s[3] + 'px,0)';
+        var r = b.querySelector('.q').getBoundingClientRect(), m = b.querySelector('.cmsg').getBoundingClientRect(), e = b.querySelector('.cend').getBoundingClientRect(), p = b.querySelector('.pz').getBoundingClientRect();
+        var hit = function (a) { return !(a.right <= p.left || a.left >= p.right || a.bottom <= p.top || a.top >= p.bottom); };
+        out.push({ top: Math.round(r.top), bottom: Math.round(r.bottom), hit: hit(m) || hit(e), h1: Math.round(b.querySelector('h1').getBoundingClientRect().height) });
+      });
+      q.style.transform = z.style.transform = ''; return out; });
+    await page.keyboard.press('ArrowUp');
+    await page.evaluate(function () { Meta.episode = window.__hhOrigEp2; document.getElementById('osd-title').textContent = window.__hhOrigTitle; });
+    step('pause screen, worst case (long title, 3-line description, every spot): inside the screen, never under the "Pauză" pill',
+      worst.every(function (x) { return x.top >= 50 && x.bottom <= 1030 && !x.hit && x.h1 < 120; }), JSON.stringify(worst));
     step('pause screen: clock, a message that changes every time (from the generic list, the name put in) and the time the episode would end',
       cz.every(function (x) { return /^\d\d:\d\d$/.test(x.clk) && x.msg && x.known && x.mug && /\d\d:\d\d$/.test(x.end || '') && x.bottom < 1040 && x.msg.indexOf('{name}') < 0; }) &&
       cz.every(function (x, i) { return !i || x.msg !== cz[i - 1].msg; }), JSON.stringify(cz));

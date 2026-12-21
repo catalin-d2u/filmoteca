@@ -251,7 +251,7 @@
     function draw(list) {
       var note = !manage && extendDue() ? '<div class="who-note"><span class="who-note-i">!</span><div class="who-note-t"><b>' + T.extendTitle + '</b>' + T.extendText + '</div>' +
         '<span class="obtn sm" data-f id="b-ext-ok">' + T.extendDone + '</span><span class="obtn sm" data-f id="b-ext-later">' + T.later + '</span></div>' : '';
-      screenEl.innerHTML = '<div class="page who' + (manage ? ' manage' : '') + (note ? ' has-note' : '') + '">' + BRAND + (manage ? '' : '<div class="who-clock" id="who-clock"></div>') +
+      screenEl.innerHTML = '<div class="page who' + (manage ? ' manage' : '') + (note ? ' has-note' : '') + (list.length >= 6 ? ' many' : '') + '">' + BRAND + (manage ? '' : '<div class="who-clock" id="who-clock"></div>') +
         '<div class="who-main">' + (manage ? '' : '<div class="who-greet" id="who-greet"></div>') + '<h1 class="who-title">' + (manage ? T.manageProfiles : T.whoIsWatching) + '</h1><div class="profiles">' +
         list.map(function (p) { return '<div class="profile" data-f data-id="p-' + esc(p.profileId) + '" data-pid="' + esc(p.profileId) + '"' + (p.profileId === (manage ? params.last : S.lastProfileId) ? ' data-first' : '') + '><div class="avatar" style="' + avBg(p.avatar, p.color) + '">' + HH.avatars.svg(p.avatar) + (manage ? '<span class="edit-ov">' + Icon.x('edit') + '</span>' : '') + '</div>' + (manage ? '' : newDot(p.profileId)) + '<div class="pname">' + esc(p.name) + '</div>' + (manage ? '' : newSub(p.profileId)) + '</div>'; }).join('') +
         (manage ? '' : '<div class="profile add" data-f data-id="p-new" id="p-new"><div class="avatar"><span class="plus"></span></div><div class="pname">' + T.addProfile + '</div></div>') + '</div>' +

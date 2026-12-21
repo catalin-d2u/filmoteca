@@ -573,6 +573,7 @@
   }
   // ---------- pause screen: paused for 10 s with no bar → "Te uiți la", the title and the episode (any key goes back) ----------
   var pauseTimer = null, lastPauseMsg = null;
+  function endsAt(now, remSec) { return T.pauseEndsAt.replace('{t}', HH.cozy.hhmm(new Date(now.getTime() + remSec * 1000))); }
   function armPauseScreen() { clearTimeout(pauseTimer); var st = state; pauseTimer = setTimeout(function () { if (state === st) showPauseScreen(); }, window.__hhPauseScreenMs || 10000); }
   function showPauseScreen() {
     if (!v || !v.paused || v.ended || !session || !state.firstFrame || state.closing || state.nextPending || state.loading || state.upnext || state.userSeekTarget !== null ||
@@ -590,7 +591,7 @@
     // episode would end if it went on now
     var now = new Date(), msg = HH.cozy.pausePick(T.pauseMsgs, now, profile && profile.name, lastPauseMsg);
     if (msg) lastPauseMsg = msg.raw;
-    var ends = d ? T.pauseEndsAt.replace('{t}', HH.cozy.hhmm(new Date(now.getTime() + Math.max(0, d - t) * 1000))) : '';
+    var rem = d && isFinite(d) ? Math.max(0, d - t) : 0, ends = rem ? endsAt(now, rem) : '';
     var cozy = '<div class="cozy"><div class="cclk">' + HH.cozy.hhmm(now) + '</div>' + (msg ? '<div class="cmsg">' + Icon.x('mug') + '<span>' + esc(msg.text) + '</span></div>' : '') +
       (ends ? '<div class="cend">' + esc(ends) + '</div>' : '') + '</div>';
     stopPauseMotion();
@@ -618,7 +619,7 @@
   }
   // nothing may stand still on an OLED: the text moves to another spot every minute (it also drifts a little all the time),
   // the pictures change every 8 s, and after 5 minutes only a dim clock block is left, moving every 45 s
-  var QSPOTS = [[0, 0], [0, 90], [160, 60], [160, -110], [60, -60]], ZSPOTS = [[0, 0], [-40, -30], [-60, 10], [0, -50], [-20, -20]];   // paired so the two never meet
+  var QSPOTS = [[0, 0], [0, 60], [160, 40], [160, -70], [60, -40]], ZSPOTS = [[0, 0], [-40, -30], [-60, 10], [0, -50], [-20, -20]];   // paired so the two never meet
   var SVSPOTS = [[160, 560], [1060, 160], [180, 160], [1000, 600], [560, 380]];
   var pm = { slide: null, spot: null, amb: null, clock: null, fade: null, cozy: null, idx: 0, n: 0, k: 0 };
   function startPauseMotion(box) {
@@ -631,7 +632,13 @@
       setTimeout(function () { if (!prev.classList.contains('on')) prev.className = 'pslide'; }, 2000);   // its zoom stops once it has faded out
     }, slideMs);
     pm.spot = setInterval(function () { moveSpot(box, false); }, window.__hhPauseSpotMs || 60000);
-    pm.cozy = setInterval(function () { var c = box.querySelector('.cclk'); if (c) c.textContent = HH.cozy.hhmm(new Date()); }, 15000);
+    // the clock and the end time move on while paused
+    var rem = v && v.duration && isFinite(v.duration) ? Math.max(0, v.duration - (v.currentTime || 0)) : 0;
+    pm.cozy = setInterval(function () {
+      var c = box.querySelector('.cclk'), e = box.querySelector('.cend'), n = new Date(), ct = HH.cozy.hhmm(n);
+      if (c && c.textContent !== ct) c.textContent = ct;
+      if (e && rem) { var et = endsAt(n, rem); if (e.textContent !== et) e.textContent = et; }
+    }, 15000);
     pm.amb = setTimeout(function () {
       box.classList.add('amb'); clearInterval(pm.spot); clearTimeout(pm.fade); pm.k = 0;
       [box.querySelector('.pmq'), box.querySelector('.pmz')].forEach(function (el) { if (el) el.classList.remove('out'); }); placeSaver(box); tickClock(box);

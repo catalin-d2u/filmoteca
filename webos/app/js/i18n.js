@@ -220,26 +220,26 @@ var EN = {
   aboutNet: 'Only the names of titles and the category chosen in Discover. When you open the page of a title on the stick, its name is sent once, to find its trailer. For the recap, intro and credits, the title\'s number (IMDb or MyAnimeList) and the episode numbers are sent for every episode on the stick at once, not only what you watch. The files, the progress and what you watch stay at home. A trailer plays in the YouTube app, like any other video there.'
 };
 /* Cozy touches (2026-12-21): the greeting above "Cine se uită?" and the pause screen's messages, picked by
- * core/src/cozy.js by their tag (any, day, eve, night); {name} = the profile's name. */
+ * core/src/cozy.js by their tag (any, morning, noon, eve, night); none speaks of an episode, so they fit films too; {name} = the profile's name. */
 RO.greet_morning = 'Bună dimineața!'; RO.greet_day = 'Bună ziua!'; RO.greet_evening = 'Bună seara!'; RO.greet_night = 'Noapte bună!';
 RO.pauseEndsAt = 'Dacă pornești acum, se termină la {t}';
 RO.pauseMsgs = [
-  ['{name}, ia-ți un ceai, te așteptăm.', 'any'], ['Pauză de pop-corn? Ia și pentru ceilalți.', 'any'], ['Nu fugim nicăieri. Episodul stă cuminte aici.', 'any'],
+  ['{name}, ia-ți un ceai, te așteptăm.', 'any'], ['Pauză de pop-corn? Ia și pentru ceilalți.', 'any'], ['Nu fugim nicăieri. Te așteptăm aici.', 'any'],
   ['Hai, {name}, îți ținem locul pe canapea.', 'any'], ['{name}, întinde-te puțin, ai stat mult.', 'any'], ['Un pahar cu apă nu strică.', 'any'],
   ['Te așteptăm exact de unde ai rămas, {name}.', 'any'], ['Ai uitat ceva la bucătărie? Liniștit, așteptăm.', 'any'],
   ['Seară bună de film, {name}. Te așteptăm.', 'eve'], ['Pune-ți o pătură și revino.', 'eve'], ['Încă o cană de ceai și continuăm.', 'eve'],
-  ['E târziu, {name}. Încă unul și la somn?', 'night'], ['Mâine e tot acolo, dacă ți-e somn.', 'night'], ['Mai ții ochii deschiși? Noi da.', 'night'],
-  ['{name}, cafeaua mai întâi, episodul după.', 'day'], ['Pauză de prânz? Te așteptăm.', 'day']
+  ['E târziu, {name}. Încă puțin și la somn?', 'night'], ['Mâine e tot acolo, dacă ți-e somn.', 'night'], ['Mai ții ochii deschiși? Noi da.', 'night'],
+  ['{name}, cafeaua mai întâi, restul după.', 'morning'], ['Pauză de prânz? Te așteptăm.', 'noon']
 ];
 EN.greet_morning = 'Good morning!'; EN.greet_day = 'Good afternoon!'; EN.greet_evening = 'Good evening!'; EN.greet_night = 'Good night!';
-EN.pauseEndsAt = 'If you go on now, it ends at {t}';
+EN.pauseEndsAt = 'Resume now and it ends at {t}';
 EN.pauseMsgs = [
-  ['{name}, grab a cup of tea, we will wait.', 'any'], ['Popcorn break? Get some for the others too.', 'any'], ['No rush. The episode is waiting right here.', 'any'],
+  ['{name}, grab a cup of tea, we will wait.', 'any'], ['Popcorn break? Get some for the others too.', 'any'], ['No rush. We are waiting right here.', 'any'],
   ['Go on, {name}, we are keeping your spot on the sofa.', 'any'], ['{name}, have a stretch, you have been sitting a while.', 'any'], ['A glass of water never hurts.', 'any'],
   ['We will be right where you left off, {name}.', 'any'], ['Forgot something in the kitchen? Take your time.', 'any'],
   ['A good movie night, {name}. We will wait.', 'eve'], ['Get a blanket and come back.', 'eve'], ['One more cup of tea and we go on.', 'eve'],
-  ['It is late, {name}. One more and then bed?', 'night'], ['It will still be here tomorrow, if you are sleepy.', 'night'], ['Still awake? So are we.', 'night'],
-  ['{name}, coffee first, the episode after.', 'day'], ['Lunch break? We will wait.', 'day']
+  ['It is late, {name}. A little more and then bed?', 'night'], ['It will still be here tomorrow, if you are sleepy.', 'night'], ['Still awake? So are we.', 'night'],
+  ['{name}, coffee first, the rest after.', 'morning'], ['Lunch break? We will wait.', 'noon']
 ];
 window.LANG = (function () { try { return (JSON.parse(localStorage.getItem('hh.settings') || '{}').lang) === 'en' ? 'en' : 'ro'; } catch (e) { return 'ro'; } })();
 window.T = window.LANG === 'en' ? EN : RO;
