@@ -90,8 +90,10 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       pa.map(function (p) { return p.name + ' ' + p.avatar + ' ' + p.color; }).join(', ') + '; ' + faces + ' faces drawn');
     await page.screenshot({ path: path.join(shots, '02-profiles.png') });
     // "Cine se uită?" (2026-12-21): a greeting by the hour above the title and the clock in the corner
+    // measured against the page itself (in its own 1920x1080), so the screen's entrance animation, still running now and then, does not matter
     var who = await page.evaluate(function () { var g = document.getElementById('who-greet'), c = document.getElementById('who-clock'), k = HH.cozy.greeting(new Date());
-      return { greet: g && g.textContent, want: T['greet_' + k], ico: !!(g && g.querySelector('svg')), clock: c && c.textContent, top: c && c.getBoundingClientRect().top, right: c && c.getBoundingClientRect().right }; });
+      var pg = c && c.closest('.page').getBoundingClientRect(), cr = c && c.getBoundingClientRect();
+      return { greet: g && g.textContent, want: T['greet_' + k], ico: !!(g && g.querySelector('svg')), clock: c && c.textContent, top: c && Math.round((cr.top - pg.top) * 1080 / pg.height), right: c && Math.round(1920 - (pg.right - cr.right) * 1920 / pg.width) }; });
     step('profiles: the greeting for this hour above "Cine se uită?" and the clock in the corner',
       who.greet === who.want && who.ico && /^\d\d:\d\d$/.test(who.clock) && who.top < 120 && who.right > 1700, JSON.stringify(who));
     // remote control: arrow to "Ana" and press OK
