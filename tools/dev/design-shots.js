@@ -36,7 +36,7 @@ var FILES = LIST.map(function (f, i) {
   page.on('pageerror', function (e) { console.log('PAGE ERROR', e.message); });
   await page.route(/image\.tmdb\.org|anilistcdn\/media\/anime\/(cover\/large\/bx|banner\/)\d+\.jpg/, async function (route) { var p = await data.picture(route.request().url()); route.fulfill({ status: 200, contentType: p.type, body: p.body }); });
   async function shot(name) { var f = path.join(out, name + '.jpg'); await page.screenshot({ path: f, type: 'jpeg', quality: 82 }); shots.push([name, f]); console.log('shot ' + name); }
-  async function part(name, fn) { try { await fn(); } catch (e) { bad++; console.log('PART FAILED ' + name + ': ' + e.message.split('\n')[0]); } }
+  async function part(name, fn) { if (process.env.HH_PARTS && process.env.HH_PARTS.split(',').indexOf(name) < 0) return; try { await fn(); } catch (e) { bad++; console.log('PART FAILED ' + name + ': ' + e.message.split('\n')[0]); } }
   async function key(k, n, ms) { for (var i = 0; i < (n || 1); i++) { await page.keyboard.press(k); await sleep(ms || 260); } }
   function ev(fn, a) { return page.evaluate(fn, a); }
   var quiet = function () { var t = document.getElementById('toast'); if (t) t.classList.add('hidden'); };
@@ -69,7 +69,7 @@ var FILES = LIST.map(function (f, i) {
   // numbers on the profiles: air dates put straight into the storage
   await part('picker', async function () { await shot('01-cine-se-uita'); });
   await page.keyboard.press('Enter'); await page.waitForSelector('.hero'); await sleep(2000);
-  for (var i = 0; i < 240 && await ev(function () { return Meta.busy() || Meta.ratingsBusy(); }); i++) await sleep(1000);
+  for (var i = 0; i < +(process.env.HH_LOOKUPS || 240) && await ev(function () { return Meta.busy() || Meta.ratingsBusy(); }); i++) await sleep(1000);
   await sleep(3000);
   console.log(await ev(function () { var l = Data.lib(); return Object.keys(l.titles).map(function (k) { var m = Meta.get(k); return k + ' ' + (m ? m.source + ' p' + !!m.poster + ' b' + !!m.backdrop + ' ' + (Meta.rating(k) || '-') : 'none'); }).join('\n'); }));
   await ev(quiet); await shot('02-acasa');
@@ -111,11 +111,11 @@ var FILES = LIST.map(function (f, i) {
     await ev(function () { Nav.focus(document.getElementById('osd-seek')); }); await key('ArrowRight', 5, 120); await ev(fix); await sleep(250); await shot('21-player-derulare'); await sleep(2500);
   });
   await part('tracks', async function () { await key('ArrowUp'); await ev(function () { document.querySelector('[data-act="tracks"]').click(); }); await sleep(800); await ev(fix); await shot('22-player-audio-subtitrari'); await key('Escape', 1, 500); });
-  await part('episodes', async function () { await ev(function () { document.querySelector('[data-act="episodes"]').click(); }); await sleep(800); await ev(fix); await shot('23-player-episoade'); await key('Escape', 2, 400); });
-  await part('skip', async function () { await openAt(); await key('Escape', 0); await sleep(6500); await ev(function () { Player.preview.skip('intro'); }); await sleep(700); await ev(fix); await shot('24-player-sari-peste-intro'); await ev(function () { Player.preview.hide(); }); });
-  await part('upnext', async function () { await ev(function () { Player.preview.upNext(Data.lib().byItem.f1_bb4); }); await sleep(3500); await ev(fix); await shot('25-player-episodul-urmator'); await ev(function () { Player.preview.hide(); }); });
+  await part('episodes', async function () { await ev(function () { document.querySelector('[data-act="episodes"]').click(); }); await sleep(800); await ev(fix); await shot('23-player-episoade'); await key('Escape', 1, 400); });
+  await part('skip', async function () { await sleep(7000); await ev(function () { document.getElementById('video').pause(); }); await sleep(600); await ev(function () { document.getElementById('osd').classList.add('hidden'); document.getElementById('player').classList.remove('osd-on'); Player.preview.skip('intro'); }); await sleep(700); await ev(fix); await shot('24-player-sari-peste-intro'); await ev(function () { Player.preview.hide(); }); });
+  await part('upnext', async function () { await ev(function () { Player.preview.upNext(Data.lib().byItem.f1_bb4); var f = document.querySelector('#upnext .fill'); if (f) { f.style.transition = 'none'; f.style.width = '40%'; } var l = document.getElementById('upnext-left'); if (l) l.textContent = '6'; }); await sleep(1500); await ev(fix); await shot('25-player-episodul-urmator'); await ev(function () { Player.preview.hide(); }); });
   await part('pause', async function () { await ev(function () { document.getElementById('subs-overlay').innerHTML = ''; window.__hhPauseAmbientMs = 9000; document.getElementById('video').pause(); }); await sleep(500); await ev(function () { Player.preview.pause(); }); await sleep(4500); await ev(quiet); await shot('26-pauza'); await sleep(12000); await shot('27-pauza-dupa-5-minute'); });
-  await part('still', async function () { await openAt(); await sleep(6000); await ev(function () { Player.preview.still(3); Player.preview.upNext(Data.lib().byItem.f1_bb4); }); await sleep(1500); await ev(function () { document.getElementById('subs-overlay').innerHTML = ''; }); await ev(quiet); await shot('28-inca-te-uiti'); });
+  await part('still', async function () { await key('ArrowUp'); await sleep(6000); await ev(function () { document.getElementById('video').pause(); }); await sleep(600); await ev(function () { Player.preview.still(3); Player.preview.upNext(Data.lib().byItem.f1_bb4); }); await sleep(1500); await ev(function () { document.getElementById('subs-overlay').innerHTML = ''; }); await ev(quiet); await shot('28-inca-te-uiti'); });
 
   // ---- the menus' screensaver ----
   await part('saver', async function () {

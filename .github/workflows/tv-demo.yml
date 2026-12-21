@@ -1,6 +1,9 @@
 name: tv-demo
 # Design screenshots branch: the TV app with live artwork, printed as base64 in the log.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      parts: { type: string, default: "" }
 jobs:
   demo:
     runs-on: ubuntu-24.04
@@ -11,4 +14,4 @@ jobs:
         with: { node-version: 22 }
       - run: cd webos/service && (npm ci --omit=dev || npm install --omit=dev)
       - run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium && sudo apt-get install -y ffmpeg fonts-inter fonts-noto-color-emoji >/dev/null
-      - run: HH_PRINT=1 node tools/dev/design-shots.js /tmp/design-shots
+      - run: HH_PRINT=1 HH_PARTS="${{ inputs.parts }}" node tools/dev/design-shots.js /tmp/design-shots
