@@ -7,6 +7,9 @@ import HouseholdCore
 /// the shared ProgressSession, so iPad, iPhone and the LG TVs follow the same conflict rules.
 struct Track: Identifiable, Hashable { let id: Int32; let name: String }
 
+/// See PlayerController.within.
+private final class AnswerBox<T> { var value: T?, done = false }
+
 @MainActor
 final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var timeMs: Int64 = 0
@@ -233,8 +236,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
     /// The answer of `work`, or nil when it failed or took longer than `seconds` (it then ends on its own, unheard).
     static func within<T>(_ seconds: Double, _ work: @escaping () async throws -> T) async -> T? {
-        final class Box { var value: T?, done = false }
-        let box = Box()
+        let box = AnswerBox<T>()
         Task { @MainActor in box.value = try? await work(); box.done = true }
         let end = Date().addingTimeInterval(seconds)
         while !box.done && Date() < end { try? await Task.sleep(for: .milliseconds(30)) }
@@ -602,9 +604,16 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let s = session; session = nil
         return (pos, s, sampled && !completed)
     }
+    /// A viewing that ended with its last spot not on the stick (a downloaded episode started at home and finished on the
+    /// way): nobody retries that save any more, so it is delivered like one made without the stick.
+    private static func handOver(_ s: ProgressSession?, _ m: AppModel?) {
+        guard let s, let m, !s.pending.isEmpty else { return }
+        m.persistPending(s.profileId + "|" + s.itemId, s.pending, s.observed, offline: true)
+    }
     func close() async {
         guard let c = shutDown() else { return }
         if c.save { _ = try? await c.session?.stop(c.pos) }
+        Self.handOver(c.session, model)
         await model?.refreshProgress()
     }
     /// Back, or the player screen going away: everything stops now (also an episode that is still starting, or the next
@@ -616,6 +625,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         let m = model, p = player
         Task {
             if c.save { _ = try? await c.session?.stop(c.pos) }
+            Self.handOver(c.session, m)
             await m?.refreshProgress()
             try? await Task.sleep(nanoseconds: 3_000_000_000)   // libVLC finishes stopping before the player is freed (see retire)
             withExtendedLifetime(p) {}
