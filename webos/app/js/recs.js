@@ -264,8 +264,8 @@
     L.list = R.listAdd(L.list, c, from, now);
     return put(pid, 'list', joinItems(pid, 'list'));
   }
-  function removeFromList(pid, id, why) {
-    var L = local(pid); L.list = R.listRemove(L.list, id, why || 'user', Date.now());
+  function removeFromList(pid, id, why, extra) {
+    var L = local(pid); L.list = R.listRemove(L.list, id, why || 'user', Date.now(), extra);
     return put(pid, 'list', joinItems(pid, 'list'));
   }
   function nope(pid, c) {
@@ -297,8 +297,8 @@
   }
   /** Titles of the list that are on the stick now leave it; answers their names (for "A apărut pe stick"). */
   function arrived(pid) {
-    var L = local(pid), got = R.arrived(L.list, Data.lib(), metaOf);
-    got.forEach(function (x) { removeFromList(pid, x.c.id, 'arrived'); });
+    var L = local(pid), lib = Data.lib(), got = R.arrived(L.list, lib, metaOf), idx = got.length ? R.stickIndex(lib, metaOf) : null;
+    got.forEach(function (x) { var t = R.onStick(x.c, lib, metaOf, idx); removeFromList(pid, x.c.id, 'arrived', t ? { stickKey: t.key } : null); });
     return got.map(function (x) { return x.c.name; });
   }
 

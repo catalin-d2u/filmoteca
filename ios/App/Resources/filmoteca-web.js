@@ -702,10 +702,14 @@ function __run(id, fn, argsJson) {
   /** from: where it was added from, e.g. {t: 'because', name: 'Breaking Bad'} (shown in the app's language). */
   function listAdd(rec, c, from, now) { var it = {}; it[c.id] = { c: slim(c), at: nextAt(rec, c.id, now), from: from || null }; return mergeItems(rec, { items: it }); }
   /** Removed items stay as a short note (so another device does not bring them back), without the whole suggestion. */
-  function listRemove(rec, id, why, now) {
+  /** extra.stickKey: the library title it came as (removed because it arrived), kept for "Episoade noi". */
+  function listRemove(rec, id, why, now, extra) {
     var cur = rec && rec.items && rec.items[id]; if (!cur) return rec || { items: {} };
-    var it = {};
-    it[id] = { c: cur.c ? slim({ id: cur.c.id, name: cur.c.name, kind: cur.c.kind }) : null, at: nextAt(rec, id, now), removed: why || 'user' };
+    var it = {}, c = cur.c;
+    // the note keeps what tells the title apart (names, year, film or series): "Episoade noi" still follows one that arrived
+    var note = c ? slim({ id: c.id, name: c.name, original: c.original, year: c.year, type: c.type, format: c.format, kind: c.kind }) : null;
+    if (note && extra && typeof extra.stickKey === 'string') note.stickKey = extra.stickKey;
+    it[id] = { c: note, at: nextAt(rec, id, now), removed: why || 'user' };
     return mergeItems(rec, { items: it });
   }
   /** A title of the list with some of its facts changed (e.g. its English name): same place and "added from", and
@@ -2066,8 +2070,8 @@ document.documentElement.lang = window.LANG;
     L.list = R.listAdd(L.list, c, from, now);
     return put(pid, 'list', joinItems(pid, 'list'));
   }
-  function removeFromList(pid, id, why) {
-    var L = local(pid); L.list = R.listRemove(L.list, id, why || 'user', Date.now());
+  function removeFromList(pid, id, why, extra) {
+    var L = local(pid); L.list = R.listRemove(L.list, id, why || 'user', Date.now(), extra);
     return put(pid, 'list', joinItems(pid, 'list'));
   }
   function nope(pid, c) {
@@ -2099,8 +2103,8 @@ document.documentElement.lang = window.LANG;
   }
   /** Titles of the list that are on the stick now leave it; answers their names (for "A apărut pe stick"). */
   function arrived(pid) {
-    var L = local(pid), got = R.arrived(L.list, Data.lib(), metaOf);
-    got.forEach(function (x) { removeFromList(pid, x.c.id, 'arrived'); });
+    var L = local(pid), lib = Data.lib(), got = R.arrived(L.list, lib, metaOf), idx = got.length ? R.stickIndex(lib, metaOf) : null;
+    got.forEach(function (x) { var t = R.onStick(x.c, lib, metaOf, idx); removeFromList(pid, x.c.id, 'arrived', t ? { stickKey: t.key } : null); });
     return got.map(function (x) { return x.c.name; });
   }
 

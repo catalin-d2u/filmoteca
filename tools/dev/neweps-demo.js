@@ -26,7 +26,8 @@ var AIRED = {
   'anime:mob-psycho-100': { at: NOW, eps: eps(3, 12, 400, 7).concat(eps(4, 2, 3, 7)) },
   'anime:jujutsu-kaisen': { at: NOW, eps: eps(1, 24, 700, 7) },
   'anime:dandadan': { at: NOW, eps: eps(1, 12, 300, 7).concat(eps(2, 2, 2, 7)) },
-  'list:tmt999': { at: NOW, eps: eps(1, 8, 400, 7).concat(eps(2, 1, 2, 7)) }   // The Bear, in Cătălin's list, not on the stick
+  'list:tmt999': { at: NOW, eps: eps(1, 8, 400, 7).concat(eps(2, 1, 2, 7)) },
+  'list:tmt777': { at: NOW, eps: eps(2, 1, 3, 7) }   // Severance, in Ana's list   // The Bear, in Cătălin's list, not on the stick
 };
 var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk: 'Jujutsu Kaisen' };
 
@@ -52,6 +53,7 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
     function rec(id, w) { return { itemId: id, positionMs: w ? 1440000 : 600000, durationMs: 1440000, watched: !!w, hlc: hlc.tick(), device: 'tv' }; }
     localStorage.setItem('hh.recs.pcat', JSON.stringify({ list: { items: { tmt999: { c: { id: 'tmt999', src: 'tmdb', type: 'tv', tmdbId: 999, name: 'The Bear', year: 2022, kind: 'show' }, at: a.now - 5 * 86400000 },
       tmm5: { c: { id: 'tmm5', src: 'tmdb', type: 'movie', tmdbId: 5, name: 'Dune', year: 2021, kind: 'movie' }, at: a.now - 6 * 86400000 } } } }));
+    localStorage.setItem('hh.recs.pana', JSON.stringify({ list: { items: { tmt777: { c: { id: 'tmt777', src: 'tmdb', type: 'tv', tmdbId: 777, name: 'Severance', year: 2022, kind: 'show' }, at: a.now - 3 * 86400000 } } } }));
     localStorage.setItem('hh.progress.pcat', JSON.stringify({ f1_fr4: rec('f1_fr4', true), f1_spy9: rec('f1_spy9', true), f1_jjk16: rec('f1_jjk16'), f1_dan1: rec('f1_dan1', true) }));
     localStorage.setItem('hh.progress.pana', JSON.stringify({ f1_fr3: rec('f1_fr3', true), f1_mob1: rec('f1_mob1', true) }));
     localStorage.setItem('hh.aired', JSON.stringify(a.aired));
@@ -66,7 +68,7 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   var keys = await page.evaluate(function () { return Object.keys(Data.lib().titles); });
   console.log('titles: ' + keys.join(', '));
   var dots = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.newdot'), function (d) { return d.textContent; }); });
-  check(dots.join(',') === '4,3', 'numbers on "Cine se uită?": ' + dots.join(','));
+  check(dots.join(',') === '4,4', 'numbers on "Cine se uită?": ' + dots.join(','));
   await page.screenshot({ path: path.join(out, '1-cine-se-uita.jpg'), type: 'jpeg', quality: 85 });
   await page.keyboard.press('Enter');
   await page.waitForSelector('.hero');
@@ -106,7 +108,7 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   await page.evaluate(function () { App.go('mylist'); });
   await sleep(1500);
   var row = await page.evaluate(function () { return Array.prototype.map.call(document.querySelectorAll('.card.nep .cap2'), function (c) { return c.textContent; }); });
-  check(row.length === 5, 'Lista mea row: ' + JSON.stringify(row));
+  check(row.length === 6, 'Lista mea row: ' + JSON.stringify(row));
   check(await page.evaluate(function () {
     var c = document.querySelector('.card.nep[data-rec="tmt999"]'), card = document.querySelector('.card.rec[data-rec="tmt999"]');
     return !!c && /Lista mea/.test(c.textContent) && !!card && !!card.querySelector('.newb') && !document.querySelector('.card.rec[data-rec="tmm5"] .newb');
@@ -114,6 +116,11 @@ var META = { frieren: 'Frieren', spy: 'SPY x FAMILY', mob: 'Mob Psycho 100', jjk
   check(await page.evaluate(function () { return !/Dandadan/.test(document.querySelector('.card.nep') ? Array.prototype.map.call(document.querySelectorAll('.card.nep'), function (c) { return c.textContent; }).join('|') : '') && !NewEps.all().some(function (x) { return /Dandadan/.test(x.title); }); }),
     'Dandadan (one episode tried, season 2 out now) gives no news');
   await page.screenshot({ path: path.join(out, '5-lista-mea.jpg'), type: 'jpeg', quality: 85 });
+  await page.evaluate(function () { document.querySelector('.card.nep[data-rec="tmt777"]').click(); });
+  await sleep(900);
+  check(await page.evaluate(function () { return !document.querySelector('.mylist') && /Severance/.test(document.getElementById('screen').textContent); }),
+    'OK on Ana\'s list series (Severance) from Cătălin\'s row opens its page');
+  await page.keyboard.press('Escape'); await sleep(800);
   await page.evaluate(function () { App.go('newProfile'); });
   await sleep(800);
   await page.screenshot({ path: path.join(out, '6-profil-nou.jpg'), type: 'jpeg', quality: 85 });

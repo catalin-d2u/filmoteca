@@ -138,6 +138,20 @@ test('Lista mea: a series in the list is followed without the stick or a season 
   assert.deepStrictEqual(r2.byProfile.cat.map(function (x) { return x.label; }), ['S02E06', 'S02E05']);
   assert.deepStrictEqual(r2.candidates, [key('f4')]);
   assert.deepStrictEqual(N.build([{ profileId: 'cat', prog: {}, listed: [bear] }], lib, {}, NOW).byProfile.cat, [], 'no air dates yet');
+  assert.ok(!N.listSeries({ id: 'tmm3', name: 'Your Name.', kind: 'anime', type: 'movie' }), 'an anime film from TMDB');
+  // came on the stick from the list: followed there until the profile plays it, then its seasons decide
+  var r3 = N.build([{ profileId: 'cat', prog: { f3: rec(1) }, arrived: [{ key: key('f4'), listId: 'tmt42' }] }], lib, aired, NOW);
+  assert.deepStrictEqual(r3.byProfile.cat, [], 'opened an episode, no season seen: no news (the user\'s rule)');
+  assert.strictEqual(r3.listToStick['list:tmt42'], key('f4'));
+  // in the list under another name, on the stick already: the same TVmaze series → followed as the stick's title, once
+  var a4 = {}; a4[key('f4')] = { eps: FRIEREN, tvmazeId: 9 }; a4['list:al5'] = { eps: FRIEREN, tvmazeId: 9 };
+  var r4 = N.build([{ profileId: 'cat', prog: {}, listed: [{ id: 'al5', name: 'Frieren: Beyond Journey\'s End', kind: 'anime' }] }], lib, a4, NOW);
+  assert.deepStrictEqual(r4.byProfile.cat.map(function (x) { return x.key + ' ' + x.label; }), [key('f4') + ' S02E06', key('f4') + ' S02E05'], 'only what is not on the stick, under the stick title');
+  assert.strictEqual(r4.listToStick['list:al5'], key('f4'));
+  var a5 = {}; a5['list:al5'] = { eps: FRIEREN, tvmazeId: 9 };
+  var r5 = N.build([{ profileId: 'cat', prog: {}, listed: [{ id: 'al5', name: 'Frieren: Beyond Journey\'s End', kind: 'anime' }] }], lib, a5, NOW, { tvmaze: { 9: key('f4') } });
+  assert.deepStrictEqual(r5.byProfile.cat, [], 'known from the stick title\'s details: its own dates are asked first');
+  assert.ok(r5.candidates.indexOf(key('f4')) >= 0 && !r5.listed['list:al5']);
 });
 
 test('arrivals and history: an episode put on the stick leaves the new list and is remembered 30 days', function () {

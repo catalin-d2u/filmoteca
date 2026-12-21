@@ -28,30 +28,54 @@
       var pid = p.profileId, listed = [], arrived = [];
       try {
         check = check || Recs.stickCheck();
-        Recs.list(pid).forEach(function (x) { var t = check(x.c); if (t) arrived.push(t.key); else listed.push(x.c); });
-        Recs.arrivedSince(pid, since).forEach(function (c) { var t = check(c); if (t) arrived.push(t.key); });
+        Recs.list(pid).forEach(function (x) {
+          var t = check(x.c);
+          if (t) arrived.push({ key: t.key, listId: x.c.id });
+          else { listed.push(x.c); Recs.know(x.c); }   // its page opens from any profile's "de descărcat" card
+        });
+        Recs.arrivedSince(pid, since).forEach(function (c) {
+          var key = c.stickKey && lib.titles[c.stickKey] ? c.stickKey : (check(c) || {}).key;   // the title it came as, kept when it left the list
+          if (key) arrived.push({ key: key, listId: c.id });
+        });
       } catch (e) { /* the list is not readable: as if empty */ }
-      out[pid] = { listed: listed, arrived: arrived, sig: listed.map(function (c) { return c.id; }).join(',') + '/' + arrived.join(',') };
+      out[pid] = { listed: listed, arrived: arrived,
+        sig: listed.map(function (c) { return c.id + '~' + c.name + '~' + (c.poster || ''); }).join(',') + '/' + arrived.map(function (x) { return x.key; }).join(',') };
     });
     listsMemo = { lib: lib, recs: recs, at: Date.now(), out: out };
     return out;
   }
-  function norm(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
-  /** The same episode under another key (a series of the list that came on the stick): shown once, not twice. */
-  function aliasOf(x) { return 'a:' + norm(x.title) + '|s' + x.s + 'e' + x.n; }
-  function seenIn(seen, x) { return !!(seen[x.id] || seen[aliasOf(x)]); }
+  /** The stick's series whose details came from TVmaze: {TVmaze id: title key} (a list item may be one of them by another name). */
+  var tvMemo = null;
+  function tvmazeIds(lib) {
+    if (tvMemo && tvMemo.lib === lib && Date.now() - tvMemo.at < 3600000) return tvMemo.map;
+    var map = {};
+    Object.keys(lib.titles || {}).forEach(function (k) { var t = lib.titles[k], m = t.kind !== 'movie' ? Meta.get(k) : null; if (m && m.source === 'tvmaze' && +m.sourceId) map[+m.sourceId] = k; });
+    tvMemo = { lib: lib, at: Date.now(), map: map };
+    return map;
+  }
+  // punctuation and spaces only (letters of any script stay)
+  function norm(t) { return String(t || '').toLowerCase().replace(/[\s!-\/:-@\[-`{-~\u00a0-\u00bf\u2010-\u206f]+/g, ''); }
+  /** The same episode under another key (a series of the list that came on the stick): shown once, not twice. By the
+   *  TVmaze series when known, else by its name. */
+  function aliasesOf(x) {
+    var ep = '|s' + x.s + 'e' + x.n, a = aired[x.key], out = [], nm = norm(x.title);
+    if (a && a.tvmazeId) out.push('tv:' + a.tvmazeId + ep);
+    if (nm) out.push('a:' + nm + ep);
+    return out;
+  }
+  function seenIn(seen, x) { return !!seen[x.id] || aliasesOf(x).some(function (k) { return !!seen[k]; }); }
   function changed() { memo = null; listeners.forEach(function (fn) { try { fn(); } catch (e) { /* ignore */ } }); }
 
   /* The lists for the library and the progress as they are now; the profile's list from before is compared with it, and
    * the episodes that left it because they are on the stick go to its history. Drawn again only when something changed. */
   function current() {
-    var lib = Data.lib(), ps = profiles(), ls = lists(ps), sig = ps.map(function (p) { return p.profileId + ':' + ls[p.profileId].sig; }).join(',');
+    var lib = Data.lib(), ps = profiles(), ls = lists(ps), sig = ps.map(function (p) { return p.profileId + ':' + ((ls[p.profileId] || {}).sig || ''); }).join(',');
     if (memo && memo.lib === lib && memo.sig === sig && memo.airedAt === airedAt && Date.now() - memo.at < 3600000) return memo.r;
     var now = Date.now(), r = N.build(ps.map(function (p) {
       var l = ls[p.profileId] || {};
       return { profileId: p.profileId, prog: progOf(p.profileId), listed: l.listed || [], arrived: l.arrived || [] };
-    }), lib, aired, now);
-    var fol = {}; r.candidates.forEach(function (k) { fol[k] = true; });
+    }), lib, aired, now, { tvmaze: tvmazeIds(lib) });
+    var fol = {}; r.candidates.forEach(function (k) { if (!r.listToStick[k]) fol[k] = true; });
     ps.forEach(function (p) {
       var pid = p.profileId, before = list('hh.neweps.last.', pid, []), mine = r.byProfile[pid] || [], ids = {};
       mine.forEach(function (x) { ids[x.id] = true; });
@@ -59,11 +83,15 @@
       before.forEach(function (x) {
         if (!x || typeof x.id !== 'string' || ids[x.id]) return;
         // a series whose dates or files are missing for now (TVmaze down, rescan) is kept as it was, not called "arrived"
-        if (lib.titles[x.key] && aired[x.key] && aired[x.key].eps) gone.push(x);
+        var K = r.listToStick[x.key];   // a series of the list that is on the stick now: its episode may have come with it
+        var ka = K && (aired[K] && aired[K].eps ? aired[K] : aired[x.key]);
+        if (K && lib.titles[K] && ka && ka.eps) {
+          if (N.onStick(ka.eps, lib.titles[K].entries, x)) gone.push({ id: x.id, key: K, title: lib.titles[K].title, label: x.label, here: true });
+        } else if (lib.titles[x.key] && aired[x.key] && aired[x.key].eps) gone.push(x);
         else if (fol[x.key] && typeof x.at === 'number' && x.at >= now - N.NEW_MS) held.push(x);
       });
       if (held.length) mine = mine.concat(held);
-      var got = N.arrivals(gone, lib, aired).map(function (x) { return { id: x.id, key: x.key, title: x.title, label: x.label, arrivedAt: now }; });
+      var got = N.arrivals(gone.filter(function (x) { return !x.here; }), lib, aired).concat(gone.filter(function (x) { return x.here; })).map(function (x) { return { id: x.id, key: x.key, title: x.title, label: x.label, arrivedAt: now }; });
       var hist = list('hh.neweps.hist.', pid, []), kept = N.keepHistory(hist, got, now);
       if (got.length || kept.length !== hist.length) Data.lsSet('hh.neweps.hist.' + pid, kept);
       if (JSON.stringify(before.map(function (x) { return x && x.id; })) !== JSON.stringify(mine.map(function (x) { return x.id; })))
@@ -80,9 +108,13 @@
   var airedAt = 0;
 
   /* A long series has hundreds of episodes: the names are kept only for the recent ones (the rest place the files). */
-  function slim(eps, now) {
-    return (eps || []).map(function (e) { return { s: e.s, n: e.n, at: e.at, name: e.at && e.at > now - 60 * 864e5 ? e.name : null }; });
+  function slim(eps, now, recentOnly) {
+    // a series of the list (not on the stick) needs only its recent episodes: One Piece has more than a thousand
+    return (eps || []).filter(function (e) { return !recentOnly || e.at === null || e.at > now - 60 * 864e5; })
+      .map(function (e) { return { s: e.s, n: e.n, at: e.at, name: e.at && e.at > now - 60 * 864e5 ? e.name : null }; });
   }
+  /** No episode in the last year and none to come: an ended series by its dates (a list's series has no details here). */
+  function quiet(a, now) { return !!(a && a.eps && !a.eps.some(function (e) { return e.at === null || e.at > now - 365 * 864e5; })); }
   /** Asks TVmaze for the followed series whose dates are older than 12 hours (a dozen per run, one at a time), then draws
    *  again. Every profile's progress is read from the stick first, so the numbers on "Cine se uită?" are fresh. */
   function refresh(force) {
@@ -100,8 +132,8 @@
       // a series that ended (by the details already known) is asked again only once a week
       var todo = r.candidates.filter(function (k) {
         if (!(lib.titles[k] || r.listed[k]) || !N.stale(aired[k], now)) return false;
-        var m = Meta.get(k), a = aired[k];
-        return !(m && m.endYear && !m.running && a && a.eps && !a.failed && now - a.at < 7 * 864e5);
+        var m = Meta.get(k), a = aired[k], ended = m ? !!(m.endYear && !m.running) : quiet(a, now);
+        return !(ended && a && a.eps && !a.failed && now - a.at < 7 * 864e5);
       }).slice(0, MAX_FETCH);
       function next(i) {
         if (i >= todo.length || failures >= 3 || (window.Player && Player.isOpen())) return Promise.resolve();
@@ -110,7 +142,7 @@
         var q = { title: title, year: (it ? it.year : fromTvmaze ? m.year : t.year) || null,
           tvmazeId: (fromTvmaze ? +m.sourceId || null : null) || old.tvmazeId || null };   // a corrected match wins
         return Luna.svc('airedFetch', q, 40000).then(function (a) {
-          aired[key] = { at: Date.now(), tvmazeId: a.tvmazeId || null, eps: a.eps ? slim(a.eps, Date.now()) : null };
+          aired[key] = { at: Date.now(), tvmazeId: a.tvmazeId || null, eps: a.eps ? slim(a.eps, Date.now(), !!it) : null };
         }, function (e) {
           failures++; aired[key] = { at: Date.now(), failed: true, tvmazeId: old.tvmazeId || null, eps: old.eps || null };
           if (window.Diag) Diag.log('warn', 'new episodes: TVmaze did not answer for "' + title + '": ' + e.message);
@@ -131,7 +163,7 @@
   function unseen(pid) { var seen = list('hh.neweps.seen.', pid, {}); return forProfile(pid).filter(function (x) { return !seenIn(seen, x); }); }
   function markSeen(pid) {
     var seen = list('hh.neweps.seen.', pid, {}), n = 0, now = Date.now();
-    forProfile(pid).forEach(function (x) { if (!seenIn(seen, x)) { seen[x.id] = now; seen[aliasOf(x)] = now; n++; } });
+    forProfile(pid).forEach(function (x) { if (!seenIn(seen, x)) { seen[x.id] = now; aliasesOf(x).forEach(function (k) { seen[k] = now; }); n++; } });
     if (n) Data.lsSet('hh.neweps.seen.' + pid, seen);
   }
   /** x: an episode of the lists (or its id). */
