@@ -42,6 +42,8 @@ enum DownloadFiles {
     static func dir(_ id: String) -> URL { root.appendingPathComponent(id.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }, isDirectory: true) }
     static func video(_ f: MediaFile) -> URL { dir(f.itemId).appendingPathComponent("video." + (Naming.ext((f.path as NSString).lastPathComponent).nonEmptyExt ?? "mkv")) }
     static func part(_ id: String) -> URL { dir(id).appendingPathComponent("part") }
+    /// A copy from the shared folder was begun: it goes on that way, not over HTTP from zero beside it.
+    static func begun(_ id: String) -> Bool { FileManager.default.fileExists(atPath: part(id).path) }
     static func resume(_ id: String) -> URL { dir(id).appendingPathComponent("resume") }
     static func subPath(_ t: SubtitleTrack) -> String { (t.dir.map { $0.isEmpty ? "" : $0 + "/" } ?? "") + t.name }
     static func sub(_ id: String, _ path: String) -> URL { dir(id).appendingPathComponent("sub-" + String(SHA256Hasher.hex(path).prefix(16))) }
@@ -179,7 +181,7 @@ final class DownloadCenter: NSObject, ObservableObject {
     func add(_ entries: [Entry], autoDelete: Bool, model m: AppModel, meta: MetaService) {
         for e in entries {
             if let old = item(e.id) {
-                if old.state == .failed { change(e.id) { $0.state = .waiting; $0.tries = 0; $0.overSmb = false; $0.autoDelete = autoDelete } }   // asked for again
+                if old.state == .failed { change(e.id) { $0.state = .waiting; $0.tries = 0; $0.overSmb = DownloadFiles.begun($0.id); $0.autoDelete = autoDelete } }   // asked for again
                 continue
             }
             let tm = meta.meta(key: e.titleKey), ep = meta.episode(e)
@@ -202,7 +204,7 @@ final class DownloadCenter: NSObject, ObservableObject {
         if items.isEmpty { Task { await ArtCache.shared.unpinAll() } }
     }
     func retry(_ id: String) {
-        change(id) { $0.state = .waiting; $0.tries = 0; $0.overSmb = false }
+        change(id) { $0.state = .waiting; $0.tries = 0; $0.overSmb = DownloadFiles.begun(id) }
         if let m = model { pump(m) }
     }
     private func change(_ id: String, _ f: (inout DownloadItem) -> Void) {
@@ -244,7 +246,7 @@ final class DownloadCenter: NSObject, ObservableObject {
         if fresh {
             quiet = 30
             for i in active where i.id != copying {
-                let begun = FileManager.default.fileExists(atPath: DownloadFiles.part(i.id).path)
+                let begun = DownloadFiles.begun(i.id)
                 change(i.id) {
                     if $0.state == .failed { $0.state = .waiting; $0.tries = 0 }
                     if $0.state == .waiting && !begun { $0.overSmb = false }   // the media server may answer now, and it goes on with the screen off
@@ -328,7 +330,12 @@ final class DownloadCenter: NSObject, ObservableObject {
     }
 
     private func startHttp() async {
-        let todo = items.filter { $0.state == .waiting && !$0.overSmb && tasks[$0.id] == nil && enough($0) }
+        var todo = [DownloadItem](), planned: Int64 = 0
+        for i in items where i.state == .waiting && !i.overSmb && tasks[i.id] == nil {
+            // one cut short has most of its bytes here already, in iOS's keeping
+            if FileManager.default.fileExists(atPath: DownloadFiles.resume(i.id).path) { todo.append(i) }
+            else if enough(i, besides: planned) { todo.append(i); planned += i.file.size }
+        }
         guard !todo.isEmpty else { return }
         // one that was cut short goes on from where it stopped
         var fresh = [DownloadItem]()
@@ -362,10 +369,12 @@ final class DownloadCenter: NSObject, ObservableObject {
         if !streaming { t.resume() }
         watch()
     }
-    /// Whether the rest of the file fits; if not it stops here instead of filling the device.
-    private func enough(_ i: DownloadItem) -> Bool {
-        let part = (try? FileManager.default.attributesOfItem(atPath: DownloadFiles.part(i.id).path)[.size] as? NSNumber)?.int64Value ?? 0
-        if DownloadFiles.freeBytes() > i.file.size - part { return true }
+    /// Whether the rest of the file fits, beside what the downloads under way (and `besides`) still need; if not it stops
+    /// here instead of filling the device.
+    private func enough(_ i: DownloadItem, besides: Int64 = 0) -> Bool {
+        let part = i.overSmb ? (try? FileManager.default.attributesOfItem(atPath: DownloadFiles.part(i.id).path)[.size] as? NSNumber)?.int64Value ?? 0 : 0
+        let others = items.filter { $0.id != i.id && (tasks[$0.id] != nil || $0.id == copying) }.reduce(Int64(0)) { $0 + $1.file.size - done($1) }
+        if DownloadFiles.freeBytes() - DownloadPlan.spare / 2 >= i.file.size - part + others + besides { return true }
         Diagnostics.shared.log("Download stopped: not enough room on the device")
         change(i.id) { $0.state = .failed }
         return false
@@ -449,7 +458,7 @@ final class DownloadCenter: NSObject, ObservableObject {
             case .success: change(i.id) { $0.state = .ready; $0.tries = 0 }; bytes[i.id] = nil; quiet = 30
             case .failure(let e):
                 Diagnostics.shared.log("Download copy stopped: \(Redact.redact(e.localizedDescription))")
-                if e is DownloadFiles.Wrong || RecordStore.isGone(e) { change(i.id) { $0.state = .failed }; continue }   // changed or deleted on the stick
+                if e is DownloadFiles.Wrong || RecordStore.isGone(e) { try? FileManager.default.removeItem(at: DownloadFiles.part(i.id)); change(i.id) { $0.state = .failed }; continue }   // changed or deleted on the stick
                 guard stick != nil, (try? await a.list("")) != nil else {   // the stick itself does not answer: nothing wrong with this file
                     change(i.id) { $0.state = .waiting }
                     if stick != nil { pumpLater() }

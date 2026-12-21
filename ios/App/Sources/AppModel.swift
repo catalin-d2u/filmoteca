@@ -366,8 +366,13 @@ final class AppModel: ObservableObject {
 
     // MARK: pending saves after an abrupt exit
     /// `offline`: from a viewing without the stick; those are delivered whenever the stick answers again, not only after a restart.
-    func persistPending(_ key: String, _ list: [(body: Record, createdAt: Int64)], _ observed: String, offline: Bool = false) {
+    /// `session`: the viewing that saves. One that ended late (its last save took long) neither replaces nor clears a newer
+    /// spot of a later viewing of the same episode.
+    func persistPending(_ key: String, _ list: [(body: Record, createdAt: Int64)], _ observed: String, session: String, offline: Bool = false) {
         var all = defaults.dictionary(forKey: "hh.pending") ?? [:]
+        if let have = waitingSaves()[key], have.body["sessionId"] as? String != session {
+            guard let mine = list.last, mine.createdAt >= have.createdAt else { return }
+        }
         if let last = list.last, let data = JSON.data(["body": last.body, "createdAt": last.createdAt, "observed": observed, "offline": offline] as [String: Any]) { all[key] = data } else { all[key] = nil }
         defaults.set(all, forKey: "hh.pending"); pendingCount = all.count
     }
@@ -403,7 +408,7 @@ final class AppModel: ObservableObject {
         }
         // delivered, or refused because another device went further: either way done, unless this phone saved a newer spot
         // meanwhile (still watching), which stays
-        if let now = waitingSaves()[key], now.createdAt == w.createdAt, now.body["sessionId"] as? String == w.body["sessionId"] as? String { persistPending(key, [], "") }
+        if let now = waitingSaves()[key], now.createdAt == w.createdAt { persistPending(key, [], "", session: w.body["sessionId"] as? String ?? "") }
     }
 }
 

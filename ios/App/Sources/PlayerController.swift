@@ -217,8 +217,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             guard gen == generation, !closing else { return }
         }
         session = s
-        let off = offline
-        s?.persistQueue = { [weak m] l, obs in Task { @MainActor in m?.persistPending(key, l, obs, offline: off) } }
+        let off = offline, sid = s?.sessionId ?? ""
+        s?.persistQueue = { [weak m] l, obs in Task { @MainActor in m?.persistPending(key, l, obs, session: sid, offline: off) } }
         s?.onState = { [weak self] st in Task { @MainActor in self?.syncText = off ? L("Se ține minte pe acest dispozitiv", "Remembered on this device") : st.superseded ? L("Progres mai nou de pe alt dispozitiv păstrat", "Kept newer progress from another device") : st.error != nil ? L("Se așteaptă sincronizarea…", "Waiting to sync…") : st.waitingToSync ? L("Se salvează…", "Saving…") : "✓ Salvat" } }
         if local == nil {
             do { resume = try await s?.start().resumeMs ?? 0 } catch { syncText = L("Folderul partajat nu răspunde – se continuă local", "The shared folder is not answering – carrying on locally"); resume = ProgressRules.resumePoint(m.offlineRecord(e.id)) }
@@ -617,7 +617,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// way): nobody retries that save any more, so it is delivered like one made without the stick.
     private static func handOver(_ s: ProgressSession?, _ m: AppModel?) {
         guard let s, let m, !s.pending.isEmpty else { return }
-        m.persistPending(s.profileId + "|" + s.itemId, s.pending, s.observed, offline: true)
+        m.persistPending(s.profileId + "|" + s.itemId, s.pending, s.observed, session: s.sessionId, offline: true)
     }
     func close() async {
         guard let c = shutDown() else { return }
@@ -638,9 +638,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         left = true; busyWatch?.cancel(); busyWatch = nil; busy = false
         defer { DownloadCenter.shared.playerClosed() }
         guard let c = shutDown() else { return }
-        let m = model, p = player
+        let m = model, p = player, local = fromDevice
         Task {
-            if c.save { _ = try? await c.session?.stop(c.pos) }
+            if c.save {
+                if local { _ = await Self.within(2, { try await c.session?.stop(c.pos) }) } else { _ = try? await c.session?.stop(c.pos) }
+            }
             Self.handOver(c.session, m)
             await m?.refreshProgress()
             try? await Task.sleep(nanoseconds: 3_000_000_000)   // libVLC finishes stopping before the player is freed (see retire)
