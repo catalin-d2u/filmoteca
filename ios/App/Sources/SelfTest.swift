@@ -392,6 +392,19 @@ final class SelfTest: ObservableObject {
         }
         guard await waitFor(10, { !self.pendingKeys().contains(self.pid + "|" + e.id) }) else { return "the spot still waits at home" }
         guard let r = await record(f.m, e), ProgressRules.int64(r["positionMs"]) >= 6_000 else { return "the stick has \(String(describing: await record(f.m, e)))" }
+        // a viewing whose last save ends late neither replaces nor clears the spot of the one after it
+        let key = "zzzz0000|f1_late", m = f.m
+        func body(_ s: String, _ pos: Int64) -> Record { ["profileId": "zzzz0000", "itemId": "f1_late", "sessionId": s, "positionMs": pos] }
+        func spot() -> Int64 { ProgressRules.int64(m.waitingSaves()[key]?.body["positionMs"]) }
+        defer { m.persistPending(key, [], "", session: "b") }
+        m.persistPending(key, [(body("a", 1), 100)], "", session: "a")
+        m.persistPending(key, [(body("b", 2), 200)], "", session: "b")
+        m.persistPending(key, [(body("a", 3), 150)], "", session: "a")
+        guard spot() == 2 else { return "an older viewing replaced a newer spot" }
+        m.persistPending(key, [], "", session: "a")
+        guard spot() == 2 else { return "an older viewing cleared a newer spot" }
+        m.persistPending(key, [], "", session: "b")
+        guard m.waitingSaves()[key] == nil else { return "the spot stays after its own viewing delivered it" }
         return nil
     }
     func downloadDeletesItself() async -> String? {

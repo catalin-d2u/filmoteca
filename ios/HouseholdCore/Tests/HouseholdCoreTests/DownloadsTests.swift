@@ -92,6 +92,10 @@ final class DownloadsTests: XCTestCase {
         d.restoreQueue([(w.body, w.createdAt)], observed: w.observed, byPlayTime: true)
         let ok = try await d.flush()
         XCTAssertTrue(ok)
+        // played again at home on this same phone: the old waiting save is not shown over it
+        var later: Record = ["itemId": "f1_ep", "positionMs": 300_000, "durationMs": 1_500_000, "watched": false]
+        later["hlc"] = HLC.format(clock.t + 5_000, 0, "ios"); later["at"] = clock.t + 5_000
+        XCTAssertEqual(ProgressRules.resumePoint(OfflineProgress.overlay(["f1_ep": later], waiting: [w], device: "ios")["f1_ep"]), 300_000)
         let got = try await home.get(col, "f1_ep")
         XCTAssertEqual(got?["watched"] as? Bool, true)
     }

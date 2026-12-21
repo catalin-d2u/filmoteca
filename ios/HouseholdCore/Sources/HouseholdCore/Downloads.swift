@@ -37,6 +37,8 @@ public enum OfflineProgress {
             // (ProgressSession.flush), so it is not shown either
             if let cur = base[id], HLC.compare(cur["hlc"] as? String, w.observed) > 0, HLC.parse(cur["hlc"] as? String ?? "")?.device != device,
                !(w.offline && at > ProgressRules.playedAt(cur)) { continue }
+            // this phone itself played it later (a save of an earlier viewing, not delivered yet)
+            if let cur = base[id], HLC.compare(cur["hlc"] as? String, w.observed) > 0, ProgressRules.playedAt(cur) > at { continue }
             var r = w.body
             r["hlc"] = HLC.format(at, 0, device)
             r["waiting"] = true
