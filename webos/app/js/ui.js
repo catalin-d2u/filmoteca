@@ -1662,7 +1662,7 @@
   /* A suggestion's page ("Mai multe"): what TMDB/AniList know about it, and titles like it. */
   SCREENS.rec = function (params) {
     if (!profile) return back();
-    var pid = profile.profileId, c = Cine.film(params.id) || Recs.find(pid, params.id), here = stack[stack.length - 1];   // a film in cinemas: with its rating and where it plays
+    var pid = profile.profileId, c = Cine.join(Recs.find(pid, params.id)) || Cine.film(params.id), here = stack[stack.length - 1];   // a film in cinemas: with its rating and where it plays
     heroFollow = null;
     if (!c) return back();
     var stickTitle = Recs.stickCheck()(c), addFrom = params.via ? { t: 'disc', name: params.via } : params.q ? { t: 'search', name: params.q } : becauseOf(c, params.parent);

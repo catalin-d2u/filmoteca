@@ -199,6 +199,8 @@ function call(fn) {
   check(!!(await call('cineProgramme', 'tmm999', null)).none, 'cinema: a film with no hours says so');
   var cd = await call('details', 'demo', av);
   check(cd.ui.where[0].label === 'La cinema în Craiova' && cd.ui.where[0].items.length === 3 && cd.ui.meta.vote.src === 'IMDb' && !!cd.ui.trailer && cd.ui.blurb === 'Eroii se adună din nou.', 'cinema: the film\'s page: ' + cd.ui.where[0].items.map(function (x) { return x.name; }).join(', '));
+  var cj = await call('details', 'demo', { id: 'tmm1003596', src: 'tmdb', type: 'movie', tmdbId: 1003596, name: 'Avengers: Doomsday', year: 2026, kind: 'movie', genres: [28], because: ['Inception'], pct: 91 });
+  check(/Inception/.test(cj.ui.why[0].text) && cj.ui.meta.match && cj.ui.where[0].label === 'La cinema în Craiova' && cj.ui.meta.vote.src === 'IMDb', 'cinema: opened from Pentru tine it says why and where it plays');
   check((await call('cineFilter', 'cx')) === 'cx', 'cinema: only Cineplexx');
   var cx = await call('discCached', 'demo', 'cine');
   check(cx.cine.filter === 'cx' && cx.rows[0].ids.length < cp.rows[0].ids.length && cx.rows[0].ids.every(function (id) { return cx.items[id].ui.cine.dots.indexOf('#4aa8ff') >= 0; }), 'cinema: ' + cx.rows[0].ids.length + ' films at Cineplexx');

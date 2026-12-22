@@ -262,7 +262,7 @@ var IOS = (function () {
     fromFor: function (c, parent, via, q) { return via ? { t: 'disc', name: via } : q ? { t: 'search', name: q } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
     /** "Mai multe": the details with every text the page shows; similar titles without the ones left out for the profile. */
     details: function (pid, c) {
-      c = Cine.film(c.id) || c;   // a film in cinemas: with its rating and where it plays, wherever it was opened from
+      c = Cine.join(c);   // a film in cinemas: with its rating and where it plays, wherever it was opened from
       return Recs.details(c).then(function (d) {
         var ex = Recs.excluder(pid), stick = Recs.stickCheck(), st = stick(c);
         var sim = ((d && d.similar) || []).filter(function (s) { return !ex(s) && s.id !== c.id; }).map(function (s) { return dress(pid, s, stick, false); });

@@ -2894,13 +2894,20 @@ document.documentElement.lang = window.LANG;
     return d;
   }
   function film(id) { if (!last) build(); return last.items[id] || null; }
+  /** A suggestion from anywhere (Pentru tine, Caută, the list) with what the cinemas add to it; why it was suggested stays. */
+  function join(c) {
+    var f = c && film(c.id), o = {}, k; if (!f) return c;
+    for (k in f) o[k] = f[k];
+    for (k in c) if (c[k] !== undefined && c[k] !== null && k !== 'cine' && k !== 'imdb' && k !== 'yt') o[k] = c[k];
+    return o;
+  }
 
   window.Cine = {
     page: page, load: load, step: step, cancel: function () { gen++; pending = null; },
     /** The cinema the page keeps to ('all' or a key), until the app is closed. */
     filter: function () { return filter; },
     setFilter: function (k) { filter = C.cinema(k) ? k : 'all'; return filter; },
-    film: film, details: details, programme: programme, nextText: nextText, srcParts: srcParts, subText: subText, ratingText: ratingText, updatedText: updatedText, note: note, soonGroups: soonGroups,
+    film: film, join: join, details: details, programme: programme, nextText: nextText, srcParts: srcParts, subText: subText, ratingText: ratingText, updatedText: updatedText, note: note, soonGroups: soonGroups,
     updatedAt: function () { var t = store().days[now().date], at = 0; Object.keys(t || {}).forEach(function (k) { if (!at || t[k].at < at) at = t[k].at; }); return at; },
     /** Forgets what is kept (tests). */
     forget: function () { gen++; pending = null; kept = { v: 1, days: {}, soon: {}, match: {}, rat: { at: 0, v: {} } }; last = null; save(); }
@@ -3373,7 +3380,7 @@ var IOS = (function () {
     fromFor: function (c, parent, via, q) { return via ? { t: 'disc', name: via } : q ? { t: 'search', name: q } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
     /** "Mai multe": the details with every text the page shows; similar titles without the ones left out for the profile. */
     details: function (pid, c) {
-      c = Cine.film(c.id) || c;   // a film in cinemas: with its rating and where it plays, wherever it was opened from
+      c = Cine.join(c);   // a film in cinemas: with its rating and where it plays, wherever it was opened from
       return Recs.details(c).then(function (d) {
         var ex = Recs.excluder(pid), stick = Recs.stickCheck(), st = stick(c);
         var sim = ((d && d.similar) || []).filter(function (s) { return !ex(s) && s.id !== c.id; }).map(function (s) { return dress(pid, s, stick, false); });

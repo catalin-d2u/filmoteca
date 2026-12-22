@@ -219,13 +219,20 @@
     return d;
   }
   function film(id) { if (!last) build(); return last.items[id] || null; }
+  /** A suggestion from anywhere (Pentru tine, Caută, the list) with what the cinemas add to it; why it was suggested stays. */
+  function join(c) {
+    var f = c && film(c.id), o = {}, k; if (!f) return c;
+    for (k in f) o[k] = f[k];
+    for (k in c) if (c[k] !== undefined && c[k] !== null && k !== 'cine' && k !== 'imdb' && k !== 'yt') o[k] = c[k];
+    return o;
+  }
 
   window.Cine = {
     page: page, load: load, step: step, cancel: function () { gen++; pending = null; },
     /** The cinema the page keeps to ('all' or a key), until the app is closed. */
     filter: function () { return filter; },
     setFilter: function (k) { filter = C.cinema(k) ? k : 'all'; return filter; },
-    film: film, details: details, programme: programme, nextText: nextText, srcParts: srcParts, subText: subText, ratingText: ratingText, updatedText: updatedText, note: note, soonGroups: soonGroups,
+    film: film, join: join, details: details, programme: programme, nextText: nextText, srcParts: srcParts, subText: subText, ratingText: ratingText, updatedText: updatedText, note: note, soonGroups: soonGroups,
     updatedAt: function () { var t = store().days[now().date], at = 0; Object.keys(t || {}).forEach(function (k) { if (!at || t[k].at < at) at = t[k].at; }); return at; },
     /** Forgets what is kept (tests). */
     forget: function () { gen++; pending = null; kept = { v: 1, days: {}, soon: {}, match: {}, rat: { at: 0, v: {} } }; last = null; save(); }
