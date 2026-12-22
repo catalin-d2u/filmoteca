@@ -802,15 +802,15 @@
     // the card takes the remote, like on Netflix: with the controls open, OK used to press whatever button of the bar
     // was focused (often "Următorul", so the card's own OK then skipped one more episode)
     if (!menu.classList.contains('hidden') || !osd.classList.contains('hidden')) quietOsd();
-    card.innerHTML = (img ? '<div class="still">' + Meta.img(img) + '</div>' : '') + '<div class="body"><div class="k">' + T.next + '</div>' +
-      '<div class="t">' + esc(HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div>' +
-      '<span class="btn play focus" id="upnext-go"><span class="fill"></span><span class="lbl">' + Icon.x('play') + ' ' + T.playNow + '</span></span>' +
+    card.innerHTML = '<div class="un-top">' + (img ? '<div class="still">' + Meta.img(img) + '</div>' : '') + '<div class="un-txt"><div class="k">' + T.next + '</div>' +
+      '<div class="t">' + esc(HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div></div></div>' +
+      '<div class="un-row"><span class="btn play focus" id="upnext-go"><span class="fill"></span><span class="lbl">' + Icon.x('play') + ' ' + T.playNow + '</span></span>' +
       '<div class="cd">' + T.startsIn + ' <b id="upnext-left">' + HH.skips.COUNTDOWN_S + '</b> s</div></div>';
     card.classList.remove('hidden');
     $('upnext-go').onclick = function () { upNextGo(false); };
     var fill = card.querySelector('.fill'), N = HH.skips.COUNTDOWN_S;
-    function grow(left) { fill.style.width = (100 * (N - left + 1) / N) + '%'; }   // the bar fills during the coming second
-    fill.style.transition = 'width 1s linear';
+    function grow(left) { fill.style.transform = 'scaleX(' + (N - left + 1) / N + ')'; }   // the bar fills during the coming second
+    fill.style.transition = 'transform 1s linear';
     setTimeout(function () { if (!v.paused || v.ended) grow(N); }, 30);
     state.upnext.timer = setInterval(function () {
       var u = state.upnext; if (!u) return;

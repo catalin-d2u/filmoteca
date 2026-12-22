@@ -601,7 +601,7 @@
       if (m && m.backdrop) art = '<div class="bd">' + Meta.img(m.backdrop) + '</div><div class="fade"></div>';
       else art = '<div class="bd" style="background:linear-gradient(105deg,hsl(' + h + ',30%,9%) 0%,hsl(' + h + ',34%,17%) 55%,hsl(' + ((h + 30) % 360) + ',40%,26%) 100%)">' +
         (m && m.poster ? '<div class="hero-poster">' + Meta.img(m.poster) + '</div>' : '') + '</div>';
-      return '<div class="hero' + (m && m.backdrop ? '' : ' flat') + '">' + art + '<div class="info">' +
+      return '<div class="hero home-hero' + (m && m.backdrop ? '' : ' flat') + '">' + art + '<div class="info">' +
         '<h1>' + esc(t.title) + '</h1><div class="metaline">' + metaLine(t, m, 2) + '</div>' + (m && m.overview ? '<div class="blurb">' + esc(m.overview) + '</div>' : '') +
         '<div class="actions"><span class="btn play" data-f data-top data-id="h-play" id="h-play" data-play="' + esc(playE.itemId) + '">' + Icon.x('play') + ' ' + esc(label) + '</span>' +
         '<span class="btn sec" data-f data-top data-id="h-info" data-title="' + esc(t.key) + '">' + Icon.x('info') + ' ' + T.details + '</span></div>' +
@@ -612,8 +612,8 @@
       var img = (ep && ep.still) || (m && (m.backdrop || m.poster));
       var pct = r.durationMs ? Math.round(100 * r.positionMs / r.durationMs) : 0;
       var sub = (e.kind !== 'movie' ? HH.library.episodeLabel(e) + ' · ' : '') + (r.upNext && r.positionMs < 5000 ? T.next : r.durationMs ? remaining(r) : Player.fmt(r.positionMs / 1000));
-      return '<div class="card wide" data-f data-id="cw:' + esc(e.itemId) + '" data-item="' + esc(e.itemId) + '"><div class="art-box">' + ph(t.title, t.key) + (img ? Meta.img(img) : '') +
-        '<div class="playmark">' + Icon.x('play') + '</div>' + bar(pct) + (e.kind !== 'movie' ? newBadge(e.titleKey) : '') + '</div><div class="cap"><b>' + esc(t.title) + '</b> · ' + esc(sub) + '</div></div>';
+      return '<div class="card wide cw" data-f data-id="cw:' + esc(e.itemId) + '" data-item="' + esc(e.itemId) + '"><div class="art-box">' + ph(t.title, t.key) + (img ? Meta.img(img) : '') +
+        '<div class="playmark">' + Icon.x('play') + '</div>' + bar(pct) + (e.kind !== 'movie' ? newBadge(e.titleKey) : '') + '</div><div class="cap">' + esc(t.title) + '</div><div class="cwsub">' + esc(sub) + '</div></div>';
     }
     function redraw() {
       if (bellUp()) { bellLater = redraw; return; }   // not under the bell's window: after it closes
@@ -661,8 +661,9 @@
     if (resumeEntry && !main) html += '<span class="btn sec" data-f data-top data-id="d-restart" id="d-restart">' + Icon.x('restart') + ' ' + T.fromStart + '</span>';
     if (!main) html += trailerBtn('d-trailer', trailerOf[t.key]);   // known from an earlier visit: drawn at once (a film: next to "De la început")
     var inRow = continueRow(lib, progress, 50).filter(function (r) { var x = lib.byItem[r.itemId]; return x && x.titleKey === t.key; })[0];
+    html += '<div class="un-ghosts">';
     if (inRow) html += '<span class="btn ghost" data-f data-top data-id="d-hide" id="d-hide">' + Icon.x('hide') + ' ' + T.hideFromRow + '</span>';
-    html += '<span class="btn ghost" data-f data-top data-id="d-correct" id="d-correct">' + Icon.x('edit') + ' ' + T.correct + '</span></div></div>';
+    html += '<span class="btn ghost" data-f data-top data-id="d-correct" id="d-correct">' + Icon.x('edit') + ' ' + T.correct + '</span></div></div></div>';
     if (t.kind !== 'movie') {
       if (seasons.length > 1) html += '<div class="seasons">' + seasons.map(function (s) { return '<span class="btn' + (s.season === sel ? ' primary' : '') + '" data-f data-id="s-' + s.season + '" data-season="' + s.season + '">' + (s.season ? T.season + ' ' + s.season : 'Extra') + '</span>'; }).join('') + '</div>';
       var cur = seasons.filter(function (s) { return s.season === sel; })[0] || seasons[0];
@@ -715,7 +716,7 @@
         trailerOf[t.key] = k;
         if (!onPage() || document.getElementById('d-trailer')) return;
         var acts = screenEl.querySelector('.detail-head .actions'); if (!acts) return;
-        var before = document.getElementById('d-watched') || acts.querySelector('.btn.ghost'), btn = trailerBtn('d-trailer', k);
+        var before = document.getElementById('d-watched') || acts.querySelector('.un-ghosts'), btn = trailerBtn('d-trailer', k);
         if (before) before.insertAdjacentHTML('beforebegin', btn); else acts.insertAdjacentHTML('beforeend', btn);
         bindTrailer();
       });
