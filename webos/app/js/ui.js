@@ -661,7 +661,7 @@
     if (resumeEntry && !main) html += '<span class="btn sec" data-f data-top data-id="d-restart" id="d-restart">' + Icon.x('restart') + ' ' + T.fromStart + '</span>';
     if (!main) html += trailerBtn('d-trailer', trailerOf[t.key]);   // known from an earlier visit: drawn at once (a film: next to "De la început")
     var inRow = continueRow(lib, progress, 50).filter(function (r) { var x = lib.byItem[r.itemId]; return x && x.titleKey === t.key; })[0];
-    html += '<div class="un-ghosts">';
+    html += '<div class="more-acts">';
     if (inRow) html += '<span class="btn ghost" data-f data-top data-id="d-hide" id="d-hide">' + Icon.x('hide') + ' ' + T.hideFromRow + '</span>';
     html += '<span class="btn ghost" data-f data-top data-id="d-correct" id="d-correct">' + Icon.x('edit') + ' ' + T.correct + '</span></div></div></div>';
     if (t.kind !== 'movie') {
@@ -716,7 +716,7 @@
         trailerOf[t.key] = k;
         if (!onPage() || document.getElementById('d-trailer')) return;
         var acts = screenEl.querySelector('.detail-head .actions'); if (!acts) return;
-        var before = document.getElementById('d-watched') || acts.querySelector('.un-ghosts'), btn = trailerBtn('d-trailer', k);
+        var before = document.getElementById('d-watched') || acts.querySelector('.more-acts'), btn = trailerBtn('d-trailer', k);
         if (before) before.insertAdjacentHTML('beforebegin', btn); else acts.insertAdjacentHTML('beforeend', btn);
         bindTrailer();
       });

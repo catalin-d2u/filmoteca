@@ -749,7 +749,7 @@ struct PlayerView: View {
             if pc.busy && !showControls { BusyRing(size: 62).allowsHitTesting(false).transition(.opacity) }
             if showControls { controls.allowsHitTesting(controlsArmed).transition(.opacity) }
             if showSkipIntro { skipIntroButton.transition(.opacity) }
-            if upNextLeft != nil, let nx = next, !panelOpen { upNextCard(nx).transition(.move(edge: .trailing).combined(with: .opacity)) }
+            if upNextLeft != nil, let nx = next, !panelOpen { upNextLayer(nx) }
             if showTracks {
                 TrackPanel(pc: pc) { withAnimation(.easeInOut(duration: 0.2)) { showTracks = false }; scheduleHide() }
                     .transition(.opacity)
@@ -1019,13 +1019,76 @@ struct PlayerView: View {
         PlayerController.autoChain = auto ? PlayerController.autoChain + 1 : 0
         playNext(nx, markWatched: true)   // the end credits count as watched
     }
+    @ViewBuilder func upNextLayer(_ nx: Entry) -> some View {
+        if Theme.isPhone {
+            phoneUpNextCard(nx).transition(.asymmetric(
+                insertion: .offset(x: 16).combined(with: .opacity).animation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.18)),
+                removal: .opacity.animation(.linear(duration: 0.14))))
+        } else {
+            upNextCard(nx).transition(.move(edge: .trailing).combined(with: .opacity))
+        }
+    }
+    func upNextLabel(_ nx: Entry) -> String {
+        let name = meta.episode(nx)?.name ?? nx.parsed.episodeTitle
+        return Library.episodeLabel(nx) + (name.map { " · " + $0 } ?? "")
+    }
+    var upNextProgress: Double {
+        let total = Double(Skips.countdownSeconds)
+        return upNextAuto ? (total - Double(upNextLeft ?? Skips.countdownSeconds)) / total : 0
+    }
+    /// iPhone: a small card without a picture under the lock, clear of the subtitles and of the +10 s button.
+    func phoneUpNextCard(_ nx: Entry) -> some View {
+        GeometryReader { g in
+            let short = g.size.height < 370   // iPhone mini / SE: the middle buttons sit higher
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L("EPISODUL URMĂTOR", "NEXT EPISODE")).font(.system(size: 11, weight: .heavy)).tracking(0.8).foregroundStyle(Theme.accent)
+                    Text(upNextLabel(nx)).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                }
+                .padding(.trailing, 38)
+                Spacer(minLength: 4)
+                HStack(spacing: 10) {
+                    Button { goNext(nx, auto: false) } label: {
+                        Label(L("Redă acum", "Play now"), systemImage: "play.fill")
+                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(.black).lineLimit(1)
+                            .frame(width: 138, height: 34)
+                            .background { Rectangle().fill(Theme.accent.opacity(0.6)).scaleEffect(x: upNextProgress, anchor: .leading) }
+                            .background(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    if upNextAuto, let left = upNextLeft {
+                        Text(L("Începe în \(left) s", "Starts in \(left) s")).font(.system(size: 12)).monospacedDigit().lineLimit(1)
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, short ? 7 : 10)
+            .frame(width: 264, height: short ? 82 : 92, alignment: .topLeading)
+            .background(Color(red: 27 / 255, green: 32 / 255, blue: 48 / 255))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                Button { upNextDismissed = true; cancelUpNext() } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
+                        .frame(width: 26, height: 26).background(.white.opacity(0.15), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Închide", "Close"))
+            }
+            .shadow(color: .black.opacity(0.4), radius: 10, y: 3)
+            .padding(.trailing, 20)
+            .padding(.top, short ? 52 : 56)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+        .foregroundStyle(.white)
+    }
+    /// iPad: the card with the picture, at the bottom right.
     func upNextCard(_ nx: Entry) -> some View {
         let m = meta.meta(key: nx.titleKey)
         let img = meta.episode(nx)?.still ?? m?.backdrop ?? m?.poster
-        let name = meta.episode(nx)?.name ?? nx.parsed.episodeTitle
-        let label = Library.episodeLabel(nx) + (name.map { " · " + $0 } ?? "")
-        let total = Double(Skips.countdownSeconds)
-        let progress = upNextAuto ? (total - Double(upNextLeft ?? Skips.countdownSeconds)) / total : 0
+        let label = upNextLabel(nx), progress = upNextProgress
         return VStack {
             Spacer()
             HStack {
@@ -1033,7 +1096,7 @@ struct PlayerView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if img != nil {
                         ArtImage(url: img) { Color.white.opacity(0.06) }
-                            .frame(height: Theme.isPhone ? 112 : 168)
+                            .frame(height: 168)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .top) {
@@ -1063,7 +1126,7 @@ struct PlayerView: View {
                     }
                     .padding(14)
                 }
-                .frame(width: Theme.isPhone ? 300 : 400)
+                .frame(width: 400)
                 .background(Color(white: 0.11).opacity(0.97))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(0.1)))

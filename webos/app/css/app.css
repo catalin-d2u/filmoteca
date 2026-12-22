@@ -97,10 +97,10 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
 .hero .fade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(11,13,18,.96) 0%, rgba(11,13,18,.82) 45%, rgba(11,13,18,0) 78%); }
 .hero-poster { position: absolute; right: 80px; top: 45px; width: 320px; height: 480px; border-radius: 14px; overflow: hidden; background: rgba(0,0,0,.25); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
 .hero .info { position: absolute; left: 64px; bottom: 48px; width: 900px; }
-.hero h1 { font-size: 74px; line-height: 1.04; margin: 0 0 14px; font-weight: 900; letter-spacing: -1px; text-shadow: 0 4px 24px rgba(0,0,0,.6); max-height: 154px; overflow: hidden; }
+.hero h1 { font-size: 74px; line-height: 1.12; margin: 0 0 14px; font-weight: 900; letter-spacing: -1px; text-shadow: 0 4px 24px rgba(0,0,0,.6); max-height: 166px; overflow: hidden; }
 .hero.flat .info { width: 1100px; }
 .hero .metaline { font-size: 26px; margin-bottom: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hero .blurb { font-size: 26px; line-height: 1.42; max-height: 74px; margin-bottom: 26px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.hero .blurb { max-height: 80px; margin-bottom: 26px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .hero .hero-bar { margin-top: 20px; }
 .detail-head h1 { font-size: 88px; line-height: 1.02; margin: 0 0 18px; font-weight: 900; letter-spacing: -1px; text-shadow: 0 4px 24px rgba(0,0,0,.6); }
 .metaline { font-size: 28px; color: #d9deea; margin-bottom: 18px; }
@@ -108,7 +108,7 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
 .metaline .imdb .ico { color: var(--accent); vertical-align: -0.1em; }
 .metaline .imdb small { font-size: .78em; font-weight: 600; color: #c7ccd8; letter-spacing: .5px; }
 .metaline .dot { margin: 0 12px; opacity: .6; }
-.blurb { font-size: 28px; line-height: 1.45; color: #d3d8e4; max-height: 122px; overflow: hidden; margin-bottom: 30px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+.blurb { font-size: 30px; line-height: 40px; max-width: 760px; color: #d3d8e4; max-height: 120px; overflow: hidden; margin-bottom: 30px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
 .actions { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
 .btn.play { background: #fff; color: #000; font-weight: 800; padding: 18px 40px; border-radius: 12px; }
 .btn.sec { background: rgba(255,255,255,.2); color: #fff; font-weight: 700; border-radius: 12px; }
@@ -137,8 +137,11 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
 .detail-bd { position: absolute; inset: 0 0 auto 0; height: 1080px; overflow: hidden; }
 .detail .scroll { padding: 0 0 120px 0; }
 .detail-head { padding: 230px 96px 10px; min-height: 740px; width: 1700px; }
-.detail-head h1, .detail-head .metaline, .detail-head .blurb { max-width: 1150px; }
-.detail-head .blurb { max-height: 168px; }
+.detail-head h1, .detail-head .metaline { max-width: 1150px; }
+.detail-head .blurb { max-height: 160px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.more-acts { display: flex; gap: 14px; flex-basis: 100%; }   /* "Scoate din Continuă" next to "Corectează titlul" */
+.more-acts .btn.ghost, .more-acts .btn.ghost.focus { background: rgba(27,32,48,.92); color: #e3e6ee; }
+.detail-head { padding-bottom: 28px; }
 .detail .backbtn { position: absolute; left: 96px; top: 56px; z-index: 5; }
 .seasons { display: flex; gap: 14px; margin: 10px 96px 18px; flex-wrap: wrap; }
 .seasons .btn { margin: 0; border-radius: 30px; padding: 12px 28px; font-size: 26px; }
@@ -184,8 +187,12 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
 .panel .item.sel .chk { visibility: visible; }
 .panel .item.off { opacity: .5; }
 .panel .empty { color: var(--muted); font-size: 26px; padding: 10px 20px; }
-.upnext { position: absolute; right: 80px; top: 64px; width: 592px; height: 240px; box-sizing: border-box; padding: 24px; background: #1b2030; border-radius: 24px; z-index: 20; display: flex; flex-direction: column; justify-content: space-between; }
+.upnext { position: absolute; right: 80px; top: 64px; width: 592px; height: 240px; box-sizing: border-box; padding: 24px; background: #1b2030; border-radius: 24px; z-index: 19; display: flex; flex-direction: column; justify-content: space-between; transition: opacity .14s linear; }
 .upnext.hidden { display: none; }
+.upnext.out { opacity: 0; }
+.up-next .osd-top { visibility: hidden; }   /* the card sits there */
+#player.up-next #subs-overlay .top { top: 324px; }   /* lines placed at the top go under the card */
+#player.osd-on .upnext .btn.play { background: #3a4258; color: #fff; border-color: transparent; }   /* the controls have the remote */
 .un-top { display: flex; gap: 22px; }
 .upnext .still { position: relative; flex: none; width: 192px; height: 96px; border-radius: 12px; overflow: hidden; background: var(--card); }
 .upnext .still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s ease; }
@@ -270,7 +277,8 @@ html.intro-go #intro-play { animation: hh-intro 1.3s cubic-bezier(.7,0,.84,0) .4
 .rbtn.focus { background: #fff; color: #000; }
 .panel-wrap { animation: hh-fade .2s ease; }
 .panel-wrap .panel { animation: hh-pop .28s cubic-bezier(.2,.8,.2,1); }
-.upnext { animation: hh-slide-left .4s cubic-bezier(.2,.8,.2,1); }
+@keyframes hh-card-in { from { opacity: 0; transform: translateX(16px); } }
+.upnext { animation: hh-card-in .18s cubic-bezier(.2,.8,.2,1); }
 .skipbtn { animation: hh-slide-left .35s cubic-bezier(.2,.8,.2,1); }
 #toast { animation: hh-drop .3s cubic-bezier(.2,.8,.2,1); }
 /* Magic Remote pointer: arrows at the ends of rows, a hand cursor over what can be clicked */
@@ -393,7 +401,7 @@ body.pointer [data-f] { cursor: pointer; }
 .rec-detail .detail-head { min-height: 0; padding: 150px 96px 20px; }
 .rec-detail .detail-head .metaline { font-size: 26px; }
 .rec-detail .detail-head .chips { max-width: 1150px; }
-.rec-detail .detail-head .blurb { max-height: 124px; }
+.rec-detail .detail-head .blurb { max-height: 120px; -webkit-line-clamp: 3; }
 .detail.rec-detail .scroll > .rec-poster { position: absolute; right: 140px; top: 150px; width: 330px; height: 495px; border-radius: 16px; overflow: hidden; z-index: 1; background: rgba(0,0,0,.3); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
 .rec-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s ease; }
 .rec-poster img.in { opacity: 1; }
@@ -836,22 +844,19 @@ body.pointer [data-f] { cursor: pointer; }
 .ct-none { padding: 40px 0; font-size: 26px; color: var(--muted); }
 .ct-upd { padding: 14px 0 34px; font-size: 20px; color: var(--muted); }
 
-/* Acasă: lower panel and a two-line "Continuă vizionarea" */
+/* Acasă: a lower panel, and "Continuă vizionarea" with the title on its own line. The picture gets the focus ring; the
+ * card does not grow, so the text under it stays still. */
 .home-hero { height: 460px; }
 .home-hero .info { bottom: 36px; }
-.hero h1 { line-height: 1.14; max-height: 170px; }
 .home-hero .hero-poster { top: 30px; width: 266px; height: 400px; }
-.home-hero + .row-block .rowname, .home-hero ~ .rowname { margin-top: 46px; }
-.row-track:has(.cw) { gap: 32px; }
+.home-hero ~ .row-block .rowname { margin-top: 46px; }
+.home-hero ~ .row-block ~ .row-block .rowname { margin-top: 34px; }
+.row-track[data-grow="cw"] { gap: 32px; }
 .card.cw { width: 408px; border: 0; }
 .card.cw .art-box { height: 230px; }
 .card.cw.focus { transform: none; box-shadow: none; }
-.card.cw.focus .art-box { box-shadow: 0 0 0 4px #f5b544; }
-.card.cw .playmark { opacity: 0; } .card.cw.focus .playmark { opacity: 1; }
-.card.cw .cap { font-size: 32px; line-height: 1.2; font-weight: 700; color: var(--fg); margin-top: 16px; padding: 0; }
-.card.cw .cwsub { font-size: 26px; line-height: 1.25; color: #b7bdcb; margin-top: 6px; white-space: nowrap; }
-.hero .blurb, .detail-head .blurb { max-width: 760px; font-size: 30px; line-height: 40px; }
-.hero .blurb { max-height: 80px; }
-.detail-head .blurb { max-height: 160px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
-.un-ghosts { display: flex; gap: 14px; flex-basis: 100%; }
-.detail .btn.ghost { background: rgba(27,32,48,.92); color: #e3e6ee; }
+.card.cw.focus .art-box { box-shadow: 0 0 0 4px var(--accent); }
+.card.cw .playmark { opacity: 0; }
+.card.cw.focus .playmark { opacity: 1; }
+.card.cw .cap { font-size: 32px; line-height: 38px; font-weight: 700; color: var(--fg); margin-top: 16px; padding: 0; }
+.card.cw .cwsub { font-size: 26px; line-height: 32px; color: #b7bdcb; margin-top: 6px; white-space: nowrap; }

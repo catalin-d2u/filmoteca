@@ -497,6 +497,7 @@
     // A controls timer left over from an episode already closed used to hand the remote to the hidden player, so the
     // arrows did nothing on the screen behind it (only the pointer worked) until Back redrew a screen.
     if ($('player').classList.contains('hidden') || state.closing) return;
+    if (state.upnext) state.upnext.at = Date.now();
     Nav.setLayer(document.getElementById('player')); if (v) tickSkips(v.currentTime);
     if (v && v.paused && !v.ended && session) armPauseScreen();   // paused with no bar: the pause screen comes 10 s later
   }
@@ -507,6 +508,7 @@
     else if (a === 'episodes') showMenu('episodes');
     else if (a === 'skip') { if (skipSegment()) hideOsd(); }   // inside the 2 s after a jump nothing is skipped: the bar stays
     else if (a === 'startover') { state.skipped = {}; state.programmaticSeek = true; v.currentTime = 0; session.startOver().catch(onSaveError); play(); }
+    else if (a === 'next' && state.upnext) upNextGo(false);   // the same as the card's button: once, and the credits count as watched
     else if (a === 'next') { var nx = HH.library.nextEpisode(Data.lib(), entry.itemId); if (nx) playNext(nx); }
     else if (a === 'prev') { var pv = HH.library.previousEpisode(Data.lib(), entry.itemId); if (pv) playNext(pv); }   // opens at its saved spot, like "Următorul"
   }
@@ -763,7 +765,7 @@
     var at = HH.skips.upNextAt(state.skip, durMs()), nx;
     if (at === null || v.seeking || state.userSeekTarget !== null) return;
     if (ms < at - 2000) { if (state.upnext && !v.ended) hideUpNext(); state.upnextDismissed = false; return; }   // seeked back before the credits
-    if (ms >= at && !state.upnext && !state.upnextDismissed && (nx = HH.library.nextEpisode(Data.lib(), entry.itemId))) showUpNext(nx);
+    if (ms >= at && !menuOpen && !state.upnext && !state.upnextDismissed && (nx = HH.library.nextEpisode(Data.lib(), entry.itemId))) showUpNext(nx);
   }
   function skipLabel(seg) { return seg === 'recap' ? T.skipRecap : T.skipIntro; }
   /** seg: "recap" or "intro". A recap that ends where the intro starts hands the button over without hiding it. */
@@ -793,15 +795,17 @@
     hideSkip(); v.currentTime = part.end / 1000;   // 'seeked' saves the new position
     return true;
   }
+  var CARD_GRACE_MS = 500;
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
   function showUpNext(nx) {
     if (autoChain >= STILL_AFTER && session) return showStill(nx);
     hideSkip(); hidePauseScreen();
     var card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
-    state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null };
-    // the card takes the remote, like on Netflix: with the controls open, OK used to press whatever button of the bar
-    // was focused (often "Următorul", so the card's own OK then skipped one more episode)
-    if (!menu.classList.contains('hidden') || !osd.classList.contains('hidden')) quietOsd();
+    state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null, at: Date.now() };
+    // With the controls hidden the card has the remote (OK = "Redă acum"). With the controls open they keep it, and its
+    // button is drawn without the focus; once they hide, the card has it. "Următorul" then does what "Redă acum" does,
+    // so two quick presses never skip an episode. A panel (episodes, subtitles) stays on top, and the countdown waits.
+    clearTimeout(upNextOut); card.classList.remove('out'); $('player').classList.add('up-next');
     card.innerHTML = '<div class="un-top">' + (img ? '<div class="still">' + Meta.img(img) + '</div>' : '') + '<div class="un-txt"><div class="k">' + T.next + '</div>' +
       '<div class="t">' + esc(HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div></div></div>' +
       '<div class="un-row"><span class="btn play focus" id="upnext-go"><span class="fill"></span><span class="lbl">' + Icon.x('play') + ' ' + T.playNow + '</span></span>' +
@@ -814,14 +818,20 @@
     setTimeout(function () { if (!v.paused || v.ended) grow(N); }, 30);
     state.upnext.timer = setInterval(function () {
       var u = state.upnext; if (!u) return;
-      if (v.paused && !v.ended) return;   // paused: the countdown waits too
+      if ((v.paused && !v.ended) || !menu.classList.contains('hidden')) return;   // paused, or a panel open: the countdown waits too
       u.left--; var el = $('upnext-left'); if (el) el.textContent = String(Math.max(0, u.left));
       if (u.left <= 0) upNextGo(true); else grow(u.left);
     }, 1000);
   }
+  var upNextOut = null;
   function hideUpNext() {
     var u = state.upnext; if (u && u.timer) clearInterval(u.timer);
-    state.upnext = null; var c = $('upnext'); if (c) { c.classList.add('hidden'); c.innerHTML = ''; }
+    state.upnext = null; $('player').classList.remove('up-next');
+    var c = $('upnext');
+    if (c && !c.classList.contains('hidden')) {   // fades out (app.css), then goes
+      c.classList.add('out'); clearTimeout(upNextOut);
+      upNextOut = setTimeout(function () { c.classList.add('hidden'); c.classList.remove('out'); c.innerHTML = ''; }, 150);
+    }
     c = $('still'); if (c) { c.classList.add('hidden'); c.innerHTML = ''; }
   }
   function mmss(s) { s = Math.max(0, s); return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60); }
@@ -932,9 +942,12 @@
     }
     if (state.nextPending || state.loading) { if (k === K.BACK || k === K.ESC || k === K.BACKSPACE || k === K.STOP) close(); return true; }   // the next episode is starting / the stick is answering
     if (k !== K.BACK && k !== K.ESC && k !== K.BACKSPACE) state.osdAuto = false;
+    if (state.upnext && !menuOpen && (k === K.BACK || k === K.ESC || k === K.BACKSPACE)) {   // closes only the card, with or without the controls
+      hideUpNext(); state.upnextDismissed = true; if (v.ended) close(); return true;
+    }
     if (state.upnext && !menuOpen && !osdOpen) {
-      if (k === K.OK) { upNextGo(false); return true; }
-      if (k === K.BACK || k === K.ESC || k === K.BACKSPACE) { hideUpNext(); state.upnextDismissed = true; if (v.ended) close(); return true; }
+      // an OK meant for the picture or for the bar that has just hidden does not start the next episode
+      if (k === K.OK) { if (Date.now() - state.upnext.at > CARD_GRACE_MS) upNextGo(false); return true; }
       if (k === K.UP || k === K.DOWN || k === K.LEFT || k === K.RIGHT) return true;
     }
     if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipSegment(); return true; }

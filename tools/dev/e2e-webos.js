@@ -339,7 +339,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
       statRec ? statRec.key + ': E01 ' + (e1s ? Math.round(e1s.ms / 1000) + ' s played, finished ' + e1s.n + '×' : 'missing') : 'no record');
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 1 && !v.paused; }, null, { timeout: 20000 });
     if (await page.evaluate(function () { var m = document.getElementById('player-menu'); return !!m && !m.classList.contains('hidden'); })) await page.keyboard.press('Escape');
-    // ---- the card takes the remote even with the controls open on "Următorul"; a new episode never keeps that focus ----
+    // ---- the card over open controls: they keep the remote, and OK on "Următorul" starts only the next episode; a new episode never keeps that focus ----
     function focusNow() { return page.evaluate(function () { var c = Nav.current(); return { act: c && c.dataset.act, osd: !document.getElementById('osd').classList.contains('hidden'), sub: document.getElementById('osd-sub').textContent }; }); }
     async function focusNextPill() {
       await page.evaluate(function () { Player.onKey({ keyCode: 38 }); });   // up: the controls
@@ -352,12 +352,12 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     var onPill = await focusNow();
     await page.waitForSelector('#upnext:not(.hidden)', { timeout: 15000 });
     var withCard = await focusNow();
-    await page.keyboard.press('Enter');
+    for (var q = 0; q < 3; q++) await page.keyboard.press('Enter');
     await page.waitForFunction(function () { return /S01E03/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 20000 });
     await page.waitForFunction(function () { var v = document.getElementById('video'); return v.currentTime > 0.5 && !v.paused; }, null, { timeout: 20000 });
     var e3 = await focusNow();
-    step('next episode: the card takes the remote when it shows over the controls, and one OK starts only the next episode',
-      onPill.act === 'next' && onPill.osd && !withCard.osd && /S01E03/.test(e3.sub), 'before ' + JSON.stringify(onPill) + ', card shown ' + JSON.stringify(withCard) + ', then ' + e3.sub);
+    step('next episode: the controls keep the remote when the card shows over them, and OKs on "Următorul" start only the next episode',
+      onPill.act === 'next' && onPill.osd && withCard.osd && withCard.act === 'next' && /S01E03/.test(e3.sub), 'before ' + JSON.stringify(onPill) + ', card shown ' + JSON.stringify(withCard) + ', then ' + e3.sub);
     await focusNextPill();
     await page.keyboard.press('Enter');
     await page.waitForFunction(function () { return /S01E04/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 20000 });
