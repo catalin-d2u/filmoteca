@@ -210,7 +210,10 @@ final class RecsModel: ObservableObject {
             }
         }
         let pid = Self.pid(model)
-        if pid != forPid { forPid = pid; forYou = nil; list = []; listLoaded = false; disc = nil; _ = try? await js.call("cancel") }   // another profile: its own pages
+        if pid != forPid {   // another profile: its own pages. The first one since the app started has nothing old to drop (a page opened meanwhile is its own)
+            let first = forPid.isEmpty; forPid = pid
+            if !first { forYou = nil; list = []; listLoaded = false; disc = nil; _ = try? await js.call("cancel") }
+        }
         await refreshCount(model)
     }
     static func pid(_ model: AppModel) -> String { model.profile?["profileId"] as? String ?? "" }
