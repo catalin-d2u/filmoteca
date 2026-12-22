@@ -120,6 +120,7 @@ var SHOWS = [['Bright', 'br'], [LONG, 'lo'], ['Posterless', 'no'], ['Poster Only
     if (process.env.HH_DEBUG) console.log(await ev(st));
     await page.waitForFunction(function () { return /S01E0[34]/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 15000 }); await sleep(1500);
     ok(/S01E03/.test((await ev(st)).sub), lang + ': fast arrows and three OKs start only the next episode', await ev(st));
+    ok(await ev(function () { var u = document.getElementById('upnext'); return u.classList.contains('hidden') && !u.innerHTML && !document.getElementById('player').classList.contains('up-next'); }), lang + ': the card is gone in the next episode', await ev(function () { return document.getElementById('upnext').className; }));
     if (lang === 'ro') {   // the countdown itself, and a card without a picture
       await ev(function () { var e = Data.lib().byItem.f1_no1; return Player.close().then(function () { Player.open(e, { profileId: 'demoalex', name: 'Alex' }, { mode: 'start', title: App.titleFor(e) }); }); });
       await page.waitForFunction(function () { return /S01E01/.test(document.getElementById('osd-sub').textContent) && document.getElementById('video').currentTime > 0.5; }, null, { timeout: 20000 }); await quiet();

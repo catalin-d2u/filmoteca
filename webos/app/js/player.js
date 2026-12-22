@@ -827,12 +827,12 @@
   function hideUpNext() {
     var u = state.upnext; if (u && u.timer) clearInterval(u.timer);
     state.upnext = null; $('player').classList.remove('up-next');
-    var c = $('upnext');
+    var c = $('upnext'), q = $('still');
     if (c && !c.classList.contains('hidden')) {   // fades out (app.css), then goes
       c.classList.add('out'); clearTimeout(upNextOut);
       upNextOut = setTimeout(function () { c.classList.add('hidden'); c.classList.remove('out'); c.innerHTML = ''; }, 150);
     }
-    c = $('still'); if (c) { c.classList.add('hidden'); c.innerHTML = ''; }
+    if (q) { q.classList.add('hidden'); q.innerHTML = ''; }
   }
   function mmss(s) { s = Math.max(0, s); return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60); }
   /** "Încă te uiți?" (like Netflix): after STILL_AFTER episodes started by the countdown with no key pressed, the picture

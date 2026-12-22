@@ -856,6 +856,7 @@ body.pointer [data-f] { cursor: pointer; }
 .card.cw .art-box { height: 230px; }
 .card.cw.focus { transform: none; box-shadow: none; }
 .card.cw.focus .art-box { box-shadow: 0 0 0 4px var(--accent); }
+.card.cw .bar { background: rgba(125,129,140,.8); box-shadow: 0 0 0 2px rgba(11,13,18,.5); }   /* seen on a white picture too */
 .card.cw .playmark { opacity: 0; }
 .card.cw.focus .playmark { opacity: 1; }
 .card.cw .cap { font-size: 32px; line-height: 38px; font-weight: 700; color: var(--fg); margin-top: 16px; padding: 0; }
