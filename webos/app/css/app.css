@@ -848,8 +848,10 @@ body.pointer [data-f] { cursor: pointer; }
  * card does not grow, so the text under it stays still. */
 .home-hero { height: 460px; }
 .home-hero .info { bottom: 36px; }
+.home-hero.long h1 { font-size: 56px; max-height: 126px; }   /* two lines fit above the description */
+.home.disc .hero h1 { line-height: 1.04; max-height: 154px; }
 .home-hero .hero-poster { top: 30px; width: 266px; height: 400px; }
-.home-hero ~ .row-block .rowname { margin-top: 46px; }
+.home-hero ~ .row-block .rowname { margin-top: 44px; line-height: 42px; }   /* the pictures start at y=692 with any font */
 .home-hero ~ .row-block ~ .row-block .rowname { margin-top: 34px; }
 .row-track[data-grow="cw"] { gap: 32px; }
 .card.cw { width: 408px; border: 0; }

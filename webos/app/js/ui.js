@@ -601,7 +601,7 @@
       if (m && m.backdrop) art = '<div class="bd">' + Meta.img(m.backdrop) + '</div><div class="fade"></div>';
       else art = '<div class="bd" style="background:linear-gradient(105deg,hsl(' + h + ',30%,9%) 0%,hsl(' + h + ',34%,17%) 55%,hsl(' + ((h + 30) % 360) + ',40%,26%) 100%)">' +
         (m && m.poster ? '<div class="hero-poster">' + Meta.img(m.poster) + '</div>' : '') + '</div>';
-      return '<div class="hero home-hero' + (m && m.backdrop ? '' : ' flat') + '">' + art + '<div class="info">' +
+      return '<div class="hero home-hero' + (m && m.backdrop ? '' : ' flat') + (t.title.length > 20 ? ' long' : '') + '">' + art + '<div class="info">' +
         '<h1>' + esc(t.title) + '</h1><div class="metaline">' + metaLine(t, m, 2) + '</div>' + (m && m.overview ? '<div class="blurb">' + esc(m.overview) + '</div>' : '') +
         '<div class="actions"><span class="btn play" data-f data-top data-id="h-play" id="h-play" data-play="' + esc(playE.itemId) + '">' + Icon.x('play') + ' ' + esc(label) + '</span>' +
         '<span class="btn sec" data-f data-top data-id="h-info" data-title="' + esc(t.key) + '">' + Icon.x('info') + ' ' + T.details + '</span></div>' +

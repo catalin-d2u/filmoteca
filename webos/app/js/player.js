@@ -114,7 +114,9 @@
       if (state.nextPending) return;   // "Redă acum" already pressed: the next episode is on its way
       var nx = HH.library.nextEpisode(Data.lib(), entry.itemId);
       if (!nx) return close();
-      if (!state.upnext) showUpNext(nx);   // dismissed during the credits: offer it again now
+      if (!osd.classList.contains('hidden') && menu.classList.contains('hidden')) quietOsd();   // nothing left to control: the card has the remote
+      if (state.upnext) state.upnext.at = Date.now();
+      else showUpNext(nx, state.upnextDismissed);   // closed during the credits: offered again now, but it no longer starts by itself
     };
     v.onerror = function () {
       busy(false);
@@ -493,6 +495,8 @@
   }
   function hideOsd() {
     clearTimeout(osdTimer);
+    // paused under the card: the controls stay, or the OK meant to resume would start the next episode
+    if (state.upnext && v && v.paused && !v.ended && !state.closing) { osdTimer = setTimeout(hideOsd, 5000); return; }
     osd.classList.add('hidden'); $('player').classList.remove('osd-on');
     // A controls timer left over from an episode already closed used to hand the remote to the hidden player, so the
     // arrows did nothing on the screen behind it (only the pointer worked) until Back redrew a screen.
@@ -502,7 +506,8 @@
     if (v && v.paused && !v.ended && session) armPauseScreen();   // paused with no bar: the pause screen comes 10 s later
   }
   function act(a) {
-    if (a === 'toggle') { if (v.paused) { refreshThenPlay(); } else v.pause(); showOsd(true); }
+    if (a === 'toggle' && v.ended && state.upnext) upNextGo(false);   // at the end "play" means the next episode, not this one again
+    else if (a === 'toggle') { if (v.paused) { refreshThenPlay(); } else v.pause(); showOsd(true); }
     else if (a === 'back10') userSeek(-SEEK_STEP); else if (a === 'fwd10') userSeek(SEEK_STEP);
     else if (a === 'tracks') { listAudio(); showMenu('tracks'); }
     else if (a === 'episodes') showMenu('episodes');
@@ -797,8 +802,8 @@
   }
   var CARD_GRACE_MS = 500;
   /** Netflix-style card: the next episode starts by itself when the countdown ends (only "Redă acum"; Back closes it). */
-  function showUpNext(nx) {
-    if (autoChain >= STILL_AFTER && session) return showStill(nx);
+  function showUpNext(nx, wait) {
+    if (!wait && autoChain >= STILL_AFTER && session) return showStill(nx);
     hideSkip(); hidePauseScreen();
     var card = $('upnext'), m = Meta.get(nx.titleKey), ep = Meta.episode(nx), img = (ep && ep.still) || (m && (m.backdrop || m.poster));
     state.upnext = { nx: nx, left: HH.skips.COUNTDOWN_S, timer: null, at: Date.now() };
@@ -809,16 +814,17 @@
     card.innerHTML = '<div class="un-top">' + (img ? '<div class="still">' + Meta.img(img) + '</div>' : '') + '<div class="un-txt"><div class="k">' + T.next + '</div>' +
       '<div class="t">' + esc(HH.library.episodeLabel(nx) + ' · ' + Meta.episodeName(nx)) + '</div></div></div>' +
       '<div class="un-row"><span class="btn play focus" id="upnext-go"><span class="fill"></span><span class="lbl">' + Icon.x('play') + ' ' + T.playNow + '</span></span>' +
-      '<div class="cd">' + T.startsIn + ' <b id="upnext-left">' + HH.skips.COUNTDOWN_S + '</b> s</div></div>';
+      (wait ? '' : '<div class="cd">' + T.startsIn + ' <b id="upnext-left">' + HH.skips.COUNTDOWN_S + '</b> s</div>') + '</div>';
     card.classList.remove('hidden');
     $('upnext-go').onclick = function () { upNextGo(false); };
+    if (wait) return;
     var fill = card.querySelector('.fill'), N = HH.skips.COUNTDOWN_S;
     function grow(left) { fill.style.transform = 'scaleX(' + (N - left + 1) / N + ')'; }   // the bar fills during the coming second
     fill.style.transition = 'transform 1s linear';
     setTimeout(function () { if (!v.paused || v.ended) grow(N); }, 30);
     state.upnext.timer = setInterval(function () {
       var u = state.upnext; if (!u) return;
-      if ((v.paused && !v.ended) || !menu.classList.contains('hidden')) return;   // paused, or a panel open: the countdown waits too
+      if ((v.paused && !v.ended) || v.seeking || state.userSeekTarget !== null || !menu.classList.contains('hidden')) return;   // paused, seeking, or a panel open: the countdown waits too
       u.left--; var el = $('upnext-left'); if (el) el.textContent = String(Math.max(0, u.left));
       if (u.left <= 0) upNextGo(true); else grow(u.left);
     }, 1000);
@@ -886,7 +892,7 @@
     // The card used to come back a moment later: the credits went on playing while the slow stick saved this episode,
     // and the next tick showed it again (a second OK then counted as a new press). Now the picture stops and waits.
     st.nextPending = true;
-    var nx = u.nx; hideUpNext(); hideSkip(); v.pause();
+    var nx = u.nx; hideUpNext(); hideSkip(); quietOsd(); v.pause();
     var done = state.completed ? (state.completing || Promise.resolve()) : (state.completed = true, Stats.done(profile.profileId, entry), session.complete().catch(function () {}));   // credits count as watched
     done.then(function () { if (state === st && !st.userClosed) playNext(nx); });
   }
@@ -950,6 +956,7 @@
       if (k === K.OK) { if (Date.now() - state.upnext.at > CARD_GRACE_MS) upNextGo(false); return true; }
       if (k === K.UP || k === K.DOWN || k === K.LEFT || k === K.RIGHT) return true;
     }
+    if (state.upnext && v.ended && !menuOpen && (k === K.PLAY || k === K.PLAYPAUSE)) { upNextGo(false); return true; }
     if (k === K.OK && !menuOpen && !osdOpen && !$('skip-intro').classList.contains('hidden')) { skipSegment(); return true; }
     if (k === K.OK && !menuOpen && !osdOpen && Date.now() < (state.skipGraceUntil || 0)) return true;
     if (k === K.OK && osdOpen && !menuOpen && Date.now() < (state.pillGoneUntil || 0)) return true;

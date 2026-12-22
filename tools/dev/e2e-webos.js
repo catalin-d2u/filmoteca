@@ -756,7 +756,7 @@ function step(name, ok, detail) { results.push({ name: name, ok: ok, detail: det
     await page.waitForFunction(function (n) { return !!document.querySelector('[data-id="cw:' + n + '"]'); }, nextId, { timeout: 10000 }).catch(function () {});
     var nextCard = await page.evaluate(function (a) {
       var c = document.querySelector('[data-id="cw:' + a.n + '"]'), o = document.querySelector('[data-id="cw:' + a.o + '"]'), h = document.querySelector('[data-id="cw:' + a.h + '"]');
-      return { next: !!c, text: c ? c.querySelector('.cap').textContent : '', older: !!o, finished: !!h };
+      return { next: !!c, text: c ? c.querySelector('.cap').textContent + ' · ' + c.querySelector('.cwsub').textContent : '', older: !!o, finished: !!h };
     }, { n: nextId, o: older, h: half });
     step('Continue watching: after an episode is finished the series offers the next one, not an older unfinished one',
       nextCard.next && /Episodul următor/.test(nextCard.text) && !nextCard.older && !nextCard.finished, JSON.stringify(nextCard));

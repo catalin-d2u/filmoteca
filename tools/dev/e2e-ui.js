@@ -66,6 +66,7 @@ var SHOWS = [['Bright', 'br'], [LONG, 'lo'], ['Posterless', 'no'], ['Poster Only
     }) };
   };
   for (var li = 0; li < 2; li++) {
+    if (process.env.HH_LANG && process.env.HH_LANG !== ['ro', 'en'][li]) continue;   // one language at a time (to run both side by side)
     var lang = ['ro', 'en'][li]; await seed(lang);
     await page.keyboard.press('ArrowDown'); await sleep(700);
     var g = await ev(geo), c = g.cards; await shot(lang + '-home');
@@ -115,12 +116,25 @@ var SHOWS = [['Bright', 'br'], [LONG, 'lo'], ['Posterless', 'no'], ['Poster Only
     await page.keyboard.press('Enter'); await sleep(300); var l1 = (await ev(st)).left; await sleep(2200); ok((await ev(st)).left === l1 && await ev(function () { return !document.getElementById('player-menu').classList.contains('hidden'); }), lang + ': OK opens the panel in use, and the countdown waits under it');
     await page.keyboard.press('Escape'); await sleep(200); await page.keyboard.press('Escape'); await sleep(250); var s3 = await ev(st);
     ok(!s3.card && s3.osd && s3.open, lang + ': Back closes the panel, then the card, and the controls stay', s3);
+    // paused under the card: the controls stay, so OK resumes
+    await page.keyboard.press('ArrowUp'); await ev(upNext); await ev(function () { Nav.focus(document.querySelector('[data-act="toggle"]')); }); await page.keyboard.press('Enter'); await sleep(5600);
+    var p1 = await ev(st); await page.keyboard.press('Enter'); await sleep(400); var p2 = await ev(st);
+    ok(p1.paused && p1.osd && p1.card && !p2.paused && /S01E02/.test(p2.sub), lang + ': pause and OK under the card resume this episode', [p1, p2]);
+    // choosing a spot with 1 s left does not jump to the next episode
+    await ev(function () { Nav.focus(document.getElementById('osd-seek')); }); var q1 = (await ev(st)).left; for (var z = 0; z < 8; z++) { await page.keyboard.press('ArrowLeft'); await sleep(300); }
+    ok(Math.abs(+(await ev(st)).left - +q1) <= 1, lang + ': the countdown waits while a spot is chosen', [q1, (await ev(st)).left]);
+    await sleep(1300); await page.keyboard.press('Escape'); await sleep(200);
     await quiet(); await ev(upNext); await page.keyboard.press('Enter'); await sleep(150); ok(/S01E02/.test((await ev(st)).sub) && (await ev(st)).card, lang + ': an OK in the same moment the card shows does nothing');
     await sleep(600); for (var f = 0; f < 6; f++) await page.keyboard.press(['ArrowLeft', 'ArrowRight', 'ArrowDown'][f % 3]); for (f = 0; f < 3; f++) await page.keyboard.press('Enter');
     if (process.env.HH_DEBUG) console.log(await ev(st));
     await page.waitForFunction(function () { return /S01E0[34]/.test(document.getElementById('osd-sub').textContent); }, null, { timeout: 15000 }); await sleep(1500);
     ok(/S01E03/.test((await ev(st)).sub), lang + ': fast arrows and three OKs start only the next episode', await ev(st));
     ok(await ev(function () { var u = document.getElementById('upnext'); return u.classList.contains('hidden') && !u.innerHTML && !document.getElementById('player').classList.contains('up-next'); }), lang + ': the card is gone in the next episode', await ev(function () { return document.getElementById('upnext').className; }));
+    if (lang === 'ro') {   // the end of the file with the controls open, after the card was closed
+      await page.keyboard.press('ArrowUp'); await ev(upNext); await sleep(200); await page.keyboard.press('Escape'); await ev(function () { document.getElementById('video').currentTime = 1438.5; });
+      await page.keyboard.press('ArrowUp'); await page.waitForFunction(function () { return document.getElementById('video').ended; }, null, { timeout: 15000 }); await sleep(11500);
+      var e1 = await ev(st); ok(e1.card && !e1.osd && e1.left === undefined && /S01E03/.test(e1.sub), 'closed during the credits: offered at the end without a countdown', e1);
+    }
     if (lang === 'ro') {   // the countdown itself, and a card without a picture
       await ev(function () { var e = Data.lib().byItem.f1_no1; return Player.close().then(function () { Player.open(e, { profileId: 'demoalex', name: 'Alex' }, { mode: 'start', title: App.titleFor(e) }); }); });
       await page.waitForFunction(function () { return /S01E01/.test(document.getElementById('osd-sub').textContent) && document.getElementById('video').currentTime > 0.5; }, null, { timeout: 20000 }); await quiet();
@@ -129,6 +143,9 @@ var SHOWS = [['Bright', 'br'], [LONG, 'lo'], ['Posterless', 'no'], ['Poster Only
       ok(Date.now() - t0 > 3500, 'no picture: the card works, and the countdown starts the next episode after 10 s', Date.now() - t0);
     }
     await ev(function () { return Player.close(); });
+    if (lang === 'ro') { await ev(function () { var h = document.querySelector('.home-hero'); if (!h) App.go('home'); }); await sleep(900);
+      var hl = await ev(function () { var h = document.querySelector('.home-hero'), t = h.querySelector('h1'); h.classList.add('long'); t.textContent = 'The Extraordinarily Long Adventures of a Very Patient Family and Friends'; return [t.getBoundingClientRect().top - h.getBoundingClientRect().top, t.offsetHeight]; });
+      ok(hl[0] >= 12 && hl[1] > 100, 'a two-line title fits in the lower panel', hl); }
   }
   ok(!errors.length, 'no page errors', errors);
   console.log(passed + ' passed, ' + failed + ' failed');

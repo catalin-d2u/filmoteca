@@ -710,6 +710,8 @@ struct PlayerView: View {
     @State private var upNextLeft: Int? = nil
     @State private var upNextAuto = true
     @State private var upNextDismissed = false
+    /// Closed during the credits: at the end the card is offered again, without the countdown.
+    @State private var upNextClosed = false
     /// "Redă acum" (or the countdown) was used and this episode is still being saved: the card must not come back meanwhile.
     @State private var startingNext = false
     /// When the last episode change finished: the new episode shows its controls with "Următorul" in the same place,
@@ -782,7 +784,7 @@ struct PlayerView: View {
         .onChange(of: phase) { _, p in if p == .background { levels.restoreBrightness(); pc.background() } else if p == .active { pc.foreground() } }
         .onChange(of: pc.isPlaying) { _, playing in if playing { scheduleHide() } else if !locked { withAnimation { showControls = true } } }
         .onChange(of: pc.timeMs) { _, _ in evaluateUpNext() }
-        .onChange(of: pc.ended) { _, ended in if ended { upNextDismissed = false; evaluateUpNext() } }
+        .onChange(of: pc.ended) { _, ended in if ended { upNextClosed = upNextDismissed; upNextDismissed = false; evaluateUpNext(); upNextClosed = false } }
         .onChange(of: pc.current) { _, c in if let c, c.id != entry.id { entry = c; upNextDismissed = false } }
         .onAppear { JSCore.shared.playerOpen = true }   // suggestions work stops while a video plays, as on the TV
         .onDisappear { JSCore.shared.playerOpen = false; upNextTask?.cancel(); levels.restoreBrightness(); Orientation.restore(); pc.leave() }
@@ -997,7 +999,7 @@ struct PlayerView: View {
     }
     func startUpNext(_ nx: Entry) {
         upNextTask?.cancel()
-        let auto = PlayerController.autoChain < 3
+        let auto = PlayerController.autoChain < 3 && !upNextClosed
         upNextAuto = auto
         withAnimation(.spring(duration: 0.35)) { upNextLeft = Skips.countdownSeconds }
         guard auto else { return }
@@ -1005,7 +1007,7 @@ struct PlayerView: View {
             while !Task.isCancelled, let left = upNextLeft, left > 0 {
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled { return }
-                if (!pc.isPlaying && !pc.ended) || panelOpen { continue }   // paused, or a panel open: the countdown waits too
+                if (!pc.isPlaying && !pc.ended) || panelOpen || scrub != nil { continue }   // paused, scrubbing, or a panel open: the countdown waits too
                 withAnimation(.linear(duration: 1)) { upNextLeft = left - 1 }
             }
             if !Task.isCancelled, upNextLeft == 0 { goNext(nx, auto: true) }
@@ -1039,7 +1041,7 @@ struct PlayerView: View {
     /// iPhone: a small card without a picture under the lock, clear of the subtitles and of the +10 s button.
     func phoneUpNextCard(_ nx: Entry) -> some View {
         GeometryReader { g in
-            let short = g.size.height < 370   // iPhone mini / SE: the middle buttons sit higher
+            let short = g.size.height < 380   // smaller iPhones: the middle buttons sit higher
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(L("EPISODUL URMĂTOR", "NEXT EPISODE")).font(.system(size: 11, weight: .heavy)).tracking(0.8).foregroundStyle(Theme.accent)
