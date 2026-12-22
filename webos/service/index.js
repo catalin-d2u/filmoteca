@@ -8,7 +8,7 @@ var httpx = require('./lib/http');
 var zlib = require('zlib');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.39';
+var VERSION = '0.3.40';
 var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
@@ -152,6 +152,17 @@ var handlers = {
       if (r.status === 404) return { data: null };
       if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from TMDB');
       try { return { data: JSON.parse(r.body.toString('utf8')) }; } catch (e2) { throw new Error('TMDB answered something that is not JSON'); }
+    });
+  },
+  /** "Cinema Craiova": one answer of the cinemas' own programme pages (Inspire, Cineplexx; no key), read into the small
+   *  form of core/src/cinema.js. what: a cinema's key with a date, or 'soonI' | 'soonC'; nothing else can be asked. */
+  cinema: function (p) {
+    var what = String(p.what || ''), base = { inspire: process.env.HH_INSPIRE_URL, cineplexx: process.env.HH_CINEPLEXX_URL };
+    var url = core.cinema.url(what, p.date, base); if (!url) throw new Error('unknown programme');
+    return httpx.request('GET', url, { 'User-Agent': 'Filmoteca/0.3 (personal home media player)', Accept: 'application/json' }, null, { maxBytes: 4 * 1024 * 1024, timeout: 15000 }).then(function (r) {
+      if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from the cinema programme');
+      var data; try { data = JSON.parse(r.body.toString('utf8')); } catch (e) { throw new Error('the cinema programme is not JSON'); }
+      return core.cinema.parse(what, data);
     });
   },
   /** AniList (no key): the fans' suggestions for one anime (query "recs"), one anime's page (query "details") or only

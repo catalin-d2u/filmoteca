@@ -54,7 +54,7 @@ function __setLang(l) { window.LANG = l === 'en' ? 'en' : 'ro'; window.T = windo
 function __setShare(on) { __share = !!on; }
 function __setDevice(id) { if (/^[a-z0-9]{1,16}$/.test(id || '')) __device = id; }
 
-// ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, shareRead) ----------
+// ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, cinema, imdbRatings, shareRead) ----------
 var UA = 'Filmoteca/0.3 (personal home media player)';
 function __http(method, url, headers, body, maxBytes) { return __call('http', [method, url, JSON.stringify(headers || {}), body || null, maxBytes || 4194304]); }
 function __tmdb(p) {
@@ -89,10 +89,20 @@ function __anilist(p) {
     return { media: (o && o.data && o.data.Media) || null };
   });
 }
+function __cinema(p) {
+  var C = window.HH.cinema, url = C.url(String(p.what || ''), p.date); if (!url) return Promise.reject(new Error('unknown programme'));
+  return __http('GET', url, { 'User-Agent': UA, Accept: 'application/json' }, null, 4194304).then(function (r) {
+    if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from the cinema programme');
+    var data; try { data = JSON.parse(r.body); } catch (e) { throw new Error('the cinema programme is not JSON'); }
+    return C.parse(String(p.what), data);
+  });
+}
 var Luna = {
   svc: function (name, p) {
     if (name === 'tmdb') return __tmdb(p || {});
     if (name === 'anilist') return __anilist(p || {});
+    if (name === 'cinema') return __cinema(p || {});
+    if (name === 'imdbRatings') return __call('imdbRatings', [JSON.stringify((p && p.ids) || [])]).then(function (v) { return { values: v || {} }; });
     if (name === 'shareRead') return __call('readKeyFile', []).then(function (text) { return { text: text }; });
     return Promise.reject(new Error('no service ' + name + ' on iOS'));
   }

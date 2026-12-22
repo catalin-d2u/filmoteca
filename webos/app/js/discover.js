@@ -51,6 +51,7 @@
   /** The page of a category (for the genre chosen) from answers kept before: {rows, items, stale}, or null when an answer
    *  is missing. c: the context the page was asked with (default: now's). */
   function cached(chip, c) {
+    if (chip === 'cine') return Cine.page(genreKey);
     c = c || ctx(chip); var s = store(), res = {}, stale = false, calls = D.plan(chip, c);
     for (var i = 0; i < calls.length; i++) { var a = s.ans[calls[i].id]; if (!a) return null; if (!fresh(a)) stale = true; put(res, calls[i].id, a); }
     D.followUps(chip, res, c).forEach(function (f) { var a = s.ans[f.id]; if (a) { put(res, f.id, a); if (!fresh(a)) stale = true; } else stale = true; });
@@ -90,9 +91,12 @@
     var ws = []; for (var j = 0; j < Math.min(3, calls.length); j++) ws.push(worker());
     return Promise.all(ws);
   }
-  /** Asks TMDB what a category is missing (or kept for more than 12 hours) and resolves its page:
+  /** onPart(page): "Cinema Craiova" comes in parts (the films first, then every day, the names and the ratings).
+   *  Asks TMDB what a category is missing (or kept for more than 12 hours) and resolves its page:
    *  {rows, items, problems: {noKey, badKey, keyUnread, offline}}. Rejects HH_CANCELLED when called off. */
-  function load(chip) {
+  function load(chip, onPart) {
+    if (chip === 'cine') { gen++; return Cine.load(genreKey, onPart); }   // the cinemas' programme: cinema.js asks for it
+    Cine.cancel();
     var c = ctx(chip), what = chip + '#' + (c.genre || '') + '#' + JSON.stringify(c.more || {}) + '#' + c.all.type + c.all.sort;
     if (pending && pending.what === what && pending.g === gen) return pending.p;   // the same category opened again while it loads
     var g = ++gen, problems = {}, s = store();
@@ -122,10 +126,12 @@
 
   window.Disc = {
     cached: cached, load: load, providerIds: providerIds,
-    cancel: function () { gen++; },
+    cancel: function () { gen++; Cine.cancel(); },
+    /** Stops what was being asked of TMDB for a category (the iPhone opened the cinemas'). */
+    idle: function () { gen++; },
     /** Drops the answers kept (every category is asked again when opened). */
     forget: function () { gen++; kept = fresh0(); save(false); },
-    chip: function () { var k = Data.lsGet('hh.disc.chip', 'new'); return D.CHIPS.indexOf(k) >= 0 ? k : 'new'; },
+    chip: function () { var k = Data.lsGet('hh.disc.chip', 'new'); if (k === 'cin') k = 'cine'; return D.CHIPS.indexOf(k) >= 0 ? k : 'new'; },
     /** The genre the pages keep to (null: all); another one stops what was being asked. */
     genre: function () { return genreKey; },
     setGenre: function (k) { k = D.genre(k) ? k : null; if (k !== genreKey) { genreKey = k; gen++; } },

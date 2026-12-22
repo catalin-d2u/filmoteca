@@ -307,6 +307,7 @@
   function detailsOf(c) {
     if (details[c.id]) return details[c.id];
     var p;
+    if (c.src === 'cinema') return Promise.resolve(Cine.details(c));   // a film only the cinemas know: nothing to ask
     if (c.src === 'anilist') p = anilist(c.anilistId, 'details').then(function (m) { return R.anilistDetails(m); });
     else p = key().then(function (k) {
       if (!k) { var e = new Error('no TMDB key'); e.code = 'HH_TMDB_KEY'; throw e; }
@@ -314,6 +315,9 @@
       return tmdb(k, '/' + c.type + '/' + c.tmdbId, { language: NAMES_LANG, append_to_response: extra, include_video_language: VIDEO_LANGS }).then(function (d) {
         var full = R.tmdbDetails(d, c.type, window.LANG);   // English names; the text in the TV's language when TMDB has it
         if (full && window.HH.discover) { full.where = HH.discover.where(d['watch/providers'], window.Disc ? Disc.providerIds() : null); full.whereAsked = true; }
+        var inCinema = full && c.type === 'movie' && window.Cine ? Cine.film(c.id) : null;   // no text in Romanian on TMDB, or no trailer: the cinema's
+        if (inCinema && window.LANG !== 'en' && !full.translated && inCinema.cine.text) full.overview = inCinema.cine.text;
+        if (inCinema && !full.trailer && inCinema.yt) full.trailer = inCinema.yt;
         return full;
       });
     });

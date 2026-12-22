@@ -94,6 +94,7 @@ final class SelfTest: ObservableObject {
             guard (try await js.call("listCount", ["selftest1"]) as? NSNumber)?.intValue == 0 else { return "list count" }
             guard (try await js.call("arrived", ["selftest1"]) as? [Any])?.isEmpty == true else { return "arrived" }
             guard (try await js.call("myList", ["selftest1"]) as? [Any])?.isEmpty == true else { return "my list" }
+            guard chips.first?["ticket"] as? Bool == true, (try await js.call("cineProgramme", ["none", NSNull()]) as? [String: Any])?["none"] is String else { return "cinema" }
             // nothing watched and no tmdb-key.txt: the page says so, without asking the internet
             guard let p = try await js.call("forYouCompute", ["selftest1", [String: Any]()]) as? [String: Any], (p["empty"] as? String)?.isEmpty == false else { return "empty page" }
             do { _ = try await js.call("noSuchCall"); return "a missing call answered" } catch {}

@@ -5,7 +5,7 @@ import HouseholdCore
 /// "Pentru tine", "Lista mea", "Descoperă" and the trailers run the TV's own code (Resources/filmoteca-web.js, made by
 /// tools/make-ios-js.js from core/src and webos/app/js), so the iPhone picks, ranks, keeps and shares the suggestions
 /// exactly like the TV, on the same records on the stick ("recs/<profile>"). This file gives that code what the TV gives
-/// it: the stick, the internet (TMDB and AniList only), timers, a small key-value store, and the library.
+/// it: the stick, the internet (TMDB, AniList and the cinemas' programmes only), timers, a small key-value store, and the library.
 /// Every touch of the JS context happens on one serial queue; the screens call `call("forYouCompute", …)` and await.
 final class JSCore: @unchecked Sendable {
     static let shared = JSCore()
@@ -97,6 +97,16 @@ final class JSCore: @unchecked Sendable {
                 }
             }
         }
+        // "Cinema Craiova": IMDb's ratings file, only the films asked for: {"tt…": [8.3, 12000] or null}
+        let imdbRatings: @convention(block) (String, Int) -> Void = { [unowned self] idsJson, id in
+            self.answer(id) {
+                let ids = ImdbRatings.ids(((try? JSONSerialization.jsonObject(with: Data(idsJson.utf8))) as? [String] ?? []).map { Optional($0) })
+                guard !ids.isEmpty else { return [String: Any]() }
+                var out = [String: Any]()
+                for (k, r) in try await MetaProviders.imdbRatings(ids) { if let r { out[k] = [r.rating, r.votes] as [Any] } else { out[k] = NSNull() } }
+                return out
+            }
+        }
         let setTimer: @convention(block) (Double, Int) -> Void = { [unowned self] ms, id in
             self.queue.asyncAfter(deadline: .now() + .milliseconds(Int(max(0, min(ms, 86_400_000))))) { [weak self] in
                 self?.ctx?.objectForKeyedSubscript("__fire")?.call(withArguments: [id])
@@ -125,7 +135,7 @@ final class JSCore: @unchecked Sendable {
             }
         }
         set("storeGetAll", storeGetAll); set("storeGet", storeGet); set("storePut", storePut); set("http", http)
-        set("readKeyFile", readKeyFile); set("setTimeout", setTimer); set("lsGet", lsGet); set("lsSet", lsSet)
+        set("readKeyFile", readKeyFile); set("setTimeout", setTimer); set("imdbRatings", imdbRatings); set("lsGet", lsGet); set("lsSet", lsSet)
         set("log", log); set("playerOpen", playerOpen); set("result", result)
         return n
     }
@@ -154,9 +164,9 @@ final class JSCore: @unchecked Sendable {
             }
         }
     }
-    /// TMDB and AniList only (the JS builds the address; anything else is refused here too).
+    /// TMDB, AniList and the two cinema programmes only (the JS builds the address; anything else is refused here too).
     private static func fetch(_ method: String, _ url: String, _ headers: String, _ body: String?, _ maxBytes: Int) async throws -> Any? {
-        guard let u = URL(string: url), u.scheme == "https", ["api.themoviedb.org", "graphql.anilist.co"].contains(u.host ?? "") else {
+        guard let u = URL(string: url), u.scheme == "https", ["api.themoviedb.org", "graphql.anilist.co", "inspirecinema.ro", "app.cineplexx.ro"].contains(u.host ?? "") else {
             throw Failure(message: "address not allowed", code: nil)
         }
         var req = URLRequest(url: u)
