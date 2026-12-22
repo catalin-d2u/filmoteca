@@ -1,17 +1,18 @@
 name: tv-demo
-# Design screenshots branch: the TV app with live artwork, printed as base64 in the log.
-on:
-  workflow_dispatch:
-    inputs:
-      parts: { type: string, default: "" }
+# Screenshots of the LG TV app with live artwork (the runner has internet; this container does not).
+# The JPEGs are printed as base64 between =====BEGIN/END markers in the log. Manual runs only.
+on: workflow_dispatch
 jobs:
   demo:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: cd webos/service && (npm ci --omit=dev || npm install --omit=dev)
-      - run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium && sudo apt-get install -y ffmpeg fonts-inter fonts-noto-color-emoji >/dev/null
-      - run: HH_PRINT=1 HH_PARTS="${{ inputs.parts }}" node tools/dev/design-shots.js /tmp/design-shots
+      - name: Live check of the free artwork sources (TVmaze, AniList, iTunes, Wikipedia, Wikidata) and IMDb's ratings file
+        run: node tools/dev/meta-live.js
+      - run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium
+      - name: Screenshots (home, rows, series page, player, audio/subtitle panel)
+        run: HH_PRINT=1 HH_DEMO_ART=1 node tools/dev/tv-demo.js dist/tv-demo
