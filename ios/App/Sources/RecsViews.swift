@@ -78,7 +78,7 @@ struct MainTabs: View {
     static var demoTab: MainTab {
         // on the road with something downloaded: straight to what plays there
         if !AppModel.isDemo, Reach.shared.away, !DownloadCenter.shared.ready.isEmpty { return .downloads }
-        switch AppModel.demoScreen { case "downloads": return .downloads; case "foryou": return .forYou; case "discover": return .discover; case "mylist": return .myList; default: return .home }
+        switch AppModel.demoScreen { case "downloads": return .downloads; case "foryou": return .forYou; case "discover", "cinema", "cinemasoon", "cinemafilm": return .discover; case "mylist": return .myList; default: return .home }
     }
 }
 
@@ -156,10 +156,17 @@ struct RecCard: View {
                     VStack(alignment: .leading, spacing: 3) {
                         if c.inList { Label(RecsModel.shared.t("inList"), systemImage: "checkmark").font(.system(size: 10, weight: .bold)).labelStyle(.titleAndIcon) }
                         if c.stickKey != nil { Label(L("pe stick", "on the stick"), systemImage: "externaldrive.fill").font(.system(size: 10, weight: .bold)) }
-                        if let d = c.date { Text(d).font(.system(size: 10, weight: .bold)) }
+                        if let d = c.date, c.cine == nil { Text(d).font(.system(size: 10, weight: .bold)) }
+                        if let k = c.cine, !k.soon { CineDots(colors: k.dots, size: 7).padding(.vertical, 1) }
                     }
                     .foregroundStyle(.white).padding(5)
-                    .background(c.inList || c.stickKey != nil || c.date != nil ? Color.black.opacity(0.65) : Color.clear, in: RoundedRectangle(cornerRadius: 5)).padding(5)
+                    .background(c.inList || c.stickKey != nil || (c.date != nil && c.cine == nil) || c.cine?.soon == false ? Color.black.opacity(0.65) : Color.clear, in: RoundedRectangle(cornerRadius: 5)).padding(5)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let d = c.date, c.cine != nil {   // when it comes to cinemas
+                        Text(d).font(.system(size: 11, weight: .heavy)).foregroundStyle(.black)
+                            .padding(.horizontal, 6).frame(height: 18).background(color("#5fb0ff"), in: RoundedRectangle(cornerRadius: 5)).padding(5)
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.stroke))
@@ -201,8 +208,13 @@ struct RecCover: View {
             VStack(alignment: .leading, spacing: 9) {
                 if let s = c.src {
                     HStack(spacing: 6) {
-                        Circle().fill(s.stick ? Theme.seen : color(s.color ?? "#f5a93a")).frame(width: 7, height: 7)
-                        Text(s.text).lineLimit(1)
+                        if s.colors.isEmpty {
+                            Circle().fill(s.stick ? Theme.seen : color(s.color ?? "#f5a93a")).frame(width: 7, height: 7)
+                            Text(s.text).lineLimit(1)
+                        } else {
+                            Text(s.text).lineLimit(1); CineDots(colors: s.colors, size: 7)
+                            if !s.tail.isEmpty { Text(s.tail).lineLimit(1) }
+                        }
                     }
                     .font(.caption.weight(.semibold)).foregroundStyle(s.soon ? Theme.accent : .white)
                     .padding(.horizontal, 9).frame(height: 24).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
@@ -221,6 +233,10 @@ struct RecCover: View {
                         }
                     }
                 }
+                if let k = c.cine, !k.next.isEmpty {
+                    Text(regular ? k.nextAll : k.next).font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent).lineLimit(2)
+                }
+                if let k = c.cine, !k.soon { cineButtons } else {
                 HStack(spacing: 10) {
                     if let k = c.stickKey, let t = model.library.titles[k] {
                         NavigationLink { TitleDetailView(title: t) } label: { Label(recs.t("openOnStick"), systemImage: "play.fill") }.buttonStyle(PrimaryButtonStyle())
@@ -235,7 +251,8 @@ struct RecCover: View {
                     }
                     .buttonStyle(SecondaryButtonStyle()).accessibilityLabel(recs.t("trailer"))
                 }
-                .padding(.top, 4)
+                .lineLimit(1).minimumScaleFactor(0.7).padding(.top, 4)
+                }
             }
             .padding(.horizontal, 18).padding(.bottom, 14)
         }
@@ -243,7 +260,26 @@ struct RecCover: View {
         .contentShape(Rectangle())   // touches only inside the cover, never on the rows around it
         .contextMenu { RecMenu(c: c, via: via) }
     }
+    /// A film playing in Craiova: its hours, the trailer, the list.
+    var cineButtons: some View {
+        HStack(spacing: 10) {
+            NavigationLink { CinemaFilmView(c: c, via: via) } label: { Label(recs.t("cineProgram"), systemImage: "ticket.fill") }.buttonStyle(PrimaryButtonStyle())
+            Button { trailer() } label: {
+                Group { if trailerBusy { ProgressView().tint(.white) } else { Image(systemName: "play.fill") } }.frame(width: 20, height: 20)
+            }
+            .buttonStyle(SecondaryButtonStyle()).accessibilityLabel(recs.t("trailer"))
+            if let k = c.stickKey, let t = model.library.titles[k] {
+                NavigationLink { TitleDetailView(title: t) } label: { Image(systemName: "externaldrive.fill").frame(width: 20, height: 20) }
+                    .buttonStyle(SecondaryButtonStyle()).accessibilityLabel(recs.t("openOnStick"))
+            } else {
+                Button { Task { _ = await recs.toggleList(c, model, via: via) } } label: { Label(L("Listă", "List"), systemImage: c.inList ? "checkmark" : "plus") }
+                    .buttonStyle(SecondaryButtonStyle()).accessibilityLabel(c.inList ? recs.t("removeFromList") : recs.t("addToList"))
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.8).padding(.top, 4)
+    }
     func trailer() {
+        if let k = c.cine?.trailer { openTrailer(k); return }
         guard !trailerBusy else { return }
         trailerBusy = true
         Task {
@@ -326,7 +362,7 @@ struct RecDetailView: View {
                     LinearGradient(colors: [.clear, Theme.bg], startPoint: .center, endPoint: .bottom)
                 }
                 VStack(alignment: .leading, spacing: 13) {
-                    if let s = d?.src ?? c.src { Text(s.text).font(.caption.weight(.semibold)).foregroundStyle(s.soon ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary)) }
+                    if let s = d?.src ?? c.src { Text(s.whole).font(.caption.weight(.semibold)).foregroundStyle(s.soon ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary)) }
                     Text(d?.name.isEmpty == false ? d!.name : c.name).font(.system(size: regular ? 38 : 28, weight: .heavy))
                     if let m = (d?.meta ?? c.meta).text { m.font(.subheadline).foregroundStyle(.secondary) }
                     if let k = d?.stickKey ?? c.stickKey, let t = model.library.titles[k] {
@@ -464,6 +500,7 @@ struct DiscoverView: View {
     @State private var rowKey: String?
     @State private var showGenres = false
     @State private var scrolled = false
+    @State private var demoFilm: Sugg?
 
     var body: some View {
         let regular = hsc == .regular
@@ -477,26 +514,22 @@ struct DiscoverView: View {
                     if let p = recs.disc {
                         if let n = p.note { Text(n).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 18) }
                         let row = p.row(rowKey)
-                        if let row, let first = row.ids.first, let c = p.items[first] {
+                        if let row, let c = cover(row, p) {
                             RecCover(c: c, via: row.title)
                                 .clipShape(RoundedRectangle(cornerRadius: regular ? 18 : 0, style: .continuous))
                                 .padding(.horizontal, regular ? 18 : 0)
                                 .background(GeometryReader { g in Color.clear.preference(key: CoverBottom.self, value: g.frame(in: .named("disc")).maxY) })
                         }
                         if p.rows.count > 1 { rowTabs(p) }
+                        if let row, row.ids.isEmpty, !recs.discBusy, let e = p.cine?.empty { hint(e) }
                         if let row, row.key == "allOn" { allBar(row) }
                         if let row {
-                            LazyVGrid(columns: cols, spacing: 14) {
-                                ForEach(row.ids, id: \.self) { id in
-                                    if let c = p.items[id] {
-                                        NavigationLink { RecDetailView(c: c, via: row.title) } label: {
-                                            GeometryReader { g in RecCard(c: c, width: g.size.width) }.aspectRatio(2 / 3.55, contentMode: .fit)
-                                        }
-                                        .buttonStyle(CardButtonStyle()).contextMenu { RecMenu(c: c, via: row.title) }
-                                    }
-                                }
+                            if row.groups.isEmpty { grid(row.ids, p, row.title, cols) }
+                            ForEach(row.groups, id: \.title) { g in   // "În curând" in cinemas: by week
+                                Text(g.title).font(.headline).padding(.horizontal, 18).padding(.top, 4)
+                                grid(g.ids, p, row.title, cols)
                             }
-                            .padding(.horizontal, 18)
+                            if let u = p.cine?.updated, !u.isEmpty { Text(u).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 18) }
                             if row.canAsk && row.pages < row.maxPages {
                                 Button { Task { await recs.loadMore(row.key, model) } } label: {
                                     HStack(spacing: 8) { if recs.moreBusy == row.key { ProgressView().tint(.white) }; Text(recs.t("loadMore")) }.frame(maxWidth: .infinity)
@@ -504,12 +537,10 @@ struct DiscoverView: View {
                                 .buttonStyle(SecondaryButtonStyle(fullWidth: true)).padding(.horizontal, 18).disabled(recs.moreBusy != nil)
                             }
                         }
-                        if let e = p.empty, e != p.note {   // the note already says it
-                            Text(e).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 30).padding(.top, 40)
-                        }
+                        if let e = p.empty, e != p.note { hint(e) }   // the note already says it
                     }
                     if recs.discBusy && recs.disc?.rows.isEmpty != false {
-                        HStack(spacing: 10) { ProgressView().tint(.white); Text(L("Caut…", "Looking…")).font(.footnote).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.top, 40)
+                        HStack(spacing: 10) { ProgressView().tint(.white); Text(recs.chip == "cine" ? recs.t("cineLoading") : L("Caut…", "Looking…")).font(.footnote).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.top, 40)
                     }
                     Text(recs.t("aboutTmdbL") + ": " + recs.t("aboutTmdb")).font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.top, 10)
                 }
@@ -523,8 +554,34 @@ struct DiscoverView: View {
         .sheet(isPresented: $showGenres) { genreSheet }
         .task {
             await recs.setupDiscover()
-            await recs.openDiscover(model)
+            let demo = AppModel.isDemo ? AppModel.demoScreen ?? "" : ""   // CI screenshots: "cinema", "cinemasoon", "cinemafilm"
+            await recs.openDiscover(model, chip: demo.hasPrefix("cinema") ? "cine" : nil)
+            if demo == "cinemasoon" { rowKey = "cineSoon" }
+            if demo == "cinemafilm", let p = recs.disc, let id = p.rows.first?.ids.first { demoFilm = p.items[id] }
         }
+        .navigationDestination(isPresented: Binding(get: { demoFilm != nil }, set: { if !$0 { demoFilm = nil } })) { if let c = demoFilm { CinemaFilmView(c: c) } }
+    }
+
+    /// The first title; among the films to come, the first with a wide picture (an event's poster makes a poor cover).
+    func cover(_ row: RecRow, _ p: RecPage) -> Sugg? {
+        let wide = row.key == "cineSoon" ? row.ids.first { p.items[$0]?.backdrop != nil } : nil
+        return (wide ?? row.ids.first).flatMap { p.items[$0] }
+    }
+    func hint(_ s: String) -> some View {
+        Text(s).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 30).padding(.top, 40)
+    }
+    func grid(_ ids: [String], _ p: RecPage, _ via: String, _ cols: [GridItem]) -> some View {
+        LazyVGrid(columns: cols, spacing: 14) {
+            ForEach(ids, id: \.self) { id in
+                if let c = p.items[id] {
+                    NavigationLink { FilmPage(c: c, via: via) } label: {
+                        GeometryReader { g in RecCard(c: c, width: g.size.width) }.aspectRatio(2 / 3.55, contentMode: .fit)
+                    }
+                    .buttonStyle(CardButtonStyle()).contextMenu { RecMenu(c: c, via: via) }
+                }
+            }
+        }
+        .padding(.horizontal, 18)
     }
 
     /// Gen ▾, then the categories and the services (a line between them).
@@ -542,6 +599,7 @@ struct DiscoverView: View {
                         if ch.sep { Rectangle().fill(.white.opacity(0.2)).frame(width: 1, height: 22) }
                         Button { rowKey = nil; Task { await recs.openDiscover(model, chip: ch.key) } } label: {
                             HStack(spacing: 6) {
+                                if ch.ticket { Image(systemName: "ticket.fill").font(.system(size: 12)) }
                                 if let c = ch.color { Circle().fill(color(c)).frame(width: 7, height: 7) }
                                 Text(ch.label)
                             }
@@ -571,8 +629,26 @@ struct DiscoverView: View {
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(cur == r.key ? Theme.accent : .clear, lineWidth: 1.5))
                     }.buttonStyle(.plain)
                 }
+                if let k = p.cine { cinemaMenu(k) }
             }
             .padding(.horizontal, 18)
+        }
+    }
+
+    /// "Cinema Craiova": every cinema, or only one of them.
+    func cinemaMenu(_ k: CineInfo) -> some View {
+        let cur = k.filters.first { $0.key == k.filter }
+        return Menu {
+            ForEach(k.filters, id: \.key) { f in
+                Button { Task { await recs.setCinema(f.key, model) } } label: { if f.key == k.filter { Label(f.name, systemImage: "checkmark") } else { Text(f.name) } }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if let c = cur?.color { Circle().fill(color(c)).frame(width: 7, height: 7) } else { CineDots(colors: k.filters.compactMap { $0.color }, size: 7) }
+                Text((cur?.name ?? "") + " ▾").lineLimit(1)
+            }
+            .font(.footnote.weight(.semibold)).foregroundStyle(.white)
+            .padding(.horizontal, 12).frame(height: 32).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 

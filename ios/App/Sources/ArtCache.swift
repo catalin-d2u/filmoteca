@@ -46,8 +46,7 @@ actor ArtCache {
             try? d.write(to: file)
             return i
         }
-        let made = url.contains("image.tmdb.org") || url.contains("anilistcdn/media/anime/cover/large/bx") && !url.contains("-") ? "http://127.0.0.1:8799/img/" + (url.contains("anilist") ? "cover/large/" : "") + (url.split(separator: "/").last.map(String.init) ?? "") : url
-        guard let u = URL(string: made), let res = try? await URLSession.shared.data(from: u),
+        guard let u = URL(string: url), let res = try? await URLSession.shared.data(from: u),
               (res.1 as? HTTPURLResponse)?.statusCode == 200, let i = Self.decode(res.0) else { return nil }
         try? res.0.write(to: file)
         if let s = share {

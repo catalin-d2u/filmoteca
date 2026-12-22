@@ -1,4 +1,4 @@
-/* made by tools/make-ios-js.js from tools/ios-js/prelude.js, core/src/sha256.js, core/src/store.js, core/src/recs.js, core/src/discover.js, core/src/stats.js, core/src/search.js, webos/app/js/i18n.js, webos/app/js/recs.js, webos/app/js/discover.js, webos/app/js/stats.js, webos/app/js/search.js, tools/ios-js/after.js: do not edit here */
+/* made by tools/make-ios-js.js from tools/ios-js/prelude.js, core/src/sha256.js, core/src/store.js, core/src/recs.js, core/src/discover.js, core/src/cinema.js, core/src/stats.js, core/src/search.js, webos/app/js/i18n.js, webos/app/js/recs.js, webos/app/js/discover.js, webos/app/js/cinema.js, webos/app/js/stats.js, webos/app/js/search.js, tools/ios-js/after.js: do not edit here */
 
 // ===== tools/ios-js/prelude.js
 /* The iOS app runs the TV's own "Pentru tine", "Lista mea" and "Descoperă" code (core/src recs.js and discover.js, and
@@ -57,7 +57,7 @@ function __setLang(l) { window.LANG = l === 'en' ? 'en' : 'ro'; window.T = windo
 function __setShare(on) { __share = !!on; }
 function __setDevice(id) { if (/^[a-z0-9]{1,16}$/.test(id || '')) __device = id; }
 
-// ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, shareRead) ----------
+// ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, cinema, imdbRatings, shareRead) ----------
 var UA = 'Filmoteca/0.3 (personal home media player)';
 function __http(method, url, headers, body, maxBytes) { return __call('http', [method, url, JSON.stringify(headers || {}), body || null, maxBytes || 4194304]); }
 function __tmdb(p) {
@@ -73,7 +73,7 @@ function __tmdb(p) {
   if (/^\/(discover|search)\//.test(path)) parts.push('include_adult=false');
   var bearer = key.length > 40, headers = { 'User-Agent': UA, Accept: 'application/json' };
   if (!bearer) parts.push('api_key=' + encodeURIComponent(key)); else headers.Authorization = 'Bearer ' + key;
-  var url = 'http://127.0.0.1:8799/3' + path + (parts.length ? '?' + parts.join('&') : '');
+  var url = 'https://api.themoviedb.org/3' + path + (parts.length ? '?' + parts.join('&') : '');
   return __http('GET', url, headers, null, 4194304).then(function (r) {
     if (r.status === 401) { var e = new Error('TMDB did not accept the key'); e.code = 'HH_TMDB_KEY'; throw e; }
     if (r.status === 404) return { data: null };
@@ -84,7 +84,7 @@ function __tmdb(p) {
 function __anilist(p) {
   var id = +p.id, R = window.HH.recs; if (!(id > 0) || id % 1 !== 0) return Promise.reject(new Error('id required'));
   var query = p.query === 'details' ? R.ANILIST_DETAILS : p.query === 'trailer' ? R.ANILIST_TRAILER : R.ANILIST_RECS;
-  return __http('POST', 'http://127.0.0.1:8799/ani', { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
+  return __http('POST', 'https://graphql.anilist.co', { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
     JSON.stringify({ query: query, variables: { id: id } }), 8388608).then(function (r) {
     if (r.status === 404) return { media: null };
     if (r.status === 429 || r.status >= 500) throw new Error('HTTP ' + r.status + ' from graphql.anilist.co');
@@ -92,10 +92,20 @@ function __anilist(p) {
     return { media: (o && o.data && o.data.Media) || null };
   });
 }
+function __cinema(p) {
+  var C = window.HH.cinema, url = C.url(String(p.what || ''), p.date); if (!url) return Promise.reject(new Error('unknown programme'));
+  return __http('GET', url, { 'User-Agent': UA, Accept: 'application/json' }, null, 4194304).then(function (r) {
+    if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from the cinema programme');
+    var data; try { data = JSON.parse(r.body); } catch (e) { throw new Error('the cinema programme is not JSON'); }
+    return C.parse(String(p.what), data);
+  });
+}
 var Luna = {
   svc: function (name, p) {
     if (name === 'tmdb') return __tmdb(p || {});
     if (name === 'anilist') return __anilist(p || {});
+    if (name === 'cinema') return __cinema(p || {});
+    if (name === 'imdbRatings') return __call('imdbRatings', [JSON.stringify((p && p.ids) || [])]).then(function (v) { return { values: v || {} }; });
     if (name === 'shareRead') return __call('readKeyFile', []).then(function (text) { return { text: text }; });
     return Promise.reject(new Error('no service ' + name + ' on iOS'));
   }
@@ -683,7 +693,7 @@ function __run(id, fn, argsJson) {
   }
   /** The record kept on the stick: suggestions without what is not shown (descriptions cut short). */
   function slim(c) {
-    var r = {}; ['id', 'src', 'type', 'tmdbId', 'anilistId', 'malId', 'name', 'original', 'year', 'poster', 'backdrop', 'vote', 'votes', 'genres', 'kind', 'episodes', 'format', 'pct', 'score', 'because', 'seed', 'shared', 'names']
+    var r = {}; ['id', 'src', 'type', 'tmdbId', 'anilistId', 'malId', 'name', 'original', 'year', 'poster', 'backdrop', 'vote', 'votes', 'genres', 'kind', 'episodes', 'format', 'pct', 'score', 'because', 'seed', 'shared', 'names', 'yt', 'runtime']
       .forEach(function (k) { if (c[k] !== undefined && c[k] !== null) r[k] = c[k]; });
     if (c.overview) r.overview = String(c.overview).slice(0, 420);
     return r;
@@ -785,8 +795,9 @@ function __run(id, fn, argsJson) {
     // TMDB is asked in English (titles keep their English names); the text comes from its translations in the TV's
     // language, English when there is none. Genre names come in English too, so the app names them itself.
     var tr = lang && lang !== 'en' ? translationOf(d, lang) : null;
-    if (tr && tr.overview) c.overview = tr.overview;
+    if (tr && tr.overview) { c.overview = tr.overview; c.translated = true; }
     c.genreNames = !lang || lang === 'en' ? (d.genres || []).map(function (x) { return x.name; }).filter(Boolean) : [];
+    if (typeof d.imdb_id === 'string' && /^tt\d{7,10}$/.test(d.imdb_id)) c.imdbId = d.imdb_id;
     c.runtime = typeof d.runtime === 'number' ? d.runtime : (d.episode_run_time && d.episode_run_time[0]) || null;
     c.directors = crew.filter(function (x) { return x.job === 'Director'; }).map(function (x) { return x.name; }).slice(0, 2);
     c.creators = (d.created_by || []).map(function (x) { return x.name; }).slice(0, 2);
@@ -817,7 +828,7 @@ function __run(id, fn, argsJson) {
   var api = { norm: norm, genreKeys: genreKeys, genreLabel: genreLabel, history: history, mergeSeen: mergeSeen, interest: interest, seeds: seeds,
     needsTmdbLookup: needsTmdbLookup, basis: basis, stale: stale, fromTmdb: fromTmdb, fromAnilist: fromAnilist, pickTmdb: pickTmdb, excluder: excluder,
     onStick: onStick, stickIndex: stickIndex, rank: rank, rows: rows, slim: slim, mergeItems: mergeItems, listAdd: listAdd, listRemove: listRemove, listRefresh: listRefresh, listItems: listItems,
-    arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails, pickTrailer: pickTrailer, anilistTrailer: anilistTrailer, ytKey: ytKey,
+    arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, stripHtml: stripHtml, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails, pickTrailer: pickTrailer, anilistTrailer: anilistTrailer, ytKey: ytKey,
     ANILIST_RECS: ANILIST_RECS, ANILIST_DETAILS: ANILIST_DETAILS, ANILIST_TRAILER: ANILIST_TRAILER, STALE_MS: STALE_MS, MAX_SEEDS: MAX_SEEDS };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.recs = api; }
 })(this);
@@ -851,7 +862,8 @@ function __run(id, fn, argsJson) {
   /** Romania's services first: a title found on one of them and also abroad is shown with the one from here. */
   var HERE_FIRST = PROVIDERS.filter(function (p) { return !p.region; }).concat(PROVIDERS.filter(function (p) { return !!p.region; }));
   var CINEMA = { key: 'cin', color: '#f5b544' };
-  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
+  /** 'cine' ("Cinema Craiova", cinema.js) stands first since 2026-12-22, in place of TMDB's own "În cinema" list ('cin'). */
+  var CHIPS = ['cine', 'new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'soon', 'top', 'gems'];
   /** The genres a page can keep to (the "Gen" button): TMDB's ids for films and for series (null: films only), and the
    *  genre keys of a suggestion that count (recs.js folds a series' genres into the film ones). */
   var GENRES = [
@@ -1240,6 +1252,273 @@ function __run(id, fn, argsJson) {
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.discover = api; }
 })(this);
 
+// ===== core/src/cinema.js
+/* "Cinema Craiova" (in "Descoperă", 2026-12-22): what runs in the city's three cinemas, at what time, and what comes next,
+ * from the cinemas' own programme pages (Inspire and Cineplexx answer JSON without a key), joined with TMDB (the
+ * English name, the pictures) and IMDb (the rating). Not personal: only a cinema's number and a day go out.
+ *
+ * Plain data in, plain data out (no network, no store): the app asks (webos/app/js/cinema.js), the TV's service or the
+ * iPhone fetches the addresses made here and nothing else. Neither programme is a documented service: an answer that does
+ * not look as expected throws, so the app says the programme could not be read instead of showing an empty cinema.
+ *
+ * A parsed answer is small, because a week of them is kept on the TV: {films: {key: facts}, ses: [[key, 'HH:MM', format]]}.
+ */
+(function (g) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports;
+  var R = isNode ? require('./recs') : g.HH.recs;
+
+  var CINEMAS = [
+    { key: 'ie', name: 'Inspire Electroputere', short: 'Electroputere', color: '#ff5a5f', id: 3 },
+    { key: 'im', name: 'Inspire Mercur', short: 'Inspire Mercur', color: '#ff9f43', id: 1 },
+    { key: 'cx', name: 'Cineplexx', short: 'Cineplexx', color: '#4aa8ff', id: 1196 }
+  ];
+  var BY_KEY = {}; CINEMAS.forEach(function (c) { BY_KEY[c.key] = c; });
+  function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function cinema(key) { return has(BY_KEY, key) ? BY_KEY[key] : null; }
+  var DAYS = 7;              // today and the next six
+  var SOON_DAYS = 180;       // "În curând" looks this far ahead
+  var INSPIRE = 'https://inspirecinema.ro/api', CINEPLEXX = 'https://app.cineplexx.ro/api';
+
+  function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+  function dateOf(s) { s = String(s || '').slice(0, 10); return isDate(s) ? s : null; }
+  function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function daysFrom(today) { var out = []; for (var i = 0; i < DAYS; i++) out.push(addDays(today, i)); return out; }
+  /** Day and hour in Romania, whatever the device's own time zone: {date: '2026-12-22', time: '19:05'}. */
+  function roNow(ms) {
+    var d = new Date(ms), y = d.getUTCFullYear();
+    function lastSunday(month) { var x = new Date(Date.UTC(y, month + 1, 0, 1)); x.setUTCDate(x.getUTCDate() - x.getUTCDay()); return x.getTime(); }
+    var summer = ms >= lastSunday(2) && ms < lastSunday(9), iso = new Date(ms + (summer ? 3 : 2) * 3600e3).toISOString();
+    return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+  }
+
+  // ---------- what to ask ----------
+  /** The address of an answer: what = a cinema's key (its programme on `date`), 'soonI' or 'soonC' (what Inspire and
+   *  Cineplexx announce). null for anything else: the service opens only these. base: other hosts, for the tests. */
+  function url(what, date, base) {
+    var i = (base && base.inspire) || INSPIRE, c = (base && base.cineplexx) || CINEPLEXX;
+    if (what === 'soonI') return i + '/movie/getMoviesByType?type=IN_CURAND';
+    if (what === 'soonC') return c + '/v2/movies/coming-soon?location=all';
+    var k = cinema(what); if (!k || !isDate(date)) return null;
+    return what === 'cx' ? c + '/v1/cinemasweb/' + k.id + '/movies?date=' + date : i + '/event/getEventsByDate?cinemaId=' + k.id + '&date=' + date;
+  }
+
+  // ---------- titles ----------
+  var TAIL = /[\s,(\-]*\b(3D|2D|4DX|MX4D|IMAX|VIP\+?|DUB|SUB|DUBLAT|SUBTITRAT|ATMOS|Relansare|REC)\)?\s*$/i;
+  /** A film's name without what the cinemas add to it: "Avengers: Doomsday VIP+ 3D" → "Avengers: Doomsday". */
+  function cleanTitle(s) {
+    var t = String(s || '').replace(/\s+/g, ' ').trim().replace(/^\+ROU\s+/, ''), was;
+    do { was = t; t = t.replace(TAIL, '').trim(); } while (t !== was && t);
+    return t || was;
+  }
+  function keyOf(title) { return R.norm(title) || String(title || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  var GENRES = { actiune: 28, aventura: 12, animatie: 16, comedie: 35, crima: 80, politist: 80, documentar: 99, drama: 18, familie: 10751, fantastic: 14, fantasy: 14, istoric: 36,
+    horror: 27, groaza: 27, muzical: 10402, muzica: 10402, mister: 9648, romantic: 10749, dragoste: 10749, romance: 10749, sf: 878, thriller: 53, razboi: 10752, western: 37 };
+  function plain(s) { var t = String(s || '').toLowerCase(); return (t.normalize ? t.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : t).trim(); }
+  function genres(list) { return R.genreKeys(list.map(function (x) { return has(GENRES, plain(x)) ? GENRES[plain(x)] : null; }).filter(Boolean)); }
+  /** Theatre, opera, ballet, concerts: shown as they are; TMDB would answer with a film of the same name. */
+  function isEvent(type, list) { return (!!type && plain(type) !== 'film') || list.some(function (x) { return /opera|balet|concert|transmisiune|teatru|spectacol/.test(plain(x)); }); }
+  function https(s) { s = String(s || ''); return /^https:\/\/[^\s"'<>]+$/.test(s) ? s : null; }
+  function youtube(s) { var m = /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{6,20})/.exec(String(s || '')); return m ? R.ytKey(m[1]) : null; }
+  function names(s, n) { return (Array.isArray(s) ? s : String(s || '').split(',')).map(function (x) { return String((x && x.name) || (typeof x === 'string' ? x : '')).trim(); }).filter(Boolean).slice(0, n); }
+  function put(o, k, v) { if (v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)) o[k] = v; }
+
+  // ---------- the answers ----------
+  /** The film of an Inspire event or announcement. t name, rel release, first shown from, run minutes, g genres… */
+  function inspireFilm(m) {
+    var f = { t: cleanTitle(m.original_title || m.title) }, gs = String(m.genre || '').split(',').filter(Boolean);
+    put(f, 'rel', dateOf(m.release_date)); put(f, 'from', dateOf(m.cinema_date));
+    put(f, 'run', +m.length > 0 ? +m.length : null); put(f, 'g', genres(gs));
+    put(f, 'poster', https(m.poster)); put(f, 'big', https(m.poster_large)); put(f, 'yt', youtube(m.trailer));
+    put(f, 'text', R.stripHtml(m.synopsis)); put(f, 'dir', names(m.directors, 2)); put(f, 'cast', names(m.actors, 5));
+    if (isEvent(m.type, gs)) f.ev = 1;
+    return f;
+  }
+  function cineplexxFilm(m) {
+    var orig = cleanTitle(m.titleOriginalCalculated || m.titleCalculated || m.title), ro = cleanTitle(m.titleCalculated || m.title), f = { t: orig }, gs = Array.isArray(m.genres) ? m.genres : [];
+    if (ro && keyOf(ro) !== keyOf(orig)) f.ro = ro;
+    put(f, 'rel', dateOf(m.openingDate) || dateOf(m.startDate)); put(f, 'run', +m.runTime > 0 ? +m.runTime : null); put(f, 'g', genres(gs));
+    put(f, 'cxp', https(String(m.posterImage || '').replace(/ /g, '%20')));
+    var a = R.stripHtml(m.descriptionShortCalculated) || '', b = R.stripHtml(m.descriptionCalculated) || '';
+    // the short text is often only the beginning of the sentence the long one goes on with
+    put(f, 'roText', !a || b.indexOf(a) >= 0 ? b : !b || a.indexOf(b) >= 0 ? a : /^[a-zăâîșşțţ]/.test(b) ? a + ' ' + b : b);
+    put(f, 'dir', names(m.directors, 2)); put(f, 'cast', names(m.actors, 5));
+    if (isEvent(null, gs)) f.ev = 1;
+    return f;
+  }
+  /** "3D", "2D Atmos", "MX4D", "VIP+", "3D dublat": the line a showing goes on in the programme. */
+  function format(base, tags) { return (tags.special || base) + (tags.atmos ? ' Atmos' : '') + (tags.dub ? ' dublat' : ''); }
+  function bad(what) { return new Error('the programme of ' + what + ' did not look as expected'); }
+  /** The answer of url(what, …) as {films, ses}; ses is empty for the announcements. */
+  function parse(what, data) {
+    var films = {}, ses = [];
+    function film(f) { var k = keyOf(f.t); if (!k) return null; films[k] = films[k] ? fill(films[k], f) : f; return k; }
+    if (what === 'ie' || what === 'im') {
+      if (!data || !Array.isArray(data.events)) throw bad('Inspire');
+      data.events.forEach(function (e) {
+        if (!e || e.id_cinema !== undefined && +e.id_cinema !== cinema(what).id) return;
+        var title = String(e.title || e.original_title || ''), time = /^\d{2}:\d{2}$/.test(e.hour || '') ? e.hour : String(e.date || '').slice(11, 16);
+        if (!title || !/^\d{2}:\d{2}$/.test(time)) return;
+        var k = film(inspireFilm(e));
+        if (k) ses.push([k, time, format(e.format === '3D' || /\b3D\b/i.test(title) ? '3D' : '2D', { special: /\bMX4D\b/i.test(title) ? 'MX4D' : /\bVIP\b/i.test(title) ? 'VIP+' : null, dub: /\bDUB/i.test(title) })]);
+      });
+    } else if (what === 'cx') {
+      if (!Array.isArray(data)) throw bad('Cineplexx');
+      data.forEach(function (m) {
+        if (!m || !Array.isArray(m.sessions)) return;
+        var k = null;
+        m.sessions.forEach(function (s) {
+          var time = String((s && s.showtime) || '').slice(11, 16); if (!/^\d{2}:\d{2}$/.test(time) || (s.cinemaId && +s.cinemaId !== cinema('cx').id)) return;
+          var tech = []; (s.technologies || []).forEach(function (x) { tech = tech.concat(x); });
+          tech = tech.map(function (x) { return String(x).toUpperCase(); });
+          k = k || film(cineplexxFilm(m)); if (!k) return;
+          ses.push([k, time, format(tech.indexOf('3D') >= 0 ? '3D' : '2D', { atmos: tech.some(function (x) { return /ATMOS/.test(x); }), dub: tech.indexOf('DUB') >= 0 })]);
+        });
+      });
+    } else if (what === 'soonI') {
+      if (!data || !Array.isArray(data.movies)) throw bad('Inspire');
+      data.movies.forEach(function (m) { if (m && (m.title || m.original_title)) film(inspireFilm(m)); });
+    } else if (what === 'soonC') {
+      if (!Array.isArray(data)) throw bad('Cineplexx');
+      data.forEach(function (m) {
+        if (!m || /^HU\s/.test(String(m.titleCalculated || m.title || '').trim())) return;   // versions with Hungarian dubbing, for other cities
+        var where = Array.isArray(m.cinemaIds) ? m.cinemaIds.map(String) : [];
+        if (where.length && where.indexOf(String(cinema('cx').id)) < 0) return;   // only in other cities (none yet: announced for all)
+        film(cineplexxFilm(m));
+      });
+    } else throw new Error('unknown programme');
+    return { films: films, ses: ses };
+  }
+  /** One film's facts from two places: what the first lacks comes from the second. */
+  function fill(a, b) { var o = {}, k; for (k in b) o[k] = b[k]; for (k in a) o[k] = a[k]; if (!a.ev || !b.ev) delete o.ev; if (a.rel && b.rel && b.rel < a.rel) o.rel = b.rel; return o; }
+
+  // ---------- which TMDB film it is ----------
+  /** TMDB's film for a cinema's one, from a /search/movie answer: the same name around the same year; a film shown again
+   *  (an old one, well known); else a name that contains the other, in the right year. null when none is sure enough. */
+  function pickFilm(ans, f) {
+    var list = ((ans && ans.results) || []).filter(function (r) { return r && typeof r.id === 'number' && !r.adult; });
+    var k = keyOf(f.t), ro = f.ro ? keyOf(f.ro) : null, year = +String(f.rel || '').slice(0, 4) || null;
+    function yearOf(r) { return +String(r.release_date || '').slice(0, 4) || null; }
+    function near(r, back) { var y = yearOf(r); return !year || (y ? y >= year - back && y <= year + 1 : false); }
+    function same(r) { return [r.title, r.original_title].some(function (t) { var n = keyOf(t); return !!n && (n === k || n === ro); }); }
+    function best(l) { return l.sort(function (a, b) { return (b.popularity || 0) - (a.popularity || 0); })[0] || null; }
+    var exact = list.filter(same), hit = best(exact.filter(function (r) { return near(r, 2); }));
+    if (hit || f.ev) return hit;
+    hit = best(exact.filter(function (r) { return (r.vote_count || 0) >= 500; }));
+    if (hit) return hit;
+    return best(list.filter(function (r) {
+      return near(r, 1) && [r.title, r.original_title].some(function (t) { var n = keyOf(t); return n.length >= 6 && k.length >= 6 && (n.indexOf(k) >= 0 || k.indexOf(n) >= 0); });
+    }));
+  }
+
+  // ---------- the page ----------
+  /**
+   * What the page shows. data: {days: {date: {cinema key: {at, films, ses}}}, soon: {soonI: {at, films}, soonC: …}};
+   * match: {film key: {c: suggestion from TMDB, imdb: 'tt…'} or {none: true}}; ratings: {'tt…': [rating, votes]};
+   * now: roNow(). Answers {items: {id: suggestion}, now: [ids], soon: [ids]}. A suggestion has `cine`: {ses: {date: {cinema:
+   * [['HH:MM', format], …]}}, at: [cinema keys], first: its first day here (only for a film not out yet), soon, date}.
+   */
+  function build(data, match, ratings, now) {
+    var by = {}, order = [];
+    function entry(k, f) {
+      var m = match && match[k], id = m && m.c ? m.c.id : 'cn' + k, e = by[id];
+      if (!e) { e = by[id] = { id: id, f: f, m: m && m.c ? m : null, ses: {}, at: {}, ann: {}, n: 0, last: null, first: null }; order.push(id); } else if (e.f !== f) e.f = fill(e.f, f);
+      return e;
+    }
+    Object.keys((data && data.days) || {}).sort().forEach(function (date) {
+      if (date < now.date || date > addDays(now.date, DAYS - 1)) return;
+      CINEMAS.forEach(function (c) {
+        var d = data.days[date][c.key]; if (!d) return;
+        d.ses.forEach(function (s) {
+          var f = d.films[s[0]]; if (!f) return;
+          var e = entry(s[0], f), day = e.ses[date] = e.ses[date] || {}; (day[c.key] = day[c.key] || []).push([s[1], s[2]]);
+          if (date > now.date || s[1] >= now.time) { e.n++; e.at[c.key] = 1; if (!e.first) e.first = date; }
+        });
+      });
+    });
+    [['soonI', ['ie', 'im']], ['soonC', ['cx']]].forEach(function (x) {
+      var a = data && data.soon && data.soon[x[0]]; if (!a) return;
+      Object.keys(a.films).forEach(function (k) { var e = entry(k, a.films[k]); x[1].forEach(function (c) { e.ann[c] = 1; }); });
+    });
+    var items = {}, nowIds = [], soonIds = [];
+    order.forEach(function (id) {
+      var e = by[id], f = e.f, playing = e.n > 0, date = null;
+      if (!playing) {
+        date = f.rel && f.rel > now.date ? f.rel : f.from && f.from > now.date ? f.from : null;
+        if (!date || !Object.keys(e.ann).length || date > addDays(now.date, SOON_DAYS)) return;
+      }
+      Object.keys(e.ses).forEach(function (d) { Object.keys(e.ses[d]).forEach(function (c) { e.ses[d][c].sort(byTime); }); });
+      var c = {}, m = e.m, k; if (m) for (k in m.c) c[k] = m.c[k]; else c = { id: id, src: 'cinema', type: 'movie', name: f.t, original: f.ro || null, year: +String(f.rel || '').slice(0, 4) || null, kind: 'movie', genres: f.g || [], vote: null, votes: 0 };
+      if (!c.poster) c.poster = f.poster || f.cxp || null;
+      if (!c.backdrop) c.backdrop = f.big || null;
+      if (!(c.genres && c.genres.length)) c.genres = f.g || [];
+      if (!m) c.overview = f.roText || f.text || null;
+      if (f.run) c.runtime = f.run;
+      if (f.yt) c.yt = f.yt;
+      var where = playing ? e.at : e.ann;
+      c.cine = { ses: playing ? e.ses : {}, at: CINEMAS.filter(function (x) { return where[x.key]; }).map(function (x) { return x.key; }) };
+      put(c.cine, 'text', f.roText || f.text); put(c.cine, 'dir', f.dir); put(c.cine, 'cast', f.cast);
+      if (playing) {
+        if (e.first > now.date && f.rel && f.rel > now.date) { c.cine.first = e.first; c.date = e.first; }   // a preview: not out yet
+        var r = m && m.imdb && ratings && ratings[m.imdb]; if (r && r[0] > 0) c.imdb = r[0];
+        nowIds.push(id);
+      } else { c.cine.soon = true; c.cine.date = date; c.date = date; soonIds.push(id); }
+      items[id] = c;
+    });
+    // now: what plays today or tomorrow first, then the most showings; soon: by date
+    var tomorrow = addDays(now.date, 1);
+    function later(id) { return by[id].first > tomorrow ? 1 : 0; }
+    nowIds.sort(function (a, b) { return later(a) - later(b) || by[b].n - by[a].n || order.indexOf(a) - order.indexOf(b); });
+    soonIds.sort(function (a, b) { var x = items[a].date, y = items[b].date; return x < y ? -1 : x > y ? 1 : order.indexOf(a) - order.indexOf(b); });
+    return { items: items, now: nowIds, soon: soonIds };
+  }
+  function byTime(a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }
+  /** The film's next showings: those left today (at most n), else the first ones of its next day:
+   *  {date, list: [[time, cinema key], …]}, or null. One per cinema first, so each cinema with one is named. */
+  function next(c, now, n) {
+    var ses = (c.cine && c.cine.ses) || {}, days = Object.keys(ses).sort();
+    for (var i = 0; i < days.length; i++) {
+      if (days[i] < now.date) continue;
+      var first = [], rest = [];
+      CINEMAS.forEach(function (x) {
+        ((ses[days[i]] || {})[x.key] || []).filter(function (s) { return days[i] > now.date || s[0] >= now.time; }).forEach(function (s, j) { (j ? rest : first).push([s[0], x.key]); });
+      });
+      if (!first.length) continue;
+      return { date: days[i], list: first.sort(byTime).concat(rest.sort(byTime)).slice(0, n || 3).sort(byTime) };
+    }
+    return null;
+  }
+  var FORMAT_ORDER = [/^3D( dublat)?$/, /^2D( dublat)?$/, /Atmos/, /^MX4D/, /^VIP/];
+  function formatRank(f) { for (var i = 0; i < FORMAT_ORDER.length; i++) if (FORMAT_ORDER[i].test(f)) return i; return 9; }
+  /** A day of the film: [{key, lines: [{format, times: [{t, past}]}]}], cinemas in their order. */
+  function dayOf(c, date, now) {
+    var d = ((c.cine && c.cine.ses) || {})[date] || {};
+    return CINEMAS.filter(function (x) { return d[x.key]; }).map(function (x) {
+      var lines = {}, out = [];
+      d[x.key].forEach(function (s) {
+        var l = lines[s[1]]; if (!l) { l = lines[s[1]] = { format: s[1], times: [] }; out.push(l); }
+        l.times.push({ t: s[0], past: date < now.date || (date === now.date && s[0] < now.time) });
+      });
+      out.sort(function (a, b) { return formatRank(a.format) - formatRank(b.format) || (a.format < b.format ? -1 : 1); });
+      return { key: x.key, lines: out };
+    });
+  }
+  /** "În curând" in half-months: [{from, to, ids}], from and to being the first and the last day of the films in it. */
+  function groups(ids, items) {
+    var out = [], cur = null;
+    ids.forEach(function (id) {
+      var d = items[id].date, k = d.slice(0, 7) + (+d.slice(8) < 15 ? 'a' : 'b');
+      if (!cur || cur.k !== k) { cur = { k: k, from: d, to: d, ids: [] }; out.push(cur); }
+      cur.to = d; cur.ids.push(id);
+    });
+    return out.map(function (x) { return { from: x.from, to: x.to, ids: x.ids }; });
+  }
+
+  var api = { CINEMAS: CINEMAS, cinema: cinema, DAYS: DAYS, roNow: roNow, addDays: addDays, daysFrom: daysFrom, url: url, cleanTitle: cleanTitle, keyOf: keyOf, parse: parse, pickFilm: pickFilm,
+    build: build, next: next, dayOf: dayOf, groups: groups };
+  if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.cinema = api; }
+})(this);
+
 // ===== core/src/stats.js
 /* "Statisticile tale" in "Pentru tine": how much a profile watched last month and since the app is on the stick.
  *
@@ -1619,6 +1898,13 @@ var RO = {
   director: 'Regie: ', createdBy: 'Creat de: ', starring: 'Cu: ', studio: 'Studio: ', partOf: 'Face parte din: ', similar: 'Asemănătoare', likeTitle: 'Asemănător cu {name}',
   seasonsN: '{n} sezoane', seasonOne: '1 sezon', endedL: 'încheiat', runningL: 'încă apar episoade', epsShort: 'ep', minutesShort: 'min',
   loadingDetails: 'Se încarcă…', detailsFailed: 'Nu am putut încărca detaliile.',
+  // "Cinema Craiova" (2026-12-22)
+  dc_cine: 'Cinema Craiova', dcRow_cineNow: 'Acum în cinema', dcRow_cineSoon: 'În curând', cineAll: 'Toate', cineProgram: 'Program', cineAbout: 'Distribuție și descriere',
+  cineToday: 'Azi', cineDays: ['Dum', 'Lun', 'Mar', 'Mie', 'Joi', 'Vin', 'Sâm'], cineNextToday: 'Următorul azi:', cineNextTomorrow: 'Următorul mâine:', cineNextOn: 'Următorul {d}:',
+  cineNowSrc: 'În cinema acum', cineN: '{n} cinematografe', cineFrom: 'În cinema din {date}', cineUpdated: 'Program actualizat azi, {time}', cineUpdatedOn: 'Program din {date}, {time}',
+  cineOffline: 'Nu am putut citi programul cinematografelor. Verifică internetul, apoi apasă din nou OK pe „Cinema Craiova”.', cineOfflineOld: 'Nu am putut citi programul acum. Ce vezi e din ultima citire.',
+  cineOneOff: 'Programul {c} nu a putut fi citit tot acum, poate lipsi ceva.', cineEmpty: 'Nimic aici acum. Alege alt cinema sau altă filă.', cineLoading: 'Citesc programul cinematografelor…', cineNoTimes: 'Nu mai sunt ore anunțate pentru filmul acesta.',
+  whereCinema: 'La cinema în Craiova', aboutCinemaL: 'Cinema Craiova', aboutCinema: 'programul vine de pe site-urile Inspire Cinema și Cineplexx (nu sunt parteneri ai aplicației); se cere doar când deschizi categoria.',
   discoverTab: 'Descoperă', dc_new: 'Nou pe streaming', dc_series: 'Seriale noi', dc_pop: 'Populare', dc_cin: 'În cinema', dc_soon: 'În curând', dc_top: 'Top', dc_gems: 'Perle ascunse',
   dcRow_newShows: 'Seriale noi pe streaming', dcRow_newMovies: 'Filme noi pe streaming', dcRow_newOn: 'Nou pe {p}', dcRow_popularOn: 'Populare acum pe {p}',
   dcRow_trendMovies: 'Filme populare săptămâna asta', dcRow_trendShows: 'Seriale populare săptămâna asta', dcRow_popMovies: 'Filme populare acum', dcRow_popShows: 'Seriale populare acum', dcRow_inCinema: 'În cinema acum', dcRow_cinemaSoon: 'Apar curând în cinema',
@@ -1729,6 +2015,13 @@ var EN = {
   director: 'Director: ', createdBy: 'Created by: ', starring: 'Starring: ', studio: 'Studio: ', partOf: 'Part of: ', similar: 'More like this', likeTitle: 'Like {name}',
   seasonsN: '{n} seasons', seasonOne: '1 season', endedL: 'ended', runningL: 'still running', epsShort: 'ep', minutesShort: 'min',
   loadingDetails: 'Loading…', detailsFailed: 'Could not load the details.',
+  // "Cinema Craiova" (2026-12-22)
+  dc_cine: 'Craiova cinemas', dcRow_cineNow: 'In cinemas now', dcRow_cineSoon: 'Coming soon', cineAll: 'All', cineProgram: 'Showtimes', cineAbout: 'Cast and description',
+  cineToday: 'Today', cineDays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], cineNextToday: 'Next today:', cineNextTomorrow: 'Next tomorrow:', cineNextOn: 'Next on {d}:',
+  cineNowSrc: 'In cinemas now', cineN: '{n} cinemas', cineFrom: 'In cinemas from {date}', cineUpdated: 'Showtimes updated today, {time}', cineUpdatedOn: 'Showtimes from {date}, {time}',
+  cineOffline: 'The cinemas\' showtimes could not be read. Check the internet, then press OK on “Craiova cinemas” again.', cineOfflineOld: 'The showtimes could not be read now. What you see is from the last time.',
+  cineOneOff: 'Not all of {c}\'s showtimes could be read now, something may be missing.', cineEmpty: 'Nothing here now. Pick another cinema or tab.', cineLoading: 'Reading the cinemas\' showtimes…', cineNoTimes: 'No more showtimes announced for this film.',
+  whereCinema: 'In cinemas in Craiova', aboutCinemaL: 'Craiova cinemas', aboutCinema: 'the showtimes come from the Inspire Cinema and Cineplexx websites (not partners of this app); asked only when you open the category.',
   discoverTab: 'Discover', dc_new: 'New on streaming', dc_series: 'New series', dc_pop: 'Popular', dc_cin: 'In cinemas', dc_soon: 'Coming soon', dc_top: 'Top rated', dc_gems: 'Hidden gems',
   dcRow_newShows: 'New series on streaming', dcRow_newMovies: 'New films on streaming', dcRow_newOn: 'New on {p}', dcRow_popularOn: 'Popular now on {p}',
   dcRow_trendMovies: 'Popular films this week', dcRow_trendShows: 'Popular series this week', dcRow_popMovies: 'Popular films now', dcRow_popShows: 'Popular series now', dcRow_inCinema: 'In cinemas now', dcRow_cinemaSoon: 'Coming to cinemas',
@@ -2135,6 +2428,7 @@ document.documentElement.lang = window.LANG;
   function detailsOf(c) {
     if (details[c.id]) return details[c.id];
     var p;
+    if (c.src === 'cinema') return Promise.resolve(Cine.details(c));   // a film only the cinemas know: nothing to ask
     if (c.src === 'anilist') p = anilist(c.anilistId, 'details').then(function (m) { return R.anilistDetails(m); });
     else p = key().then(function (k) {
       if (!k) { var e = new Error('no TMDB key'); e.code = 'HH_TMDB_KEY'; throw e; }
@@ -2142,6 +2436,9 @@ document.documentElement.lang = window.LANG;
       return tmdb(k, '/' + c.type + '/' + c.tmdbId, { language: NAMES_LANG, append_to_response: extra, include_video_language: VIDEO_LANGS }).then(function (d) {
         var full = R.tmdbDetails(d, c.type, window.LANG);   // English names; the text in the TV's language when TMDB has it
         if (full && window.HH.discover) { full.where = HH.discover.where(d['watch/providers'], window.Disc ? Disc.providerIds() : null); full.whereAsked = true; }
+        var inCinema = full && c.type === 'movie' && window.Cine ? Cine.film(c.id) : null;   // no text in Romanian on TMDB, or no trailer: the cinema's
+        if (inCinema && window.LANG !== 'en' && !full.translated && inCinema.cine.text) full.overview = inCinema.cine.text;
+        if (inCinema && !full.trailer && inCinema.yt) full.trailer = inCinema.yt;
         return full;
       });
     });
@@ -2267,6 +2564,7 @@ document.documentElement.lang = window.LANG;
   /** The page of a category (for the genre chosen) from answers kept before: {rows, items, stale}, or null when an answer
    *  is missing. c: the context the page was asked with (default: now's). */
   function cached(chip, c) {
+    if (chip === 'cine') return Cine.page(genreKey);
     c = c || ctx(chip); var s = store(), res = {}, stale = false, calls = D.plan(chip, c);
     for (var i = 0; i < calls.length; i++) { var a = s.ans[calls[i].id]; if (!a) return null; if (!fresh(a)) stale = true; put(res, calls[i].id, a); }
     D.followUps(chip, res, c).forEach(function (f) { var a = s.ans[f.id]; if (a) { put(res, f.id, a); if (!fresh(a)) stale = true; } else stale = true; });
@@ -2306,9 +2604,12 @@ document.documentElement.lang = window.LANG;
     var ws = []; for (var j = 0; j < Math.min(3, calls.length); j++) ws.push(worker());
     return Promise.all(ws);
   }
-  /** Asks TMDB what a category is missing (or kept for more than 12 hours) and resolves its page:
+  /** onPart(page): "Cinema Craiova" comes in parts (the films first, then every day, the names and the ratings).
+   *  Asks TMDB what a category is missing (or kept for more than 12 hours) and resolves its page:
    *  {rows, items, problems: {noKey, badKey, keyUnread, offline}}. Rejects HH_CANCELLED when called off. */
-  function load(chip) {
+  function load(chip, onPart) {
+    if (chip === 'cine') { gen++; return Cine.load(genreKey, onPart); }   // the cinemas' programme: cinema.js asks for it
+    Cine.cancel();
     var c = ctx(chip), what = chip + '#' + (c.genre || '') + '#' + JSON.stringify(c.more || {}) + '#' + c.all.type + c.all.sort;
     if (pending && pending.what === what && pending.g === gen) return pending.p;   // the same category opened again while it loads
     var g = ++gen, problems = {}, s = store();
@@ -2338,10 +2639,12 @@ document.documentElement.lang = window.LANG;
 
   window.Disc = {
     cached: cached, load: load, providerIds: providerIds,
-    cancel: function () { gen++; },
+    cancel: function () { gen++; Cine.cancel(); },
+    /** Stops what was being asked of TMDB for a category (the iPhone opened the cinemas'). */
+    idle: function () { gen++; },
     /** Drops the answers kept (every category is asked again when opened). */
     forget: function () { gen++; kept = fresh0(); save(false); },
-    chip: function () { var k = Data.lsGet('hh.disc.chip', 'new'); return D.CHIPS.indexOf(k) >= 0 ? k : 'new'; },
+    chip: function () { var k = Data.lsGet('hh.disc.chip', 'new'); if (k === 'cin') k = 'cine'; return D.CHIPS.indexOf(k) >= 0 ? k : 'new'; },
     /** The genre the pages keep to (null: all); another one stops what was being asked. */
     genre: function () { return genreKey; },
     setGenre: function (k) { k = D.genre(k) ? k : null; if (k !== genreKey) { genreKey = k; gen++; } },
@@ -2366,6 +2669,248 @@ document.documentElement.lang = window.LANG;
       function back() { if (m[row] === n) m[row] = n - 1; }   // not answered (no internet, called off): that page is not counted
       return load(chip).then(function (out) { if (troubled(out.problems || {})) back(); return out; }, function (e) { back(); throw e; });
     }
+  };
+})();
+
+// ===== webos/app/js/cinema.js
+/* "Cinema Craiova" in "Descoperă", the data side (the rules are in core/src/cinema.js, the page in ui.js): the programme of
+ * Inspire Electroputere, Inspire Mercur and Cineplexx for a week, and what they announce. Kept on this device; asked again
+ * after 3 hours (the announcements after 12), only when the category is opened, never when the app starts or a video plays.
+ * The films are then found on TMDB (their English names and pictures; each film once) and rated by IMDb's own file (every
+ * two days). Without a TMDB key the page still shows, with the cinemas' own names, posters and trailers. */
+(function () {
+  'use strict';
+  var C = window.HH.cinema, R = window.HH.recs, LS = 'hh.cine';
+  var DAY_TTL = 3 * 3600e3, SOON_TTL = 12 * 3600e3, NONE_TTL = 3 * 864e5, IMDB_ID_TTL = 864e5, RATINGS_TTL = 2 * 864e5, RATINGS_RETRY = 6 * 3600e3, RATINGS_FAIL = 1800e3;
+  var kept = null, gen = 0, pending = null, filter = 'all', last = null, waiting = [], ended = null;
+  function log(level, msg) { if (window.Diag) Diag.log(level, msg); }
+  function now() { return C.roNow(Date.now()); }
+  /** {days: {date: {cinema: {at, films, ses}}}, soon: {soonI, soonC}, match: {film: {c, imdb, at}}, rat: {at, v}} */
+  function store() {
+    if (!kept) { kept = Data.lsGet(LS, null); if (!kept || kept.v !== 1) kept = { v: 1, days: {}, soon: {}, match: {}, rat: { at: 0, v: {} } }; }
+    return kept;
+  }
+  /** Written down without the days gone by and the films no longer in any programme. */
+  function save() {
+    var s = store(), today = now().date, used = {};
+    Object.keys(s.days).forEach(function (d) { if (d < today) delete s.days[d]; else Object.keys(s.days[d]).forEach(function (c) { mark(s.days[d][c]); }); });
+    Object.keys(s.soon).forEach(function (k) { mark(s.soon[k]); });
+    function mark(a) { Object.keys(a.films).forEach(function (k) { used[k] = 1; }); }
+    Object.keys(s.match).forEach(function (k) { if (!used[k]) delete s.match[k]; });
+    Data.lsSet(LS, s);
+  }
+  /** What has to be asked: today and tomorrow first, then what is announced, then the other days. */
+  function plan() {
+    var s = store(), days = C.daysFrom(now().date), out = [], t = Date.now();
+    function day(d) { C.CINEMAS.forEach(function (c) { var a = (s.days[d] || {})[c.key]; if (!a || t - a.at > DAY_TTL) out.push({ what: c.key, date: d, first: d <= days[1] }); }); }
+    days.slice(0, 2).forEach(day);
+    ['soonI', 'soonC'].forEach(function (k) { var a = s.soon[k]; if (!a || t - a.at > SOON_TTL) out.push({ what: k, first: true }); });
+    days.slice(2).forEach(day);
+    return out;
+  }
+  function siteOf(what) { return what === 'cx' || what === 'soonC' ? 'cx' : 'in'; }
+  function cancelled() { var e = new Error('cancelled'); e.code = 'HH_CANCELLED'; return e; }
+  /** fn over items, n at a time; stops when a video starts or another category is opened. */
+  function each(items, n, g, fn) {
+    var i = 0;
+    function worker() {
+      if (g !== gen || Player.isOpen()) return Promise.reject(cancelled());
+      if (i >= items.length) return Promise.resolve();
+      return Promise.resolve(fn(items[i++])).then(worker);
+    }
+    var ws = []; for (var j = 0; j < Math.max(1, Math.min(n, items.length)); j++) ws.push(worker());
+    return Promise.all(ws);
+  }
+  /** One answer into the store. A site that failed twice is not asked again this time (no point waiting for each day). */
+  function ask(x, problems) {
+    var site = siteOf(x.what); if ((problems[site] || 0) >= 2) return null;
+    return Luna.svc('cinema', { what: x.what, date: x.date }, 30000).then(function (r) {
+      var s = store(), a = { at: Date.now(), films: r.films || {}, ses: r.ses || [] };
+      if (x.date) (s.days[x.date] = s.days[x.date] || {})[x.what] = a; else s.soon[x.what] = a;
+    }, function (e) { problems[site] = (problems[site] || 0) + 1; log('warn', 'cinema: ' + x.what + (x.date ? ' ' + x.date : '') + ' ' + e.message); });
+  }
+  /** Every film of the store by its key, the ones playing first. */
+  function films() {
+    var s = store(), out = {}, order = [];
+    function add(a, playing) { Object.keys(a.films).forEach(function (k) { if (!out[k]) { out[k] = { k: k, f: a.films[k], playing: playing }; order.push(k); } else if (!out[k].f.ro && a.films[k].ro) out[k].f = join(out[k].f, a.films[k]); }); }
+    function join(a, b) { var o = {}, k; for (k in b) o[k] = b[k]; for (k in a) o[k] = a[k]; return o; }
+    Object.keys(s.days).sort().forEach(function (d) { Object.keys(s.days[d]).forEach(function (c) { add(s.days[d][c], true); }); });
+    Object.keys(s.soon).forEach(function (k) { add(s.soon[k], false); });
+    return order.map(function (k) { return out[k]; });
+  }
+  function find(x) {
+    var f = x.f;
+    function search(name) { return Recs.tmdbGet('/search/movie', { query: name, language: 'en-US' }).then(function (ans) { return C.pickFilm(ans, f); }); }
+    return search(f.t).then(function (r) { return r || !f.ro ? r : search(f.ro); }).then(function (r) {
+      var c = r && R.fromTmdb(r, 'movie');
+      if (c) c = R.slim(c);
+      if (c) c.names = 'en';
+      store().match[x.k] = c ? { c: c, at: Date.now() } : { none: true, at: Date.now() };
+    });
+  }
+  /** The films' names, pictures and IMDb ids from TMDB: only what is not known yet. Without a key: nothing. */
+  function matchAll(g, playing) {
+    var s = store(), t = Date.now(), stop = false, fails = 0;
+    function guard(p) {
+      return p.catch(function (e) { if (/^HH_(NO_KEY|KEY_UNREAD|TMDB_KEY)$/.test(e.code || '')) stop = true; else if (++fails >= 3) stop = true; log('warn', 'cinema: TMDB ' + e.message); });
+    }
+    var list = films().filter(function (x) { return x.playing === playing; });
+    var todo = list.filter(function (x) { var m = s.match[x.k]; return !m || (m.none && t - m.at > NONE_TTL); });
+    return each(todo, 3, g, function (x) { return stop ? null : guard(find(x)); }).then(function () {
+      if (!playing) return null;
+      var ids = list.filter(function (x) { var m = s.match[x.k]; return m && m.c && !m.imdb && !(m.asked && t - m.asked < IMDB_ID_TTL); });
+      return each(ids, 3, g, function (x) {
+        var m = s.match[x.k]; if (stop) return null;
+        return guard(Recs.tmdbGet('/movie/' + m.c.tmdbId, { language: 'en-US' }).then(function (d) { m.asked = Date.now(); if (d && /^tt\d{7,10}$/.test(d.imdb_id || '')) m.imdb = d.imdb_id; }));
+      });
+    });
+  }
+  function rate(g) {
+    var s = store(), t = Date.now(), ids = [];
+    films().forEach(function (x) { var m = s.match[x.k]; if (x.playing && m && m.imdb && ids.indexOf(m.imdb) < 0) ids.push(m.imdb); });
+    var age = t - (s.rat.at || 0), missing = ids.some(function (id) { return s.rat.v[id] === undefined; });   // null: IMDb has no rating yet
+    if (!ids.length || (age < RATINGS_TTL && !(missing && age > RATINGS_RETRY)) || (s.rat.failed && t - s.rat.failed < RATINGS_FAIL)) return Promise.resolve(false);
+    if (g !== gen || Player.isOpen()) return Promise.reject(cancelled());
+    return Luna.svc('imdbRatings', { ids: ids }, 180000).then(function (r) { s.rat = { at: Date.now(), v: r.values || {} }; return true; },
+      function (e) { s.rat.failed = Date.now(); log('warn', 'cinema: IMDb ratings ' + e.message); return false; });
+  }
+
+  // ---------- the page ----------
+  function build() { var s = store(); last = C.build(s, s.match, s.rat.v, now()); return last; }
+  /** The page in the shape of the other categories: {rows: [{name, ids}], items, stale, at} for a genre and the cinema
+   *  chosen, or null when nothing of today is known yet. */
+  function page(genre) {
+    var s = store(), n = now(), today = s.days[n.date]; if (!today || !Object.keys(today).length) return null;
+    var b = build(), g = genre && window.HH.discover.genre(genre);
+    function keep(id) {
+      var c = b.items[id];
+      return (filter === 'all' || c.cine.at.indexOf(filter) >= 0) && (!g || (c.genres || []).some(function (x) { return g.keys.indexOf(String(x)) >= 0; }));
+    }
+    var rows = [{ name: 'cineNow', ids: b.now.filter(keep) }, { name: 'cineSoon', ids: b.soon.filter(keep) }], at = 0;
+    Object.keys(today).forEach(function (k) { if (!at || today[k].at < at) at = today[k].at; });
+    return { cine: true, rows: rows, items: b.items, stale: plan().length > 0, at: at, problems: {} };
+  }
+  function tell() { var w = waiting; waiting = []; w.forEach(function (f) { f(); }); }   // more of the page is known
+  /** Asks what is missing or old and resolves the page; onPart(page) is called as more of it is known. Rejects
+   *  HH_CANCELLED when a video starts or another category is opened. */
+  function load(genre, onPart) {
+    if (pending && pending.g === gen) { if (onPart) pending.parts.push([genre, onPart]); return pending.p.then(function (problems) { return finish(genre, problems); }); }
+    var g = ++gen, problems = {}, todo = plan(), me = { g: g, parts: onPart ? [[genre, onPart]] : [] };
+    function part() {
+      if (g !== gen) return;
+      save();
+      me.parts.forEach(function (x) { var p = page(x[0]); if (p) x[1](p); });
+      tell();
+    }
+    me.p = each(todo.filter(function (x) { return x.first; }), 4, g, function (x) { return ask(x, problems); })
+      .then(function () { if (todo.length) part(); return each(todo.filter(function (x) { return !x.first; }), 4, g, function (x) { return ask(x, problems); }); })
+      .then(function () { return matchAll(g, true); })
+      .then(function () { part(); return matchAll(g, false); })
+      .then(function () { if (g === gen) save(); return rate(g); })
+      .then(function () { if (g !== gen) throw cancelled(); save(); return problems; });
+    pending = me;
+    function done() { if (pending === me) { pending = null; waiting = []; } }
+    me.p.then(done, function () { if (g === gen) save(); done(); });
+    return me.p.then(function (pr) { return finish(genre, pr); });
+  }
+  function finish(genre, problems) {
+    var p = page(genre) || { cine: true, rows: [], items: {}, at: 0 };
+    p.problems = { cineIn: !!problems['in'], cineCx: !!problems.cx }; return p;
+  }
+  /** For the iPhone: the page as soon as more of it is known: {page, partial}. go: after a partial answer, the next one
+   *  of the same asking (an asking that ended in between is not started again: what it ended with is given). */
+  function step(genre, go) {
+    var was = ended; ended = null;
+    if (go && was) return was.error ? Promise.reject(was.error) : Promise.resolve({ page: finish(genre, was.problems), partial: false });
+    return new Promise(function (resolve, reject) {
+      var told = false;
+      function more() { if (told) return; var p = page(genre); if (p) { told = true; resolve({ page: p, partial: true }); } else waiting.push(more); }
+      function over(e) { if (told) ended = e; else { told = true; if (e.error) reject(e.error); else resolve({ page: finish(genre, e.problems), partial: false }); } }
+      waiting.push(more);
+      load(genre).then(function (p) { over({ problems: { 'in': p.problems.cineIn, cx: p.problems.cineCx } }); }, function (e) { over({ error: e }); });
+    });
+  }
+
+  // ---------- the texts (the same on the TV and on the iPhone; plain text) ----------
+  function T() { return window.T; }
+  function L() { return window.LANG === 'en' ? 'en' : 'ro'; }
+  function dm(iso, long) { return window.HH.discover.dayMonth(iso, L(), long); }
+  function dayName(iso) { return T().cineDays[new Date(iso + 'T00:00:00Z').getUTCDay()]; }
+  /** "Azi", "Mie 23". */
+  function dayLabel(iso) { return iso === now().date ? T().cineToday : dayName(iso) + ' ' + +iso.slice(8); }
+  /** "Următorul azi: 19:15 Cineplexx · 19:30 Inspire Mercur", "Următorul mâine: …", "Următorul vin 25: …"; '' for none. */
+  function nextText(c, max) {
+    var n = now(), x = C.next(c, n, max || 3); if (!x) return '';
+    if (filter !== 'all') { var one = only(c, filter); x = C.next(one, n, max || 3) || x; }
+    var when = x.date === n.date ? T().cineNextToday : x.date === C.addDays(n.date, 1) ? T().cineNextTomorrow : T().cineNextOn.replace('{d}', dayLabel(x.date).toLowerCase());
+    return when + ' ' + x.list.map(function (s) { return s[0] + ' ' + C.cinema(s[1]).short; }).join(' · ');
+  }
+  function only(c, key) { var ses = {}; Object.keys(c.cine.ses).forEach(function (d) { if (c.cine.ses[d][key]) { ses[d] = {}; ses[d][key] = c.cine.ses[d][key]; } }); return { cine: { ses: ses } }; }
+  /** Over the cover: {text, colors, tail, soon}: "În cinema acum ·" ● ● "2 cinematografe". */
+  function srcParts(c) {
+    var at = c.cine.at.map(C.cinema), s = c.cine, colors = at.map(function (x) { return x.color; });
+    var tail = at.length === 1 ? at[0].name : T().cineN.replace('{n}', at.length);
+    if (s.soon) return { text: T().cineFrom.replace('{date}', dm(s.date, true)), colors: colors, tail: at.length === 1 ? at[0].name : '', soon: true };
+    if (s.first) return { text: T().cineFrom.replace('{date}', dm(s.first, true)), colors: colors, tail: tail, soon: true };
+    return { text: T().cineNowSrc, colors: colors, tail: tail, soon: false };
+  }
+  function ratingText(c) { return c.imdb ? (L() === 'en' ? c.imdb.toFixed(1) : c.imdb.toFixed(1).replace('.', ',')) : ''; }
+  /** Under a poster: "★ 8,3 · Acțiune • SF". */
+  function subText(c) {
+    var g = (c.genres || []).map(function (k) { return R.genreLabel(k, L()); }).filter(Boolean).slice(0, 2).join(' • '), r = ratingText(c);
+    return [r ? '★ ' + r : '', g].filter(Boolean).join(' · ') || String(c.year || '');
+  }
+  /** The film's programme: {days: [{date, label}], day, cinemas: [{key, name, color, lines}]} or null when it has none. */
+  function programme(c, date) {
+    var n = now(), ses = (c && c.cine && c.cine.ses) || {}, days = Object.keys(ses).filter(function (d) { return d >= n.date; }).sort(); if (!days.length) return null;
+    var nx = C.next(c, n, 1), day = days.indexOf(date) >= 0 ? date : nx ? nx.date : days[0];
+    return { days: days.map(function (d) { return { date: d, label: dayLabel(d) }; }), day: day,
+      cinemas: C.dayOf(c, day, n).map(function (x) {
+        var k = C.cinema(x.key); return { key: x.key, name: k.name, color: k.color, lines: x.lines.map(function (l) { return { format: L() === 'en' ? l.format.replace(' dublat', ' dubbed') : l.format, times: l.times }; }) };
+      }) };
+  }
+  /** "Program actualizat azi, 19:00". */
+  function updatedText(at) {
+    if (!at) return '';
+    var a = C.roNow(at); return (a.date === now().date ? T().cineUpdated : T().cineUpdatedOn.replace('{date}', dm(a.date, true))).replace('{time}', a.time);
+  }
+  /** Why the page is not whole; has: something is shown anyway. */
+  function note(p, has) {
+    if (!p || !(p.cineIn || p.cineCx)) return '';
+    if (p.cineIn && p.cineCx) return has ? T().cineOfflineOld : T().cineOffline;
+    return T().cineOneOff.replace('{c}', p.cineIn ? 'Inspire' : 'Cineplexx');
+  }
+  /** "1–8 ianuarie" over each group of "În curând". */
+  function soonGroups(ids, items) {
+    return C.groups(ids, items).map(function (x) {
+      var a = dm(x.from, true), b = dm(x.to, true), t = a === b ? a : L() === 'en' ? a + '–' + +x.to.slice(8) : +x.from.slice(8) + '–' + b;
+      return { title: t, ids: x.ids };
+    });
+  }
+  /** What a film's page says when TMDB does not have the film, or has no text in Romanian. */
+  function details(c) {
+    var x = film(c.id) || c, s = x.cine || {}, d = {}; for (var k in x) d[k] = x[k];
+    d.overview = s.text || x.overview || null; d.directors = s.dir || []; d.cast = s.cast || []; d.genreNames = []; d.similar = []; d.trailer = x.yt || null;
+    return d;
+  }
+  function film(id) { if (!last) build(); return last.items[id] || null; }
+  /** A suggestion from anywhere (Pentru tine, Caută, the list) with what the cinemas add to it; why it was suggested stays. */
+  function join(c) {
+    var f = c && film(c.id), o = {}, k; if (!f) return c;
+    for (k in f) o[k] = f[k];
+    for (k in c) if (c[k] !== undefined && c[k] !== null && k !== 'cine' && k !== 'imdb' && k !== 'yt') o[k] = c[k];
+    return o;
+  }
+
+  window.Cine = {
+    page: page, load: load, step: step, cancel: function () { gen++; pending = null; },
+    /** The cinema the page keeps to ('all' or a key), until the app is closed. */
+    filter: function () { return filter; },
+    setFilter: function (k) { filter = C.cinema(k) ? k : 'all'; return filter; },
+    film: film, join: join, details: details, programme: programme, nextText: nextText, srcParts: srcParts, subText: subText, ratingText: ratingText, updatedText: updatedText, note: note, soonGroups: soonGroups,
+    updatedAt: function () { var t = store().days[now().date], at = 0; Object.keys(t || {}).forEach(function (k) { if (!at || t[k].at < at) at = t[k].at; }); return at; },
+    /** Forgets what is kept (tests). */
+    forget: function () { gen++; pending = null; kept = { v: 1, days: {}, soon: {}, match: {}, rat: { at: 0, v: {} } }; last = null; save(); }
   };
 })();
 
@@ -2588,12 +3133,13 @@ var IOS = (function () {
     var x = d || c, years = x.year ? String(x.year) : '', rest = [];
     if (x.year && x.type !== 'movie' && (x.running || (x.endYear && x.endYear > x.year))) years = x.year + '–' + (x.running ? (L() === 'en' ? 'present' : 'prezent') : x.endYear);
     ((d && d.genreNames && d.genreNames.length ? d.genreNames : genreText((d && d.genres) || c.genres, 3))).slice(0, nGenres || 3).forEach(function (g) { rest.push(g); });
-    if (d && x.type === 'movie' && d.runtime) rest.push(runtimeText(d.runtime));
+    if (x.type === 'movie' && ((d && d.runtime) || c.runtime)) rest.push(runtimeText((d && d.runtime) || c.runtime));
     if (d && x.type !== 'movie' && d.seasonCount) rest.push(d.seasonCount === 1 ? T().seasonOne : T().seasonsN.replace('{n}', d.seasonCount));
     if (d && x.type === 'anime' && d.episodes) rest.push(d.episodes + T().episodesN);
     if (d && x.type !== 'movie' && (d.ended || d.running)) rest.push(d.ended ? T().endedL : T().runningL);
     return { match: c.pct && !noPct ? T().matchPct.replace('{n}', c.pct) : null, years: years || null,
-      vote: typeof x.vote === 'number' && x.vote > 0 ? { text: voteText(x.vote), src: c.src === 'anilist' ? 'AniList' : 'TMDB' } : null, rest: rest };
+      vote: c.imdb ? { text: Cine.ratingText(c), src: 'IMDb' } : c.cine && c.cine.soon ? null   // in cinemas now / not out yet
+        : typeof x.vote === 'number' && x.vote > 0 ? { text: voteText(x.vote), src: c.src === 'anilist' ? 'AniList' : 'TMDB' } : null, rest: rest };
   }
   function why(c) {
     var out = [];
@@ -2630,6 +3176,12 @@ var IOS = (function () {
     else if (last && last.s && lastAt <= now && now - lastAt < 45 * 864e5) parts.push({ label: T().season + ' ' + last.s, text: T().lastEpisodeText.replace('{date}', D.dayMonth(last.date, L(), true)) });
     return parts;
   }
+  /** A film in "Cinema Craiova": which cinemas have it and, when it is not out yet, from when. */
+  function whereCinema(c) {
+    if (!c.cine) return [];
+    var s = Cine.srcParts(c);
+    return [{ label: T().whereCinema, text: s.soon ? s.text : undefined, items: c.cine.at.map(function (k) { var x = HH.cinema.cinema(k); return { name: x.name, color: x.color }; }) }];
+  }
   function crew(d) {
     var lines = [];
     if (!d) return lines;
@@ -2650,6 +3202,7 @@ var IOS = (function () {
   function rowName(r) { var g = D.genre(Disc.genre()); return (T()['dcRow_' + r.name] || '').replace('{p}', r.p ? provFull(r.p) : '') + (g ? ' · ' + genreName(g) : ''); }
   function srcLine(c, d, onStick) {
     if (onStick) return { text: T().dcSrc_stick, stick: true };
+    if (c.cine) return Cine.srcParts(c);
     var s = c.dsrc || {}, p = s.p ? (s.here ? provName(s.p) : provFull(s.p)) : '', date = s.date ? D.dayMonth(s.date, L(), true) : '', text = '', soon = false, last = d && d.lastEp;
     if (s.t === 'newOn') {
       text = T().dcSrc_newOn.replace('{p}', p);
@@ -2668,6 +3221,7 @@ var IOS = (function () {
     return text ? { text: text, soon: soon, color: s.p ? provColor(s.p) : null } : null;
   }
   function discSub(c) {
+    if (c.cine) return Cine.subText(c);
     var n = c.note;
     if (n === 'newSeries') return T().dcNewSeries;
     if (n === 'newEpisodes') return T().dcNewEpisodes;
@@ -2676,8 +3230,12 @@ var IOS = (function () {
     if (n && n.s) return T().season + ' ' + n.s;
     return genreText(c.genres, 2).join(' • ') || String(c.year || '');
   }
-  function noteOf(p, has) { p = p || {}; return p.badKey ? T().recsBadKey : p.noKey ? T().dcNoKey : p.keyUnread ? T().dcKeyUnread : p.offline ? (has ? T().dcOfflineOld : T().dcOffline) : ''; }
-  function troubled(p) { return !!(p && (p.noKey || p.badKey || p.keyUnread || p.offline)); }
+  function noteOf(p, has) {
+    p = p || {};
+    if (p.cineIn || p.cineCx) return Cine.note(p, has).replace('apasă din nou OK pe', 'apasă din nou pe').replace('press OK on “Craiova cinemas” again', 'tap “Craiova cinemas” again');   // no remote here
+    return p.badKey ? T().recsBadKey : p.noKey ? T().dcNoKey : p.keyUnread ? T().dcKeyUnread : p.offline ? (has ? T().dcOfflineOld : T().dcOffline) : '';
+  }
+  function troubled(p) { return !!(p && (p.noKey || p.badKey || p.keyUnread || p.offline || p.cineIn || p.cineCx)); }
 
   /** A suggestion with what the iPhone draws on its card and cover. */
   function dress(pid, c, stick, disc) {
@@ -2686,6 +3244,9 @@ var IOS = (function () {
     o.ui = { stickKey: st ? st.key : null, inList: Recs.inList(pid, c.id), sub: disc ? discSub(c) : recSub(c), meta: meta(c, null, !!disc, 2), why: disc ? [] : why(c),
       blurb: blurb(c, null), src: disc ? srcLine(c, null, !!st) : null, prov: c.prov ? { name: provName(c.prov), color: provColor(c.prov) } : null,
       date: c.date ? D.dayMonth(c.date, L()) : null };
+    if (c.cine) {   // "Cinema Craiova": the cinemas' dots, the next hours, the trailer the cinema has
+      o.ui.cine = { soon: !!c.cine.soon, dots: c.cine.at.map(function (k) { return HH.cinema.cinema(k).color; }), next: Cine.nextText(c, 1), nextAll: Cine.nextText(c, 3), yt: c.yt || null };
+    }
     return o;
   }
   // ---------- Pentru tine ----------
@@ -2707,15 +3268,20 @@ var IOS = (function () {
     if (!st) return null;
     var stick = Recs.stickCheck(), nope = Recs.local(pid).nope.items || {}, items = {}, rows = [];
     (st.rows || []).forEach(function (r) {
-      var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length) return;
+      var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length && !st.cine) return;
       var row = { name: r.name, title: rowName(r), ids: ids, canAsk: !!D.ROW_CALLS[r.name], pages: Disc.pagesOf(Disc.chip(), r.name), maxPages: D.maxPages(r.name) };
       if (typeof r.total === 'number') row.count = T()['allCount_' + Disc.all().type].replace('{n}', num(r.total));
+      if (r.name === 'cineSoon') row.groups = Cine.soonGroups(ids, st.items);
       rows.push(row);
       ids.forEach(function (id) { if (!items[id]) { items[id] = dress(pid, st.items[id], stick, true); Recs.know(st.items[id]); } });
     });
     var g = D.genre(Disc.genre()), chip = Disc.chip();
     var empty = !g ? T().dcEmpty : !g.tv && chip === 'series' ? T().genFilmsOnlyHere.replace('{g}', genreName(g)) : T().genEmpty.replace('{g}', genreName(g));
     var note = noteOf(st.problems, rows.length > 0);
+    if (st.cine) {
+      return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || T().cineEmpty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: 1,
+        cine: { empty: T().cineEmpty, updated: st.at ? Cine.updatedText(st.at) : '', filter: Cine.filter(), filters: [{ key: 'all', name: T().cineAll, color: null }].concat(HH.cinema.CINEMAS.map(function (x) { return { key: x.key, name: x.name, color: x.color }; })) } };
+    }
     return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || empty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: D.MAX_PAGES };
   }
 
@@ -2814,11 +3380,12 @@ var IOS = (function () {
     fromFor: function (c, parent, via, q) { return via ? { t: 'disc', name: via } : q ? { t: 'search', name: q } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
     /** "Mai multe": the details with every text the page shows; similar titles without the ones left out for the profile. */
     details: function (pid, c) {
+      c = Cine.join(c);   // a film in cinemas: with its rating and where it plays, wherever it was opened from
       return Recs.details(c).then(function (d) {
         var ex = Recs.excluder(pid), stick = Recs.stickCheck(), st = stick(c);
         var sim = ((d && d.similar) || []).filter(function (s) { return !ex(s) && s.id !== c.id; }).map(function (s) { return dress(pid, s, stick, false); });
-        return { d: d, ui: { meta: meta(c, d, false, 3), metaNoPct: meta(c, d, true, 2), why: why(c), blurb: blurb(c, d), where: where(d), crew: crew(d), seasons: seasons(d),
-          trailer: (d && d.trailer) || null, stickKey: st ? st.key : null, name: (d && d.name) || c.name, src: c.dsrc ? srcLine(c, d, !!st) : null,
+        return { d: d, ui: { meta: meta(c, d, false, 3), metaNoPct: meta(c, d, true, 2), why: why(c), blurb: blurb(c, d), where: whereCinema(c).concat(where(d)), crew: crew(d), seasons: seasons(d),
+          trailer: (d && d.trailer) || null, stickKey: st ? st.key : null, name: (d && d.name) || c.name, src: c.dsrc || c.cine ? srcLine(c, d, !!st) : null,
           attrib: d && d.where ? T().whereAttrib : null }, similar: sim };
       });
     },
@@ -2834,14 +3401,26 @@ var IOS = (function () {
     cancelToken: function (token) { cancelled[token] = true; return true; },
     // Descoperă
     discSetup: function () {
-      return { chips: D.CHIPS.map(function (k) { var p = D.provider(k); return { key: k, label: p && p.name ? p.name : T()['dc_' + k], color: p && k !== 'cin' ? p.color : null, sep: k === 'series' }; }),
+      return { chips: D.CHIPS.map(function (k) { var p = D.provider(k); return { key: k, label: p && p.name ? p.name : T()['dc_' + k], color: p && k !== 'cin' ? p.color : null, sep: k === 'series', ticket: k === 'cine' }; }),
         genres: D.GENRES.map(function (x) { return { key: x.key, name: genreName(x), filmsOnly: !x.tv }; }),
         chip: Disc.chip(), genre: Disc.genre(), genreLabel: Disc.genre() ? T().genOn.replace('{g}', genreName(D.genre(Disc.genre()))) : T().genAll,
         allTypes: D.ALL_TYPES.map(function (k) { return { key: k, name: T()['allType_' + k] }; }), allSorts: D.ALL_SORTS.map(function (k) { return { key: k, name: T()['allSort_' + k] }; }),
         allType: Disc.all().type, allSort: Disc.all().sort };
     },
     discCached: function (pid, chip) { Disc.setChip(chip); return discPage(pid, Disc.cached(chip)); },
-    discLoad: function (pid, chip) { Disc.setChip(chip); return Disc.load(chip).then(function (st) { return discPage(pid, st); }); },
+    /** more: "Cinema Craiova" comes in parts; a page with partial: true is followed by another call with more. */
+    discLoad: function (pid, chip, more) {
+      Disc.setChip(chip);
+      if (chip === 'cine') { if (!more) Disc.idle(); return Cine.step(Disc.genre(), !!more).then(function (r) { var p = discPage(pid, r.page); p.partial = r.partial; return p; }); }
+      return Disc.load(chip).then(function (st) { return discPage(pid, st); });
+    },
+    /** The page keeps to one cinema ('all' or its key). */
+    cineFilter: function (k) { return Cine.setFilter(k); },
+    /** A film's hours on a day (null: today or the next day it plays): {days, day, cinemas, updated}, or only `none`. */
+    cineProgramme: function (id, date) {
+      var c = Cine.film(id), p = c && Cine.programme(c, date); if (!p) return { none: T().cineNoTimes };
+      p.updated = Cine.updatedText(Cine.updatedAt()); return p;
+    },
     discMore: function (pid, chip, row) { var p = Disc.more(chip, row); return p ? p.then(function (st) { return discPage(pid, st); }) : false; },
     setGenre: function (k) { Disc.setGenre(k || null); return Disc.genre(); },
     /** "Toate pe X": films and/or series (all|movie|tv), the order (pop|new|top|az); null keeps one. */

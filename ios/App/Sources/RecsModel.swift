@@ -23,9 +23,49 @@ struct Sugg: Identifiable {
     var src: SrcLine? { SrcLine(ui["src"]) }
     var prov: (name: String, color: String?)? { (ui["prov"] as? [String: Any]).map { ($0["name"] as? String ?? "", $0["color"] as? String) } }
     var date: String? { ui["date"] as? String }
+    /// "Cinema Craiova": the cinemas' colours, the next hours, the cinema's own trailer. Nil for any other suggestion.
+    var cine: CineCard? { CineCard(ui["cine"]) }
     var added: String { ui["added"] as? String ?? "" }
     var from: String { ui["from"] as? String ?? "" }
     func with(inList on: Bool) -> Sugg { var r = raw, u = ui; u["inList"] = on; r["ui"] = u; return Sugg(raw: r) }
+}
+
+struct CineCard {
+    var soon: Bool, dots: [String], next: String, nextAll: String, trailer: String?
+    init?(_ any: Any?) {
+        guard let o = any as? [String: Any] else { return nil }
+        soon = o["soon"] as? Bool == true; dots = o["dots"] as? [String] ?? []
+        next = o["next"] as? String ?? ""; nextAll = o["nextAll"] as? String ?? ""; trailer = o["yt"] as? String
+    }
+}
+/// What the "Cinema Craiova" page has besides its films: the cinema it keeps to, when the programme was read.
+struct CineInfo {
+    var empty = "", updated = "", filter = "all", filters: [(key: String, name: String, color: String?)] = []
+    init?(_ any: Any?) {
+        guard let o = any as? [String: Any] else { return nil }
+        empty = o["empty"] as? String ?? ""; updated = o["updated"] as? String ?? ""; filter = o["filter"] as? String ?? "all"
+        filters = (o["filters"] as? [[String: Any]] ?? []).map { ($0["key"] as? String ?? "", $0["name"] as? String ?? "", $0["color"] as? String) }
+    }
+}
+/// A film's hours on one day, per cinema and format ("3D", "VIP+").
+struct CineProgramme {
+    struct Hour: Identifiable { let id: Int, text: String, past: Bool }
+    struct Line: Identifiable { let id: Int, format: String, hours: [Hour] }
+    struct Place: Identifiable { let id: String, name: String, color: String, lines: [Line] }
+    var days: [(date: String, label: String)] = [], day = "", places: [Place] = [], updated = "", none: String?
+    init?(_ any: Any?) {
+        guard let o = any as? [String: Any] else { return nil }
+        none = o["none"] as? String; day = o["day"] as? String ?? ""; updated = o["updated"] as? String ?? ""
+        days = (o["days"] as? [[String: Any]] ?? []).map { ($0["date"] as? String ?? "", $0["label"] as? String ?? "") }
+        places = (o["cinemas"] as? [[String: Any]] ?? []).map { c in
+            let lines = (c["lines"] as? [[String: Any]] ?? []).enumerated().map { i, l in
+                Line(id: i, format: l["format"] as? String ?? "", hours: (l["times"] as? [[String: Any]] ?? []).enumerated().map { j, t in
+                    Hour(id: j, text: t["t"] as? String ?? "", past: t["past"] as? Bool == true)
+                })
+            }
+            return Place(id: c["key"] as? String ?? "", name: c["name"] as? String ?? "", color: c["color"] as? String ?? "#ffffff", lines: lines)
+        }
+    }
 }
 
 /// "95% pe gustul tău · 2023–prezent · ★ 8,9 TMDB · Dramă · 2 sezoane".
@@ -51,9 +91,13 @@ struct MetaParts {
 /// "Nou pe Netflix", "Sezonul 2 pe 4 dec.", "Îl ai deja pe stick": the line over a Descoperă cover.
 struct SrcLine {
     var text: String, color: String?, soon: Bool, stick: Bool
+    /// A film in cinemas: a dot for each cinema, then "3 cinematografe" or the only one's name.
+    var colors: [String] = [], tail = ""
+    var whole: String { tail.isEmpty ? text : text + " · " + tail }
     init?(_ any: Any?) {
         guard let o = any as? [String: Any], let t = o["text"] as? String, !t.isEmpty else { return nil }
         text = t; color = o["color"] as? String; soon = o["soon"] as? Bool == true; stick = o["stick"] as? Bool == true
+        colors = o["colors"] as? [String] ?? []; tail = o["tail"] as? String ?? ""
     }
 }
 
@@ -63,22 +107,29 @@ struct RecRow: Identifiable {
     var canAsk = false, pages = 1, maxPages = 10
     /// "Toate pe X": how many titles TMDB has in it ("6.842 titluri"), else nil.
     var count: String? = nil
+    /// "În curând" in cinemas: the films under "1–8 ianuarie", "15–22 ianuarie".
+    var groups: [(title: String, ids: [String])] = []
 }
 struct RecPage {
     var items: [String: Sugg] = [:], rows: [RecRow] = []
     var note: String?, empty: String?
     var refreshing = false, stale = false, troubled = false, maxPages = 3
+    /// "Cinema Craiova": more of the page is still being asked for.
+    var partial = false, cine: CineInfo?
     init?(_ any: Any?) {
         guard let o = any as? [String: Any], o["loading"] as? Bool != true else { return nil }
         for (k, v) in o["items"] as? [String: Any] ?? [:] { if let r = v as? [String: Any] { items[k] = Sugg(raw: r) } }
         rows = (o["rows"] as? [[String: Any]] ?? []).enumerated().map { i, r in
-            RecRow(key: r["name"] as? String ?? "\(i)", title: r["title"] as? String ?? r["name"] as? String ?? "", ids: (r["ids"] as? [String] ?? []).filter { items[$0] != nil },
+            var groups: [(title: String, ids: [String])] = []
+            for g in r["groups"] as? [[String: Any]] ?? [] { groups.append((title: g["title"] as? String ?? "", ids: (g["ids"] as? [String] ?? []).filter { items[$0] != nil })) }
+            return RecRow(key: r["name"] as? String ?? "\(i)", title: r["title"] as? String ?? r["name"] as? String ?? "", ids: (r["ids"] as? [String] ?? []).filter { items[$0] != nil },
                    canAsk: r["canAsk"] as? Bool == true, pages: (r["pages"] as? NSNumber)?.intValue ?? 1,
-                   maxPages: (r["maxPages"] as? NSNumber)?.intValue ?? (o["maxPages"] as? NSNumber)?.intValue ?? 10, count: r["count"] as? String)
+                   maxPages: (r["maxPages"] as? NSNumber)?.intValue ?? (o["maxPages"] as? NSNumber)?.intValue ?? 10, count: r["count"] as? String, groups: groups)
         }
         note = (o["note"] as? String).flatMap { $0.isEmpty ? nil : $0 }; empty = (o["empty"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         refreshing = o["refreshing"] as? Bool == true; stale = o["stale"] as? Bool == true; troubled = o["troubled"] as? Bool == true
         maxPages = (o["maxPages"] as? NSNumber)?.intValue ?? 3
+        partial = o["partial"] as? Bool == true; cine = CineInfo(o["cine"])
     }
     func row(_ k: String?) -> RecRow? { rows.first { $0.key == k } ?? rows.first }
 }
@@ -121,7 +172,7 @@ final class RecsModel: ObservableObject {
     @Published var list: [Sugg] = []
     @Published var listLoaded = false
     // Descoperă
-    @Published private(set) var chips: [(key: String, label: String, color: String?, sep: Bool)] = []
+    @Published private(set) var chips: [(key: String, label: String, color: String?, sep: Bool, ticket: Bool)] = []
     @Published private(set) var genres: [(key: String, name: String, filmsOnly: Bool)] = []
     @Published private(set) var genre: String?
     @Published private(set) var genreLabel = ""
@@ -159,7 +210,10 @@ final class RecsModel: ObservableObject {
             }
         }
         let pid = Self.pid(model)
-        if pid != forPid { forPid = pid; forYou = nil; list = []; listLoaded = false; disc = nil; _ = try? await js.call("cancel") }   // another profile: its own pages
+        if pid != forPid {   // another profile: its own pages. The first one since the app started has nothing old to drop (a page opened meanwhile is its own)
+            let first = forPid.isEmpty; forPid = pid
+            if !first { forYou = nil; list = []; listLoaded = false; disc = nil; _ = try? await js.call("cancel") }
+        }
         await refreshCount(model)
     }
     static func pid(_ model: AppModel) -> String { model.profile?["profileId"] as? String ?? "" }
@@ -233,7 +287,12 @@ final class RecsModel: ObservableObject {
         func drop(_ p: inout RecPage?) {
             guard var x = p else { return }
             x.items[c.id] = nil
-            x.rows = x.rows.map { RecRow(key: $0.key, title: $0.title, ids: $0.ids.filter { $0 != c.id }, canAsk: $0.canAsk, pages: $0.pages, maxPages: $0.maxPages, count: $0.count) }.filter { !$0.ids.isEmpty }
+            x.rows = x.rows.map { r in
+                var groups: [(title: String, ids: [String])] = []
+                for g in r.groups { let left = g.ids.filter { $0 != c.id }; if !left.isEmpty { groups.append((title: g.title, ids: left)) } }
+                return RecRow(key: r.key, title: r.title, ids: r.ids.filter { $0 != c.id }, canAsk: r.canAsk, pages: r.pages, maxPages: r.maxPages, count: r.count, groups: groups)
+            }
+            if x.cine == nil { x.rows = x.rows.filter { !$0.ids.isEmpty } }
             p = x
         }
         withAnimation { drop(&forYou); drop(&disc); list.removeAll { $0.id == c.id } }
@@ -264,7 +323,7 @@ final class RecsModel: ObservableObject {
     // MARK: Descoperă
     func setupDiscover() async {
         guard let o = try? await js.call("discSetup") as? [String: Any] else { return }
-        chips = (o["chips"] as? [[String: Any]] ?? []).map { ($0["key"] as? String ?? "", $0["label"] as? String ?? "", $0["color"] as? String, $0["sep"] as? Bool == true) }
+        chips = (o["chips"] as? [[String: Any]] ?? []).map { ($0["key"] as? String ?? "", $0["label"] as? String ?? "", $0["color"] as? String, $0["sep"] as? Bool == true, $0["ticket"] as? Bool == true) }
         genres = (o["genres"] as? [[String: Any]] ?? []).map { ($0["key"] as? String ?? "", $0["name"] as? String ?? "", $0["filmsOnly"] as? Bool == true) }
         genre = o["genre"] as? String; genreLabel = o["genreLabel"] as? String ?? ""
         if let c = o["chip"] as? String, !c.isEmpty, disc == nil { chip = c }
@@ -273,7 +332,7 @@ final class RecsModel: ObservableObject {
         allType = o["allType"] as? String ?? "all"; allSort = o["allSort"] as? String ?? "pop"
     }
     /// keep: the page on screen stays while the new one is asked for ("Toate": another order or type).
-    func openDiscover(_ model: AppModel, chip k: String? = nil, force: Bool = false, keep: Bool = false) async {
+    func openDiscover(_ model: AppModel, chip k: String? = nil, force: Bool = false, keep: Bool = false, again: Bool = false) async {
         if let k { chip = k }
         let pid = Self.pid(model), want = chip
         discGen += 1; let gen = discGen
@@ -283,8 +342,22 @@ final class RecsModel: ObservableObject {
         guard current(), force || cached == nil || cached!.stale || cached!.troubled else { if gen == discGen { discBusy = false }; return }
         discBusy = true
         defer { if gen == discGen { discBusy = false } }   // the newest call decides the spinner
-        do { let p = RecPage(try await js.call("discLoad", [pid, want])); if current(), let p { disc = p } }
-        catch { if !Self.cancelled(error), current(), disc == nil { var p = RecPage(["items": [String: Any](), "rows": [Any]()] as [String: Any])!; p.empty = Redact.redact(error.localizedDescription); disc = p } }
+        do {
+            var p = RecPage(try await js.call("discLoad", [pid, want, false])), parts = 1
+            while current(), let x = p {
+                disc = x
+                guard x.partial, parts < 12 else { break }   // "Cinema Craiova" comes in parts: the films first, then every day and the ratings
+                parts += 1; p = RecPage(try await js.call("discLoad", [pid, want, true]))
+            }
+        }
+        catch {
+            if Self.cancelled(error), current(), disc == nil, !again {   // called off by the profile just chosen (sync), not by the user: once more
+                try? await Task.sleep(for: .milliseconds(300))
+                if current() { await openDiscover(model, force: true, again: true) }
+                return
+            }
+            if !Self.cancelled(error), current(), disc == nil { var p = RecPage(["items": [String: Any](), "rows": [Any]()] as [String: Any])!; p.empty = Redact.redact(error.localizedDescription); disc = p }
+        }
     }
     func setGenre(_ k: String?, _ model: AppModel) async {
         _ = try? await js.call("setGenre", [orNull(k)])
@@ -298,6 +371,13 @@ final class RecsModel: ObservableObject {
         }
         await openDiscover(model, keep: true)
     }
+    /// "Cinema Craiova": only one cinema's films ("all": every cinema's).
+    func setCinema(_ k: String, _ model: AppModel) async {
+        _ = try? await js.call("cineFilter", [k])
+        let pid = Self.pid(model)
+        if let p = RecPage(try? await js.call("discCached", [pid, "cine"])), chip == "cine", Self.pid(model) == pid { disc = p }
+    }
+    func programme(_ id: String, day: String?) async -> CineProgramme? { CineProgramme(try? await js.call("cineProgramme", [id, orNull(day)])) }
     func loadMore(_ row: String, _ model: AppModel) async {
         guard moreBusy == nil else { return }
         moreBusy = row

@@ -15,12 +15,13 @@ var IOS = (function () {
     var x = d || c, years = x.year ? String(x.year) : '', rest = [];
     if (x.year && x.type !== 'movie' && (x.running || (x.endYear && x.endYear > x.year))) years = x.year + '–' + (x.running ? (L() === 'en' ? 'present' : 'prezent') : x.endYear);
     ((d && d.genreNames && d.genreNames.length ? d.genreNames : genreText((d && d.genres) || c.genres, 3))).slice(0, nGenres || 3).forEach(function (g) { rest.push(g); });
-    if (d && x.type === 'movie' && d.runtime) rest.push(runtimeText(d.runtime));
+    if (x.type === 'movie' && ((d && d.runtime) || c.runtime)) rest.push(runtimeText((d && d.runtime) || c.runtime));
     if (d && x.type !== 'movie' && d.seasonCount) rest.push(d.seasonCount === 1 ? T().seasonOne : T().seasonsN.replace('{n}', d.seasonCount));
     if (d && x.type === 'anime' && d.episodes) rest.push(d.episodes + T().episodesN);
     if (d && x.type !== 'movie' && (d.ended || d.running)) rest.push(d.ended ? T().endedL : T().runningL);
     return { match: c.pct && !noPct ? T().matchPct.replace('{n}', c.pct) : null, years: years || null,
-      vote: typeof x.vote === 'number' && x.vote > 0 ? { text: voteText(x.vote), src: c.src === 'anilist' ? 'AniList' : 'TMDB' } : null, rest: rest };
+      vote: c.imdb ? { text: Cine.ratingText(c), src: 'IMDb' } : c.cine && c.cine.soon ? null   // in cinemas now / not out yet
+        : typeof x.vote === 'number' && x.vote > 0 ? { text: voteText(x.vote), src: c.src === 'anilist' ? 'AniList' : 'TMDB' } : null, rest: rest };
   }
   function why(c) {
     var out = [];
@@ -57,6 +58,12 @@ var IOS = (function () {
     else if (last && last.s && lastAt <= now && now - lastAt < 45 * 864e5) parts.push({ label: T().season + ' ' + last.s, text: T().lastEpisodeText.replace('{date}', D.dayMonth(last.date, L(), true)) });
     return parts;
   }
+  /** A film in "Cinema Craiova": which cinemas have it and, when it is not out yet, from when. */
+  function whereCinema(c) {
+    if (!c.cine) return [];
+    var s = Cine.srcParts(c);
+    return [{ label: T().whereCinema, text: s.soon ? s.text : undefined, items: c.cine.at.map(function (k) { var x = HH.cinema.cinema(k); return { name: x.name, color: x.color }; }) }];
+  }
   function crew(d) {
     var lines = [];
     if (!d) return lines;
@@ -77,6 +84,7 @@ var IOS = (function () {
   function rowName(r) { var g = D.genre(Disc.genre()); return (T()['dcRow_' + r.name] || '').replace('{p}', r.p ? provFull(r.p) : '') + (g ? ' · ' + genreName(g) : ''); }
   function srcLine(c, d, onStick) {
     if (onStick) return { text: T().dcSrc_stick, stick: true };
+    if (c.cine) return Cine.srcParts(c);
     var s = c.dsrc || {}, p = s.p ? (s.here ? provName(s.p) : provFull(s.p)) : '', date = s.date ? D.dayMonth(s.date, L(), true) : '', text = '', soon = false, last = d && d.lastEp;
     if (s.t === 'newOn') {
       text = T().dcSrc_newOn.replace('{p}', p);
@@ -95,6 +103,7 @@ var IOS = (function () {
     return text ? { text: text, soon: soon, color: s.p ? provColor(s.p) : null } : null;
   }
   function discSub(c) {
+    if (c.cine) return Cine.subText(c);
     var n = c.note;
     if (n === 'newSeries') return T().dcNewSeries;
     if (n === 'newEpisodes') return T().dcNewEpisodes;
@@ -103,8 +112,12 @@ var IOS = (function () {
     if (n && n.s) return T().season + ' ' + n.s;
     return genreText(c.genres, 2).join(' • ') || String(c.year || '');
   }
-  function noteOf(p, has) { p = p || {}; return p.badKey ? T().recsBadKey : p.noKey ? T().dcNoKey : p.keyUnread ? T().dcKeyUnread : p.offline ? (has ? T().dcOfflineOld : T().dcOffline) : ''; }
-  function troubled(p) { return !!(p && (p.noKey || p.badKey || p.keyUnread || p.offline)); }
+  function noteOf(p, has) {
+    p = p || {};
+    if (p.cineIn || p.cineCx) return Cine.note(p, has).replace('apasă din nou OK pe', 'apasă din nou pe').replace('press OK on “Craiova cinemas” again', 'tap “Craiova cinemas” again');   // no remote here
+    return p.badKey ? T().recsBadKey : p.noKey ? T().dcNoKey : p.keyUnread ? T().dcKeyUnread : p.offline ? (has ? T().dcOfflineOld : T().dcOffline) : '';
+  }
+  function troubled(p) { return !!(p && (p.noKey || p.badKey || p.keyUnread || p.offline || p.cineIn || p.cineCx)); }
 
   /** A suggestion with what the iPhone draws on its card and cover. */
   function dress(pid, c, stick, disc) {
@@ -113,6 +126,9 @@ var IOS = (function () {
     o.ui = { stickKey: st ? st.key : null, inList: Recs.inList(pid, c.id), sub: disc ? discSub(c) : recSub(c), meta: meta(c, null, !!disc, 2), why: disc ? [] : why(c),
       blurb: blurb(c, null), src: disc ? srcLine(c, null, !!st) : null, prov: c.prov ? { name: provName(c.prov), color: provColor(c.prov) } : null,
       date: c.date ? D.dayMonth(c.date, L()) : null };
+    if (c.cine) {   // "Cinema Craiova": the cinemas' dots, the next hours, the trailer the cinema has
+      o.ui.cine = { soon: !!c.cine.soon, dots: c.cine.at.map(function (k) { return HH.cinema.cinema(k).color; }), next: Cine.nextText(c, 1), nextAll: Cine.nextText(c, 3), yt: c.yt || null };
+    }
     return o;
   }
   // ---------- Pentru tine ----------
@@ -134,15 +150,20 @@ var IOS = (function () {
     if (!st) return null;
     var stick = Recs.stickCheck(), nope = Recs.local(pid).nope.items || {}, items = {}, rows = [];
     (st.rows || []).forEach(function (r) {
-      var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length) return;
+      var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length && !st.cine) return;
       var row = { name: r.name, title: rowName(r), ids: ids, canAsk: !!D.ROW_CALLS[r.name], pages: Disc.pagesOf(Disc.chip(), r.name), maxPages: D.maxPages(r.name) };
       if (typeof r.total === 'number') row.count = T()['allCount_' + Disc.all().type].replace('{n}', num(r.total));
+      if (r.name === 'cineSoon') row.groups = Cine.soonGroups(ids, st.items);
       rows.push(row);
       ids.forEach(function (id) { if (!items[id]) { items[id] = dress(pid, st.items[id], stick, true); Recs.know(st.items[id]); } });
     });
     var g = D.genre(Disc.genre()), chip = Disc.chip();
     var empty = !g ? T().dcEmpty : !g.tv && chip === 'series' ? T().genFilmsOnlyHere.replace('{g}', genreName(g)) : T().genEmpty.replace('{g}', genreName(g));
     var note = noteOf(st.problems, rows.length > 0);
+    if (st.cine) {
+      return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || T().cineEmpty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: 1,
+        cine: { empty: T().cineEmpty, updated: st.at ? Cine.updatedText(st.at) : '', filter: Cine.filter(), filters: [{ key: 'all', name: T().cineAll, color: null }].concat(HH.cinema.CINEMAS.map(function (x) { return { key: x.key, name: x.name, color: x.color }; })) } };
+    }
     return { items: items, rows: rows, note: note || null, empty: rows.length ? null : (note || empty), stale: !!st.stale, troubled: troubled(st.problems), maxPages: D.MAX_PAGES };
   }
 
@@ -241,11 +262,12 @@ var IOS = (function () {
     fromFor: function (c, parent, via, q) { return via ? { t: 'disc', name: via } : q ? { t: 'search', name: q } : c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; },
     /** "Mai multe": the details with every text the page shows; similar titles without the ones left out for the profile. */
     details: function (pid, c) {
+      c = Cine.join(c);   // a film in cinemas: with its rating and where it plays, wherever it was opened from
       return Recs.details(c).then(function (d) {
         var ex = Recs.excluder(pid), stick = Recs.stickCheck(), st = stick(c);
         var sim = ((d && d.similar) || []).filter(function (s) { return !ex(s) && s.id !== c.id; }).map(function (s) { return dress(pid, s, stick, false); });
-        return { d: d, ui: { meta: meta(c, d, false, 3), metaNoPct: meta(c, d, true, 2), why: why(c), blurb: blurb(c, d), where: where(d), crew: crew(d), seasons: seasons(d),
-          trailer: (d && d.trailer) || null, stickKey: st ? st.key : null, name: (d && d.name) || c.name, src: c.dsrc ? srcLine(c, d, !!st) : null,
+        return { d: d, ui: { meta: meta(c, d, false, 3), metaNoPct: meta(c, d, true, 2), why: why(c), blurb: blurb(c, d), where: whereCinema(c).concat(where(d)), crew: crew(d), seasons: seasons(d),
+          trailer: (d && d.trailer) || null, stickKey: st ? st.key : null, name: (d && d.name) || c.name, src: c.dsrc || c.cine ? srcLine(c, d, !!st) : null,
           attrib: d && d.where ? T().whereAttrib : null }, similar: sim };
       });
     },
@@ -261,14 +283,26 @@ var IOS = (function () {
     cancelToken: function (token) { cancelled[token] = true; return true; },
     // Descoperă
     discSetup: function () {
-      return { chips: D.CHIPS.map(function (k) { var p = D.provider(k); return { key: k, label: p && p.name ? p.name : T()['dc_' + k], color: p && k !== 'cin' ? p.color : null, sep: k === 'series' }; }),
+      return { chips: D.CHIPS.map(function (k) { var p = D.provider(k); return { key: k, label: p && p.name ? p.name : T()['dc_' + k], color: p && k !== 'cin' ? p.color : null, sep: k === 'series', ticket: k === 'cine' }; }),
         genres: D.GENRES.map(function (x) { return { key: x.key, name: genreName(x), filmsOnly: !x.tv }; }),
         chip: Disc.chip(), genre: Disc.genre(), genreLabel: Disc.genre() ? T().genOn.replace('{g}', genreName(D.genre(Disc.genre()))) : T().genAll,
         allTypes: D.ALL_TYPES.map(function (k) { return { key: k, name: T()['allType_' + k] }; }), allSorts: D.ALL_SORTS.map(function (k) { return { key: k, name: T()['allSort_' + k] }; }),
         allType: Disc.all().type, allSort: Disc.all().sort };
     },
     discCached: function (pid, chip) { Disc.setChip(chip); return discPage(pid, Disc.cached(chip)); },
-    discLoad: function (pid, chip) { Disc.setChip(chip); return Disc.load(chip).then(function (st) { return discPage(pid, st); }); },
+    /** more: "Cinema Craiova" comes in parts; a page with partial: true is followed by another call with more. */
+    discLoad: function (pid, chip, more) {
+      Disc.setChip(chip);
+      if (chip === 'cine') { if (!more) Disc.idle(); return Cine.step(Disc.genre(), !!more).then(function (r) { var p = discPage(pid, r.page); p.partial = r.partial; return p; }); }
+      return Disc.load(chip).then(function (st) { return discPage(pid, st); });
+    },
+    /** The page keeps to one cinema ('all' or its key). */
+    cineFilter: function (k) { return Cine.setFilter(k); },
+    /** A film's hours on a day (null: today or the next day it plays): {days, day, cinemas, updated}, or only `none`. */
+    cineProgramme: function (id, date) {
+      var c = Cine.film(id), p = c && Cine.programme(c, date); if (!p) return { none: T().cineNoTimes };
+      p.updated = Cine.updatedText(Cine.updatedAt()); return p;
+    },
     discMore: function (pid, chip, row) { var p = Disc.more(chip, row); return p ? p.then(function (st) { return discPage(pid, st); }) : false; },
     setGenre: function (k) { Disc.setGenre(k || null); return Disc.genre(); },
     /** "Toate pe X": films and/or series (all|movie|tv), the order (pop|new|top|az); null keeps one. */

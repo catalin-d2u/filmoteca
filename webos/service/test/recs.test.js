@@ -107,3 +107,20 @@ test('anilist: the fans\' suggestions or one anime\'s page, by id only', async f
     assert.strictEqual(f.seen.length, 3);
   } finally { f.close(); delete process.env.HH_ANILIST_URL; }
 });
+
+test('cinema: only the programme addresses, the answer read into its small form', async function () {
+  var code = 200, f = await fake(function (req) { return [code, /cinemaId=3/.test(req.url) ? { events: [{ id_cinema: 3, title: 'Dune: Part Three MX4D 2D', hour: '20:45', format: '2D' }] } : { events: 'no' }]; });
+  process.env.HH_INSPIRE_URL = f.url; process.env.HH_CINEPLEXX_URL = 'http://127.0.0.1:9';
+  try {
+    var r = await respond('cinema', { what: 'ie', date: '2026-12-22' });
+    assert.strictEqual(f.seen[0].url, '/event/getEventsByDate?cinemaId=3&date=2026-12-22');
+    assert.deepStrictEqual(r.ses, [['dunepartthree', '20:45', 'MX4D']]); assert.strictEqual(r.films.dunepartthree.t, 'Dune: Part Three');
+    r = await respond('cinema', { what: 'im', date: '2026-12-22' }); assert.strictEqual(r.returnValue, false); assert.ok(/did not look as expected/.test(r.errorText));
+    code = 503; r = await respond('cinema', { what: 'ie', date: '2026-12-22' }); assert.ok(/HTTP 503/.test(r.errorText));
+    var n = f.seen.length;
+    r = await respond('cinema', { what: 'ie', date: '../../config' }); assert.strictEqual(r.returnValue, false);
+    r = await respond('cinema', { what: 'https://evil.example' }); assert.strictEqual(r.returnValue, false);
+    assert.strictEqual(f.seen.length, n, 'nothing else is asked');
+    r = await respond('cinema', { what: 'cx', date: '2026-12-22' }); assert.strictEqual(r.returnValue, false);
+  } finally { f.close(); delete process.env.HH_INSPIRE_URL; delete process.env.HH_CINEPLEXX_URL; }
+});

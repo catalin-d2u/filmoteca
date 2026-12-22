@@ -54,7 +54,7 @@ function __setLang(l) { window.LANG = l === 'en' ? 'en' : 'ro'; window.T = windo
 function __setShare(on) { __share = !!on; }
 function __setDevice(id) { if (/^[a-z0-9]{1,16}$/.test(id || '')) __device = id; }
 
-// ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, shareRead) ----------
+// ---------- the TV's JS service, the parts these pages use (webos/service/index.js tmdb, anilist, cinema, imdbRatings, shareRead) ----------
 var UA = 'Filmoteca/0.3 (personal home media player)';
 function __http(method, url, headers, body, maxBytes) { return __call('http', [method, url, JSON.stringify(headers || {}), body || null, maxBytes || 4194304]); }
 function __tmdb(p) {
@@ -70,7 +70,7 @@ function __tmdb(p) {
   if (/^\/(discover|search)\//.test(path)) parts.push('include_adult=false');
   var bearer = key.length > 40, headers = { 'User-Agent': UA, Accept: 'application/json' };
   if (!bearer) parts.push('api_key=' + encodeURIComponent(key)); else headers.Authorization = 'Bearer ' + key;
-  var url = 'http://127.0.0.1:8799/3' + path + (parts.length ? '?' + parts.join('&') : '');
+  var url = 'https://api.themoviedb.org/3' + path + (parts.length ? '?' + parts.join('&') : '');
   return __http('GET', url, headers, null, 4194304).then(function (r) {
     if (r.status === 401) { var e = new Error('TMDB did not accept the key'); e.code = 'HH_TMDB_KEY'; throw e; }
     if (r.status === 404) return { data: null };
@@ -81,7 +81,7 @@ function __tmdb(p) {
 function __anilist(p) {
   var id = +p.id, R = window.HH.recs; if (!(id > 0) || id % 1 !== 0) return Promise.reject(new Error('id required'));
   var query = p.query === 'details' ? R.ANILIST_DETAILS : p.query === 'trailer' ? R.ANILIST_TRAILER : R.ANILIST_RECS;
-  return __http('POST', 'http://127.0.0.1:8799/ani', { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
+  return __http('POST', 'https://graphql.anilist.co', { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
     JSON.stringify({ query: query, variables: { id: id } }), 8388608).then(function (r) {
     if (r.status === 404) return { media: null };
     if (r.status === 429 || r.status >= 500) throw new Error('HTTP ' + r.status + ' from graphql.anilist.co');
@@ -89,10 +89,20 @@ function __anilist(p) {
     return { media: (o && o.data && o.data.Media) || null };
   });
 }
+function __cinema(p) {
+  var C = window.HH.cinema, url = C.url(String(p.what || ''), p.date); if (!url) return Promise.reject(new Error('unknown programme'));
+  return __http('GET', url, { 'User-Agent': UA, Accept: 'application/json' }, null, 4194304).then(function (r) {
+    if (r.status !== 200) throw new Error('HTTP ' + r.status + ' from the cinema programme');
+    var data; try { data = JSON.parse(r.body); } catch (e) { throw new Error('the cinema programme is not JSON'); }
+    return C.parse(String(p.what), data);
+  });
+}
 var Luna = {
   svc: function (name, p) {
     if (name === 'tmdb') return __tmdb(p || {});
     if (name === 'anilist') return __anilist(p || {});
+    if (name === 'cinema') return __cinema(p || {});
+    if (name === 'imdbRatings') return __call('imdbRatings', [JSON.stringify((p && p.ids) || [])]).then(function (v) { return { values: v || {} }; });
     if (name === 'shareRead') return __call('readKeyFile', []).then(function (text) { return { text: text }; });
     return Promise.reject(new Error('no service ' + name + ' on iOS'));
   }

@@ -14,8 +14,9 @@ function answers(chip, c, byId) {
 
 test('categories: every chip has a plan, and only TMDB paths the service lets through', function () {
   var recs = require('../src/recs.js');
-  assert.deepStrictEqual(D.CHIPS, ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'cin', 'soon', 'top', 'gems']);
-  D.CHIPS.forEach(function (k) {
+  assert.deepStrictEqual(D.CHIPS, ['cine', 'new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'soon', 'top', 'gems']);
+  assert.strictEqual(D.plan('cine', ctx()).length, 0, 'the cinemas\' own programme (cinema.js), not TMDB lists');
+  D.CHIPS.filter(function (k) { return k !== 'cine'; }).forEach(function (k) {
     var reqs = D.plan(k, ctx());
     assert.ok(reqs.length >= 2, k);
     reqs.forEach(function (r) {

@@ -742,7 +742,6 @@ struct PlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VLCVideoView(pc: pc).ignoresSafeArea()
-            if AppModel.isDemo { ArtImage(url: meta.episode(entry)?.still ?? meta.meta(key: entry.titleKey)?.backdrop) { Color.black }.ignoresSafeArea().allowsHitTesting(false) }
             HiddenVolumeView(levels: levels).frame(width: 1, height: 1).allowsHitTesting(false)
             tapLayer
             if let k = levels.shown { SwipeLevelBar(kind: k, level: levels.level).transition(.opacity) }
@@ -792,9 +791,6 @@ struct PlayerView: View {
     /// Screens for the CI screenshots (launch arguments -demoLibrary -demoScreen tracks|upnext).
     func demo() async {
         guard AppModel.isDemo, let screen = AppModel.demoScreen else { return }
-        pc.lengthMs = 1_400_000; pc.timeMs = 535_000; pc.syncText = "Salvat"
-        pc.audioTracks = [Track(id: 1, name: "Japoneză"), Track(id: 2, name: "Engleză")]; pc.currentAudio = 1
-        pc.subtitleTracks = [Track(id: 3, name: "Română"), Track(id: 4, name: "Engleză")]; pc.currentSub = 3
         try? await Task.sleep(for: .seconds(2))
         if screen == "tracks" { showTracks = true }
         if screen == "upnext", next != nil { demoSkip = false; upNextAuto = true; upNextLeft = 7 }

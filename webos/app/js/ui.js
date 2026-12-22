@@ -112,7 +112,7 @@
     function li(label, text) { return '<li><b>' + esc(label) + ':</b> ' + esc(text) + '</li>'; }
     return '<h2>' + T.about + '</h2><div class="about" data-f data-id="about" id="about"><div class="ver"><b>' + T.appName + '</b> <span id="about-ver"></span></div>' +
       '<h3>' + T.aboutSources + '</h3><ul>' + li(T.aboutTmdbL, T.aboutTmdb) + li(T.aboutWhereL, T.aboutWhere) + li(T.aboutAnimeL, T.aboutAnime) +
-      li(T.aboutStickL, T.aboutStick) + li(T.aboutImdbL, HH.meta.IMDB_NOTICE) + li(T.aboutTrailerL, T.aboutTrailer) + li(T.aboutSkipsL, T.aboutSkips) + '</ul>' +
+      li(T.aboutStickL, T.aboutStick) + li(T.aboutImdbL, HH.meta.IMDB_NOTICE) + li(T.aboutTrailerL, T.aboutTrailer) + li(T.aboutCinemaL, T.aboutCinema) + li(T.aboutSkipsL, T.aboutSkips) + '</ul>' +
       '<h3>' + T.aboutNetTitle + '</h3><ul><li>' + esc(T.aboutNet) + '</li></ul></div>';
   }
   /** The app's version, from its appinfo.json (read once). */
@@ -733,11 +733,13 @@
   // until the app is closed: the tab per category, and per list the order shown and how many (new pages add at the end)
   var discTab = {}, discShown = {}, GRID_COLS = 7, GRID_STEP = 21;
   var discPanel = null;    // "Descoperă": closes the list of genres when it is open (Back), else null
+  var cineDay = null;      // a film's showtimes: shows the day whose button got the focus
   var statsTab = null;     // "Statisticile tale": shows the tab whose button got the focus
   Nav.on('focus', function (el) {
     if (stripFollow) stripFollow(el);
     if (heroFollow && el.dataset.rec) heroFollow(el.dataset.rec); else if (chipFollow && el.dataset.chip) chipFollow(el.dataset.chip);
     else if (statsTab && el.dataset.stab) statsTab(el.dataset.stab);
+    else if (cineDay && el.dataset.cday) cineDay(el.dataset.cday);
   });
   /** A TMDB/AniList picture (never on the stick). One already shown is drawn at once: no fade again when the page is redrawn. */
   function recImg(url, cls) {
@@ -797,7 +799,7 @@
     return f.t === 'because' ? T.becauseYouWatched.replace('{name}', f.name) : f.t === 'like' ? T.likeTitle.replace('{name}', f.name) : f.t === 'disc' ? T.fromDiscover.replace('{name}', f.name) : f.t === 'search' ? T.fromSearch.replace('{name}', f.name) : '';
   }
   /** A title's text: the one from its details (in the TV's language); a TMDB list's own text is English, so it waits. */
-  function blurbOf(c, d) { return d ? d.overview || c.overview || '' : LANG === 'en' || c.src === 'anilist' ? c.overview || '' : ''; }
+  function blurbOf(c, d) { return d ? d.overview || c.overview || '' : LANG === 'en' || c.src === 'anilist' || c.src === 'cinema' ? c.overview || '' : ''; }
   function becauseOf(c, parent) { return c.because && c.because[0] ? { t: 'because', name: c.because[0] } : parent ? { t: 'like', name: parent } : null; }
   function genreText(keys, n) { return (keys || []).map(function (k) { return HH.recs.genreLabel(k, LANG); }).filter(Boolean).slice(0, n || 2); }
   function kindName(k) { return ({ movie: T.movies, show: T.shows, anime: T.anime })[k] || T.movies; }
@@ -814,9 +816,11 @@
     if (x.year && x.type !== 'movie' && (x.running || (x.endYear && x.endYear > x.year))) years = x.year + '–' + (x.running ? (LANG === 'en' ? 'present' : 'prezent') : x.endYear);
     if (c.pct && !noPct) bits.push('<span class="match">' + T.matchPct.replace('{n}', c.pct) + '</span>');
     if (years) bits.push(esc(years));
-    if (typeof x.vote === 'number' && x.vote > 0) bits.push('<span class="imdb">' + Icon.x('star') + ' ' + (LANG === 'en' ? x.vote.toFixed(1) : x.vote.toFixed(1).replace('.', ',')) + ' <small>' + (c.src === 'anilist' ? 'AniList' : 'TMDB') + '</small></span>');
+    if (c.imdb) bits.push('<span class="imdb">' + Icon.x('star') + ' ' + Cine.ratingText(c) + ' <small>IMDb</small></span>');   // a film in cinemas now
+    else if (c.cine && c.cine.soon) { /* not out yet: no rating */ }
+    else if (typeof x.vote === 'number' && x.vote > 0) bits.push('<span class="imdb">' + Icon.x('star') + ' ' + (LANG === 'en' ? x.vote.toFixed(1) : x.vote.toFixed(1).replace('.', ',')) + ' <small>' + (c.src === 'anilist' ? 'AniList' : 'TMDB') + '</small></span>');
     ((d && d.genreNames && d.genreNames.length ? d.genreNames : genreText((d && d.genres) || c.genres, 3))).slice(0, nGenres || 3).forEach(function (g) { bits.push(esc(g)); });
-    if (d && x.type === 'movie' && d.runtime) bits.push(runtimeText(d.runtime));
+    if (x.type === 'movie' && ((d && d.runtime) || c.runtime)) bits.push(runtimeText((d && d.runtime) || c.runtime));
     if (d && x.type !== 'movie' && d.seasonCount) bits.push(d.seasonCount === 1 ? T.seasonOne : T.seasonsN.replace('{n}', d.seasonCount));
     if (d && x.type === 'anime' && d.episodes) bits.push(d.episodes + T.episodesN);
     if (d && x.type !== 'movie' && (d.ended || d.running)) bits.push(d.ended ? T.endedL : T.runningL);
@@ -852,6 +856,15 @@
     if (d.nextEp && d.nextEp.s && d.nextEp.e) parts.push('<div class="w"><b>' + T.nextEpisode + '</b>' + esc(T.nextEpisodeText.replace('{s}', d.nextEp.s).replace('{e}', d.nextEp.e).replace('{date}', HH.discover.dayMonth(d.nextEp.date, LANG, true))) + '</div>');
     else if (last && last.s && lastAt <= now && now - lastAt < 45 * 864e5) parts.push('<div class="w"><b>' + T.season + ' ' + last.s + '</b>' + esc(T.lastEpisodeText.replace('{date}', HH.discover.dayMonth(last.date, LANG, true))) + '</div>');
     return parts.length ? '<div class="where">' + parts.join('') + '</div>' : '';
+  }
+  /** Dots in the cinemas' colours (Electroputere, Mercur, Cineplexx). */
+  function cineDots(colors) { return colors.map(function (x) { return '<i style="background:' + x + '"></i>'; }).join(''); }
+  /** A film in "Cinema Craiova": where and from when, on its page with the cast. */
+  function cineBox(c) {
+    var f = Cine.film(c.id); if (!f) return '';
+    var s = Cine.srcParts(f);
+    return '<div class="where"><div class="w"><b>' + esc(T.whereCinema) + '</b>' + f.cine.at.map(function (k) { var x = HH.cinema.cinema(k); return '<span><i style="background:' + x.color + '"></i>' + esc(x.name) + '</span>'; }).join('') +
+      (s.soon ? '<span class="cfrom">' + esc(s.text) + '</span>' : '') + '</div></div>';
   }
   /** Picks the suggestion's page details when the focus has stayed on it a moment (one TMDB call, kept for the session). */
   function laterDetails(c, then) {
@@ -1165,7 +1178,7 @@
     function chipsHtml() {
       return '<div class="row dchips" data-entry><div class="row-track">' + genBtn() + D.CHIPS.map(function (k) {
         return '<span class="dchip' + (k === chip ? ' sel' : '') + (k === 'series' ? ' sep' : '') + '" data-f data-top data-onfocus="1"' + (k === chip ? ' data-first' : '') +
-          ' data-id="dc-' + k + '" data-chip="' + k + '">' + (D.provider(k) && k !== 'cin' ? provDot(k) : '') + esc(chipLabel(k)) + '</span>';
+          ' data-id="dc-' + k + '" data-chip="' + k + '">' + (k === 'cine' ? Icon.x('ticket') : D.provider(k) ? provDot(k) : '') + esc(chipLabel(k)) + '</span>';
       }).join('') + '</div></div>';
     }
     function rowName(r) { var g = D.genre(Disc.genre()); return (T['dcRow_' + r.name] || '').replace('{p}', r.p ? provFull(r.p) : '') + (g ? ' · ' + genreName(g) : ''); }
@@ -1173,6 +1186,7 @@
     /** What the big picture says about the title: "Nou pe Netflix", "Apare în cinema pe 19 decembrie", "Îl ai deja pe stick"… */
     function srcLine(c, d) {
       if (stickOf(c)) return '<span class="src stick">' + Icon.x('check') + ' ' + esc(T.dcSrc_stick) + '</span>';
+      if (c.cine) { var cs = Cine.srcParts(c); return '<span class="src' + (cs.soon ? ' soon' : '') + '">' + esc(cs.text) + (cs.tail || cs.colors.length ? ' · ' : '') + cineDots(cs.colors) + (cs.tail ? ' ' + esc(cs.tail) : '') + '</span>'; }
       var s = c.dsrc || {}, p = s.p ? (s.here ? provName(s.p) : provFull(s.p)) : '', date = s.date ? D.dayMonth(s.date, LANG, true) : '', text = '', soon = false, last = d && d.lastEp;
       if (s.t === 'newOn') {
         text = T.dcSrc_newOn.replace('{p}', p);
@@ -1191,6 +1205,7 @@
       return text ? '<span class="src' + (soon ? ' soon' : '') + '">' + (s.p ? provDot(s.p) : '') + esc(text) + '</span>' : '';
     }
     function subText(c) {
+      if (c.cine) return Cine.subText(c);
       var n = c.note;
       if (n === 'newSeries') return T.dcNewSeries;
       if (n === 'newEpisodes') return T.dcNewEpisodes;
@@ -1205,10 +1220,22 @@
       return '<div class="card rec" data-f data-onfocus="1" data-id="' + esc(row + ':' + c.id) + '" data-rec="' + esc(c.id) + '"><div class="art-box">' + ph(c.name, c.id) + recImg(c.poster) +
         (c.prov ? '<span class="prov">' + provDot(c.prov) + esc(provName(c.prov)) + '</span>' : '') +
         (c.date ? '<span class="date">' + esc(D.dayMonth(c.date, LANG)) + '</span>' : '') +
+        (c.cine && !c.cine.soon ? '<span class="cdots' + (st || Recs.inList(pid, c.id) ? ' up' : '') + '">' + cineDots(c.cine.at.map(function (k) { return HH.cinema.cinema(k).color; })) + '</span>' : '') +
         (st ? '<span class="onstick">' + esc(T.onStickBadge) + '</span>' : Recs.inList(pid, c.id) ? inListBadge() : '') +
         '</div><div class="cap">' + esc(c.name) + '</div><div class="cap2">' + esc(subText(c)) + '</div></div>';
     }
+    /** "Cinema Craiova": the next showings, then Program, Trailer and the list (a film not out yet: the list first). */
+    function cineHero(c, d) {
+      var st = stickOf(c), inL = Recs.inList(pid, c.id), next = Cine.nextText(c), soon = !!c.cine.soon, yt = (d && d.trailer) || c.yt;
+      var list = st ? '<span class="btn sec" data-f data-top data-id="dc-open" id="dc-open" data-act="open">' + Icon.x('play') + ' ' + T.openOnStick + '</span>'
+        : '<span class="btn ' + (soon ? 'play' : 'sec') + '" data-f data-top data-id="dc-add" id="dc-add" data-act="' + (inL ? 'remove' : 'add') + '">' + Icon.x(inL ? 'check' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>';
+      return '<div class="hero rec-hero' + (c.backdrop ? '' : ' flat') + '" id="dc-hero">' + heroArt(c) + '<div class="info">' + srcLine(c, d) +
+        '<h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d, true, 2) + '</div>' + (next ? '<div class="cnext">' + esc(next) + '</div>' : soon && blurbOf(c, d) ? '<div class="blurb">' + esc(blurbOf(c, d)) + '</div>' : '') +
+        '<div class="actions">' + (soon ? list : '<span class="btn play" data-f data-top data-id="dc-prog" id="dc-prog" data-act="program">' + Icon.x('ticket') + ' ' + T.cineProgram + '</span>') +
+        trailerBtn('dc-trailer', yt, true) + (soon ? '<span class="btn sec" data-f data-top data-id="dc-more" id="dc-more" data-act="more">' + Icon.x('info') + ' ' + T.more + '</span>' : list) + '</div></div></div>';
+    }
     function heroHtml(c, d) {
+      if (c.cine) return cineHero(c, d);
       var st = stickOf(c), inL = Recs.inList(pid, c.id);
       return '<div class="hero rec-hero' + (c.backdrop ? '' : ' flat') + '" id="dc-hero">' + heroArt(c) + '<div class="info">' + srcLine(c, d) +
         '<h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d, true, 2) + '</div>' +
@@ -1270,17 +1297,17 @@
     function skeleton() {
       var cards = ''; for (var i = 0; i < 7; i++) cards += '<div class="card sk"><div class="art-box"></div><div class="cap">&nbsp;</div></div>';
       var row = '<div class="row-block"><div class="rowname"><span class="sk-line w30"></span></div><div class="row"><div class="row-track">' + cards + '</div></div></div>';
-      return '<div class="hero sk-hero"><div class="info"><div class="sk-line w60"></div><div class="sk-line w40"></div><div class="rec-wait">' + T.dcLoading + '</div></div></div>' + row + row;
+      return '<div class="hero sk-hero"><div class="info"><div class="sk-line w60"></div><div class="sk-line w40"></div><div class="rec-wait">' + (chip === 'cine' ? T.cineLoading : T.dcLoading) + '</div></div></div>' + row + row;
     }
     /** What went wrong when TMDB was asked (none: ''); has: some rows are shown anyway, from the answers kept. */
-    function noteOf(p, has) { p = p || {}; return p.badKey ? T.recsBadKey : p.noKey ? T.dcNoKey : p.keyUnread ? T.dcKeyUnread : p.offline ? (has ? T.dcOfflineOld : T.dcOffline) : ''; }
+    function noteOf(p, has) { p = p || {}; return p.badKey ? T.recsBadKey : p.noKey ? T.dcNoKey : p.keyUnread ? T.dcKeyUnread : p.offline ? (has ? T.dcOfflineOld : T.dcOffline) : Cine.note(p, has); }
     function troubled(st) { return !!(st && (st.failed || noteOf(st.problems, true))); }
     function bodyHtml(st) {
       heroFollow = null; items = {}; rowsOf = []; heroId = null; heroDetails = null; heroStale = false;
       if (!st || st.loading) return skeleton();
       var p = st.problems || {}, nope = Recs.local(pid).nope.items || {};
       st.rows.forEach(function (r) {   // titles turned down on this profile are left out here too
-        var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length) return;
+        var ids = r.ids.filter(function (id) { return !nope[id] && st.items[id]; }); if (!ids.length && !(st.cine && st.at)) return;   // the two tabs of "Cinema Craiova" stay when a cinema has nothing in one
         rowsOf.push({ name: r.name, p: r.p, ids: ids, total: r.total });
         ids.forEach(function (id) { items[id] = st.items[id]; Recs.know(st.items[id]); });
       });
@@ -1289,11 +1316,14 @@
       if (!rowsOf.length) return '<div style="height:40px"></div><div class="rec-msg">' + esc(note || empty) + '</div>';
       var rem = Nav.remembered('discover'), first = rem && /:/.test(rem) ? rem.split(':').slice(1).join(':') : null;
       var r = tabRow(), g = gridOf(r);
+      if (st.cine && (!first || r.ids.indexOf(first) < 0)) first = null;   // the cover is a film of the tab and the cinema shown
+      if (st.cine && r.ids.indexOf(keepHero) < 0) keepHero = null;
       heroId = keepHero && items[keepHero] ? keepHero : first && items[first] ? first : g.list[0] || rowsOf[0].ids[0]; keepHero = null;
-      var body = heroHtml(items[heroId]) + (note ? '<div class="rec-msg" id="dc-note">' + esc(note) + '</div>' : '');
+      var body = (heroId ? heroHtml(items[heroId]) : '') + (note ? '<div class="rec-msg" id="dc-note">' + esc(note) + '</div>' : '');
       body += '<div class="row dtabs" data-entry data-vis="170"><div class="row-track">' + rowsOf.map(function (x) {
         var on = x === r; return '<span class="dchip dtab' + (on ? ' sel' : '') + '" data-f' + (on ? ' data-first' : '') + ' data-id="dt-' + esc(x.name) + '" data-tab="' + esc(x.name) + '">' + esc(rowName(x)) + '</span>';
-      }).join('') + '</div></div>';
+      }).join('') + (st.cine ? cineBar() : '') + '</div></div>';
+      if (st.cine) return body + cineGrid(r) + '<div class="attrib cupd">' + esc(Cine.updatedText(st.at)) + '</div>';
       if (r.name === 'allOn') body += allBar(r);
       for (var i = 0; i < g.n; i += GRID_COLS) {
         body += '<div class="row-block dgrid" ' + (i ? 'data-vis="250" data-snap' : 'data-vis="250"') + '><div class="row"><div class="row-track">' +
@@ -1302,11 +1332,37 @@
       if (g.n < g.list.length || canAsk(r)) body += '<div class="dmore" data-vis="250" data-visb="140"><span class="btn sec" data-f data-act="loadmore" data-id="dc-loadmore" id="dc-loadmore">' + Icon.x('plus') + ' ' + T.loadMore + '</span></div>';
       return body;
     }
+    /** Which cinema: all, or one of the three (at the right of the tabs). */
+    function cineBar() {
+      var cur = Cine.filter();
+      return '<span class="cseg">' + [{ key: 'all', name: T.cineAll }].concat(HH.cinema.CINEMAS).map(function (x) {
+        return '<span class="dchip dseg' + (x.key === cur ? ' sel' : '') + '" data-f data-id="ci-' + x.key + '" data-cinema="' + x.key + '">' + (x.color ? cineDots([x.color]) : '') + esc(x.name) + '</span>';
+      }).join('') + '</span>';
+    }
+    /** "Acum în cinema": 7 a line; "În curând": the same under the dates of each half-month. */
+    function cineGrid(r) {
+      if (!r.ids.length) return '<div class="rec-msg">' + esc(T.cineEmpty) + '</div>';
+      var n = 0;
+      return (r.name === 'cineSoon' ? Cine.soonGroups(r.ids, items) : [{ title: '', ids: r.ids }]).map(function (gr) {
+        var html = '';
+        for (var i = 0; i < gr.ids.length; i += GRID_COLS) html += '<div class="row-block dgrid" data-vis="250"' + (n++ ? ' data-snap' : '') + '>' + (gr.title && !i ? '<div class="rowname">' + esc(gr.title) + '</div>' : '') +
+          '<div class="row"><div class="row-track">' + gr.ids.slice(i, i + GRID_COLS).map(function (id) { return card(items[id], 'g'); }).join('') + '</div></div></div>';
+        return html;
+      }).join('');
+    }
+    function pickCinema(k) {
+      if (k === Cine.filter()) return;
+      Cine.setFilter(k);
+      var st = Disc.cached('cine'); if (!st) return;
+      st.problems = (state && state.problems) || {}; keepHero = null; Nav.forget('discover'); drawBody(st);
+      var el = document.querySelector('#dc-body [data-cinema="' + k + '"]'); if (el) Nav.focus(el, { noScroll: true });
+    }
     /** The list in the tabs: the one chosen before for this category (and genre), else the first. */
     function tabKey() { return chip + '#' + (Disc.genre() || ''); }
     function tabRow() { var name = discTab[tabKey()]; return rowsOf.filter(function (x) { return x.name === name; })[0] || rowsOf[0]; }
     /** What the grid of a list shows: the order seen so far, new titles (a further page) at its end; n: how many. */
     function gridOf(r) {
+      if (chip === 'cine') return { list: r.ids, n: r.ids.length, m: {} };
       var o = Disc.all(), k = tabKey() + '#' + r.name + (r.name === 'allOn' ? '#' + o.type + '#' + o.sort : ''), m = discShown[k] || (discShown[k] = { order: [], n: GRID_STEP, done: false });
       var inRow = {}, had = {}; r.ids.forEach(function (id) { inRow[id] = 1; });   // maps: "Toate" can have a couple of thousand
       var order = m.order.filter(function (id) { if (!inRow[id] || had[id]) return false; had[id] = 1; return true; });
@@ -1370,7 +1426,8 @@
       bindTopbar('discover');
       homeEl.onclick = function (ev) {
         if (ev.target.id === 'dc-gback') { if (discPanel) discPanel(); return; }
-        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-chip], [data-gen], [data-tab], [data-alltype], [data-allsort]'); if (!el) return;
+        var el = ev.target.closest && ev.target.closest('[data-act], [data-rec], [data-chip], [data-gen], [data-tab], [data-alltype], [data-allsort], [data-cinema]'); if (!el) return;
+        if (el.hasAttribute('data-cinema')) { pickCinema(el.getAttribute('data-cinema')); return; }
         if (el.hasAttribute('data-gen')) { pickGenre(el.getAttribute('data-gen')); return; }
         if (el.hasAttribute('data-allsort')) { closeSorts(); pickAll(null, el.getAttribute('data-allsort'), 'da-sort'); return; }
         if (el.hasAttribute('data-alltype')) { pickAll(el.getAttribute('data-alltype'), null, el.getAttribute('data-id')); return; }
@@ -1379,11 +1436,11 @@
         if (el.dataset.act === 'loadmore') { loadMore(el); return; }
         if (el.hasAttribute('data-tab')) { pickTab(el.getAttribute('data-tab')); return; }
         if (el.hasAttribute('data-chip')) { select(el.dataset.chip); return; }
-        if (el.hasAttribute('data-rec')) { Nav.remember('discover'); go('rec', { id: el.dataset.rec, from: 'discover', via: viaOf(el.dataset.rec) }); return; }
+        if (el.hasAttribute('data-rec')) { Nav.remember('discover'); openFilm(el.dataset.rec); return; }
         if (el.dataset.act === 'trailer') { openTrailer(el.getAttribute('data-yt')); return; }
         var c = items[el.closest('#dc-strip') ? el.closest('#dc-strip').getAttribute('data-for') : heroId]; if (!c) return;
         var act = el.dataset.act;
-        if (act === 'more') { Nav.remember('discover'); go('rec', { id: c.id, from: 'discover', via: viaOf(c.id) }); return; }
+        if (act === 'more' || act === 'program') { Nav.remember('discover'); openFilm(c.id); return; }
         if (act === 'open') { var t = stickOf(c); if (t) { if (heroDetails && heroDetails.trailer && !trailerOf[t.key]) trailerOf[t.key] = heroDetails.trailer; Nav.remember('discover'); go('detail', { key: t.key }); } return; }
         if (act === 'remove') { Recs.removeFromList(pid, c.id); toast(T.removedFromList.replace('{name}', c.name)); }
         else if (act === 'add') { Recs.addToList(pid, c, { t: 'disc', name: viaOf(c.id) }); toast(T.addedToList.replace('{name}', c.name)); }
@@ -1393,10 +1450,13 @@
       homeEl.onmouseover = function (ev) { var el = ev.target.closest && ev.target.closest('[data-rec]'); if (el && heroFollow && document.body.classList.contains('pointer')) heroFollow(el.dataset.rec); };
       afterBody();
     }
+    /** A title's page: the showtimes for a film in cinemas now, else what is known about it. */
+    function openFilm(id) { var c = items[id]; go(c && c.cine && !c.cine.soon ? 'cinema' : 'rec', { id: id, from: 'discover', via: viaOf(id) }); }
     /** The "în listă" badge of a title's cards, after it was added or removed. */
     function markCards(id) {
       Array.prototype.forEach.call(screenEl.querySelectorAll('.card[data-rec="' + id + '"] .art-box'), function (box) {
         var b = box.querySelector('.inlist'); if (b) box.removeChild(b);
+        var dots = box.querySelector('.cdots'); if (dots) dots.classList.toggle('up', Recs.inList(pid, id) || !!box.querySelector('.onstick'));
         if (Recs.inList(pid, id) && !box.querySelector('.onstick')) box.insertAdjacentHTML('beforeend', inListBadge());
       });
     }
@@ -1419,18 +1479,23 @@
       var gk = Disc.genre();
       if (shown === null) { shown = Disc.cached(k); drawBody(shown || { loading: true }); }
       if (shown && !shown.stale) return;
-      Disc.load(k).then(function (st) {
+      var latest = 0;
+      /** "Cinema Craiova" comes in parts: each is drawn over the one before (never an older one over a newer). */
+      function fresh(st) {
+        var mine = ++latest;
         if (!onScreen() || chip !== k || Disc.genre() !== gk) return;
         if (shown && rowsOf.length && JSON.stringify([shown.rows, shown.items]) === JSON.stringify([st.rows, st.items])) {   // nothing new: the page stays
           state = st;
+          var upd = st.cine && screenEl.querySelector('.cupd'); if (upd) upd.textContent = Cine.updatedText(st.at);
           var note = noteOf(st.problems, true), hero = document.getElementById('dc-hero');   // but says why it could not be brought up to date
           if (note && hero && !document.getElementById('dc-note')) hero.insertAdjacentHTML('afterend', '<div class="rec-msg" id="dc-note">' + esc(note) + '</div>');
           return;
         }
         var body = document.getElementById('dc-body'), cur = Nav.current(), inBody = !!(body && cur && body.contains(cur));
-        if (!inBody) { drawBody(st); return; }
-        whenQuiet(function () { if (!onScreen() || chip !== k || Disc.genre() !== gk) return; Nav.remember('discover'); drawBody(st); Nav.restore('discover'); });
-      }, function (e) {
+        if (!inBody) { shown = st; drawBody(st); return; }
+        whenQuiet(function () { if (mine !== latest || !onScreen() || chip !== k || Disc.genre() !== gk) return; shown = st; Nav.remember('discover'); drawBody(st); Nav.restore('discover'); });
+      }
+      Disc.load(k, fresh).then(fresh, function (e) {
         if (e && e.code === 'HH_CANCELLED') return;
         Diag.log('warn', 'discover failed: ' + (e && e.message));
         if (onScreen() && chip === k && Disc.genre() === gk && !shown) drawBody({ rows: [], items: {}, problems: { offline: true }, failed: true });
@@ -1537,10 +1602,67 @@
     });
   };
 
+  /* "Cinema Craiova": the showtimes of one film, a day at a time (the day in focus), each cinema with its formats and
+   * hours (the ones gone by are dimmed). Trailer, the list and the page with the cast are at the top. */
+  SCREENS.cinema = function (params) {
+    if (!profile) return back();
+    var pid = profile.profileId, c = Cine.film(params.id), here = stack[stack.length - 1], day = params.day || null, d = null;
+    heroFollow = null;
+    if (!c) return Recs.find(pid, params.id) ? go('rec', params, true) : back();
+    var stick = Recs.stickCheck()(c);
+    function timesHtml(p) {
+      if (!p) return '<div class="ct-none">' + esc(T.cineNoTimes) + '</div>';
+      return p.cinemas.map(function (x) {
+        return '<div class="ct-cin" data-id="ct-' + x.key + '"><div class="ct-name">' + cineDots([x.color]) + esc(x.name) + '</div><div class="ct-lines">' + x.lines.map(function (l) {
+          return '<div class="ct-line"><span class="ct-f">' + esc(l.format) + '</span><span class="ct-t">' + l.times.map(function (t) { return '<b' + (t.past ? ' class="past"' : '') + '>' + t.t + '</b>'; }).join('') + '</span></div>';
+        }).join('') + '</div></div>';
+      }).join('');
+    }
+    /** A programme longer than the screen: its cinemas can take the focus, so the remote reaches the last one. */
+    function reach() {
+      var sc = document.getElementById('ct-scroll'), long = sc && sc.scrollHeight > sc.clientHeight + 4;
+      Array.prototype.forEach.call(screenEl.querySelectorAll('.ct-cin'), function (el) { if (long) el.setAttribute('data-f', ''); else el.removeAttribute('data-f'); });
+    }
+    function draw() {
+      var p = Cine.programme(c, day), inL = Recs.inList(pid, c.id), yt = (d && d.trailer) || c.yt; day = p ? p.day : null;
+      screenEl.innerHTML = '<div class="home cine-page"><div class="scroll" id="ct-scroll"><div class="ct-poster">' + ph(c.name, c.id) + recImg(c.poster) + '</div><div class="ct-main"><h1>' + esc(c.name) + '</h1><div class="metaline">' + recMeta(c, d, true, 2) + '</div>' +
+        '<div class="actions">' + (yt ? '<span class="btn play" data-f data-top data-first data-id="ct-trailer" id="ct-trailer">' + Icon.x('film') + ' ' + T.trailer + '</span>' : '') +
+        (stick ? '<span class="btn sec" data-f data-top data-id="ct-open" id="ct-open">' + Icon.x('play') + ' ' + T.openOnStick + '</span>'
+          : '<span class="btn sec" data-f data-top data-id="ct-list" id="ct-list">' + Icon.x(inL ? 'check' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>') +
+        '<span class="btn sec" data-f data-top data-id="ct-about" id="ct-about">' + Icon.x('info') + ' ' + T.cineAbout + '</span></div>' +
+        '<div class="ct-days" data-entry>' + (p ? p.days.map(function (x) { return '<span class="dchip' + (x.date === day ? ' sel' : '') + '" data-f data-top data-onfocus="1" data-id="cd-' + x.date + '" data-cday="' + x.date + '"' + (x.date === day ? ' data-first' : '') + '>' + esc(x.label) + '</span>'; }).join('') : '') + '</div>' +
+        '<div id="ct-times">' + timesHtml(p) + '</div></div><div class="ct-upd">' + esc(Cine.updatedText(Cine.updatedAt())) + '</div></div>' + topbarHtml('discover') + '</div>';
+      bindTopbar('discover'); reach();
+      var tb = document.getElementById('ct-trailer'); if (tb) tb.onclick = function () { openTrailer(yt); };
+      if (stick) document.getElementById('ct-open').onclick = function () { go('detail', { key: stick.key }); };
+      else document.getElementById('ct-list').onclick = function () {
+        if (Recs.inList(pid, c.id)) { Recs.removeFromList(pid, c.id); toast(T.removedFromList.replace('{name}', c.name)); }
+        else { Recs.addToList(pid, c, params.via ? { t: 'disc', name: params.via } : null); toast(T.addedToList.replace('{name}', c.name)); }
+        settled(); Nav.remember('cinema'); draw(); Nav.restore('cinema');
+      };
+      document.getElementById('ct-about').onclick = function () { go('rec', { id: c.id, from: 'cinema', via: params.via }); };
+      bind('[data-cday]', function (el) { cineDay(el.dataset.cday); });
+    }
+    cineDay = function (x) {
+      if (stack[stack.length - 1] !== here || x === day) return;
+      var p = Cine.programme(c, x), box = document.getElementById('ct-times'); if (!p || !box) return;
+      here.params.day = day = p.day;
+      Array.prototype.forEach.call(screenEl.querySelectorAll('[data-cday]'), function (el) {
+        var on = el.dataset.cday === day; el.classList.toggle('sel', on); if (on) el.setAttribute('data-first', ''); else el.removeAttribute('data-first');
+      });
+      box.innerHTML = timesHtml(p); reach();
+    };
+    Recs.know(c); draw();
+    if (!c.yt) Recs.details(c).then(function (x) {   // only the trailer is missing: TMDB's
+      if (!x || !x.trailer || stack[stack.length - 1] !== here || Player.isOpen()) return;
+      d = x; settled(); Nav.remember('cinema'); draw(); Nav.restore('cinema');
+    }, function () {});
+  };
+
   /* A suggestion's page ("Mai multe"): what TMDB/AniList know about it, and titles like it. */
   SCREENS.rec = function (params) {
     if (!profile) return back();
-    var pid = profile.profileId, c = Recs.find(pid, params.id), here = stack[stack.length - 1];
+    var pid = profile.profileId, c = Cine.join(Recs.find(pid, params.id)) || Cine.film(params.id), here = stack[stack.length - 1];   // a film in cinemas: with its rating and where it plays
     heroFollow = null;
     if (!c) return back();
     var stickTitle = Recs.stickCheck()(c), addFrom = params.via ? { t: 'disc', name: params.via } : params.q ? { t: 'search', name: params.q } : becauseOf(c, params.parent);
@@ -1555,7 +1677,7 @@
         (x.poster && x.backdrop ? '<div class="rec-poster">' + recImg(x.poster) + '</div>' : '') +
         '<div class="detail-head" style="position:relative">' + (stickTitle ? '<span class="tag ok">' + T.onStickTag + '</span>' : '<span class="tag">' + T.notOnStick + '</span>') +
         '<h1>' + esc((d && d.name) || c.name) + '</h1><div class="metaline">' + recMeta(c, d) + '</div>' + whyChips(c) +
-        '<div class="blurb">' + esc(blurbOf(c, d)) + '</div>' + whereBox(d) +
+        '<div class="blurb">' + esc(blurbOf(c, d)) + '</div>' + cineBox(c) + whereBox(d) +
         (lines.length ? '<div class="crew">' + lines.join('<br>') + '</div>' : !d ? '<div class="crew muted">' + (failed ? T.detailsFailed : T.loadingDetails) + '</div>' : '') +
         (stickTitle ? '<div class="actions"><span class="btn play" data-f data-top data-first data-id="rc-open" id="rc-open">' + Icon.x('play') + ' ' + T.openOnStick + '</span>' + trailerBtn('rc-trailer', d && d.trailer) + '</div></div>'
           : '<div class="actions"><span class="btn play" data-f data-top data-first data-id="rc-list" id="rc-list">' + Icon.x(inL ? 'close' : 'plus') + ' ' + (inL ? T.removeFromList : T.addToList) + '</span>' + trailerBtn('rc-trailer', d && d.trailer) +

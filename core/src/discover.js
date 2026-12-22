@@ -26,7 +26,8 @@
   /** Romania's services first: a title found on one of them and also abroad is shown with the one from here. */
   var HERE_FIRST = PROVIDERS.filter(function (p) { return !p.region; }).concat(PROVIDERS.filter(function (p) { return !!p.region; }));
   var CINEMA = { key: 'cin', color: '#f5b544' };
-  var CHIPS = ['new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'cin', 'soon', 'top', 'gems'];
+  /** 'cine' ("Cinema Craiova", cinema.js) stands first since 2026-12-22, in place of TMDB's own "În cinema" list ('cin'). */
+  var CHIPS = ['cine', 'new', 'nf', 'pv', 'dp', 'at', 'hb', 'sk', 'cr', 'hu', 'series', 'pop', 'soon', 'top', 'gems'];
   /** The genres a page can keep to (the "Gen" button): TMDB's ids for films and for series (null: films only), and the
    *  genre keys of a suggestion that count (recs.js folds a series' genres into the film ones). */
   var GENRES = [

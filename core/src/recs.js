@@ -307,7 +307,7 @@
   }
   /** The record kept on the stick: suggestions without what is not shown (descriptions cut short). */
   function slim(c) {
-    var r = {}; ['id', 'src', 'type', 'tmdbId', 'anilistId', 'malId', 'name', 'original', 'year', 'poster', 'backdrop', 'vote', 'votes', 'genres', 'kind', 'episodes', 'format', 'pct', 'score', 'because', 'seed', 'shared', 'names']
+    var r = {}; ['id', 'src', 'type', 'tmdbId', 'anilistId', 'malId', 'name', 'original', 'year', 'poster', 'backdrop', 'vote', 'votes', 'genres', 'kind', 'episodes', 'format', 'pct', 'score', 'because', 'seed', 'shared', 'names', 'yt', 'runtime']
       .forEach(function (k) { if (c[k] !== undefined && c[k] !== null) r[k] = c[k]; });
     if (c.overview) r.overview = String(c.overview).slice(0, 420);
     return r;
@@ -409,8 +409,9 @@
     // TMDB is asked in English (titles keep their English names); the text comes from its translations in the TV's
     // language, English when there is none. Genre names come in English too, so the app names them itself.
     var tr = lang && lang !== 'en' ? translationOf(d, lang) : null;
-    if (tr && tr.overview) c.overview = tr.overview;
+    if (tr && tr.overview) { c.overview = tr.overview; c.translated = true; }
     c.genreNames = !lang || lang === 'en' ? (d.genres || []).map(function (x) { return x.name; }).filter(Boolean) : [];
+    if (typeof d.imdb_id === 'string' && /^tt\d{7,10}$/.test(d.imdb_id)) c.imdbId = d.imdb_id;
     c.runtime = typeof d.runtime === 'number' ? d.runtime : (d.episode_run_time && d.episode_run_time[0]) || null;
     c.directors = crew.filter(function (x) { return x.job === 'Director'; }).map(function (x) { return x.name; }).slice(0, 2);
     c.creators = (d.created_by || []).map(function (x) { return x.name; }).slice(0, 2);
@@ -441,7 +442,7 @@
   var api = { norm: norm, genreKeys: genreKeys, genreLabel: genreLabel, history: history, mergeSeen: mergeSeen, interest: interest, seeds: seeds,
     needsTmdbLookup: needsTmdbLookup, basis: basis, stale: stale, fromTmdb: fromTmdb, fromAnilist: fromAnilist, pickTmdb: pickTmdb, excluder: excluder,
     onStick: onStick, stickIndex: stickIndex, rank: rank, rows: rows, slim: slim, mergeItems: mergeItems, listAdd: listAdd, listRemove: listRemove, listRefresh: listRefresh, listItems: listItems,
-    arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails, pickTrailer: pickTrailer, anilistTrailer: anilistTrailer, ytKey: ytKey,
+    arrived: arrived, nopeAdd: nopeAdd, tmdbPathOk: tmdbPathOk, stripHtml: stripHtml, tmdbDetails: tmdbDetails, anilistDetails: anilistDetails, pickTrailer: pickTrailer, anilistTrailer: anilistTrailer, ytKey: ytKey,
     ANILIST_RECS: ANILIST_RECS, ANILIST_DETAILS: ANILIST_DETAILS, ANILIST_TRAILER: ANILIST_TRAILER, STALE_MS: STALE_MS, MAX_SEEDS: MAX_SEEDS };
   if (isNode) module.exports = api; else { g.HH = g.HH || {}; g.HH.recs = api; }
 })(this);
