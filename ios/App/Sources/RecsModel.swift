@@ -329,7 +329,7 @@ final class RecsModel: ObservableObject {
         allType = o["allType"] as? String ?? "all"; allSort = o["allSort"] as? String ?? "pop"
     }
     /// keep: the page on screen stays while the new one is asked for ("Toate": another order or type).
-    func openDiscover(_ model: AppModel, chip k: String? = nil, force: Bool = false, keep: Bool = false) async {
+    func openDiscover(_ model: AppModel, chip k: String? = nil, force: Bool = false, keep: Bool = false, again: Bool = false) async {
         if let k { chip = k }
         let pid = Self.pid(model), want = chip
         discGen += 1; let gen = discGen
@@ -347,7 +347,14 @@ final class RecsModel: ObservableObject {
                 parts += 1; p = RecPage(try await js.call("discLoad", [pid, want, true]))
             }
         }
-        catch { if !Self.cancelled(error), current(), disc == nil { var p = RecPage(["items": [String: Any](), "rows": [Any]()] as [String: Any])!; p.empty = Redact.redact(error.localizedDescription); disc = p } }
+        catch {
+            if Self.cancelled(error), current(), disc == nil, !again {   // called off by the profile just chosen (sync), not by the user: once more
+                try? await Task.sleep(for: .milliseconds(300))
+                if current() { await openDiscover(model, force: true, again: true) }
+                return
+            }
+            if !Self.cancelled(error), current(), disc == nil { var p = RecPage(["items": [String: Any](), "rows": [Any]()] as [String: Any])!; p.empty = Redact.redact(error.localizedDescription); disc = p }
+        }
     }
     func setGenre(_ k: String?, _ model: AppModel) async {
         _ = try? await js.call("setGenre", [orNull(k)])

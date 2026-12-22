@@ -251,7 +251,7 @@ struct RecCover: View {
                     }
                     .buttonStyle(SecondaryButtonStyle()).accessibilityLabel(recs.t("trailer"))
                 }
-                .padding(.top, 4)
+                .lineLimit(1).minimumScaleFactor(0.7).padding(.top, 4)
                 }
             }
             .padding(.horizontal, 18).padding(.bottom, 14)
@@ -514,7 +514,7 @@ struct DiscoverView: View {
                     if let p = recs.disc {
                         if let n = p.note { Text(n).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 18) }
                         let row = p.row(rowKey)
-                        if let row, let first = row.ids.first, let c = p.items[first] {
+                        if let row, let c = cover(row, p) {
                             RecCover(c: c, via: row.title)
                                 .clipShape(RoundedRectangle(cornerRadius: regular ? 18 : 0, style: .continuous))
                                 .padding(.horizontal, regular ? 18 : 0)
@@ -562,6 +562,11 @@ struct DiscoverView: View {
         .navigationDestination(isPresented: Binding(get: { demoFilm != nil }, set: { if !$0 { demoFilm = nil } })) { if let c = demoFilm { CinemaFilmView(c: c) } }
     }
 
+    /// The first title; among the films to come, the first with a wide picture (an event's poster makes a poor cover).
+    func cover(_ row: RecRow, _ p: RecPage) -> Sugg? {
+        let wide = row.key == "cineSoon" ? row.ids.first { p.items[$0]?.backdrop != nil } : nil
+        return (wide ?? row.ids.first).flatMap { p.items[$0] }
+    }
     func hint(_ s: String) -> some View {
         Text(s).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 30).padding(.top, 40)
     }
