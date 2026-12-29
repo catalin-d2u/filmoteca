@@ -234,7 +234,7 @@ final class AppModel: ObservableObject {
     private var autoFailedAt = Date.distantPast
     func autoScanDue(now: Date = Date()) -> Bool {
         guard !AppModel.isDemo, !scanning, !away, store != nil, now.timeIntervalSince(autoFailedAt) > Self.autoRetryAfter else { return false }
-        return now.timeIntervalSince(scannedAt ?? .distantPast) > Self.autoScanAfter
+        return now.timeIntervalSince(scannedAt ?? .distantPast) > (defaults.bool(forKey: "hh.scanSoon") ? Self.autoRetryAfter : Self.autoScanAfter)
     }
     /// The quiet scan: how many new files it found, nil when it did not run or failed.
     func autoScan() async -> Int? {
@@ -329,7 +329,7 @@ final class AppModel: ObservableObject {
         let old = library.byItem.values.map { $0.file }
         let kept = old.filter { f in result.failedDirs.contains { f.path.hasPrefix($0 + "/") } }
         let oldByPath = Dictionary(old.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-        var unreadable = [String]()
+        var unreadable = [String](), silent = 0
         var known = [String: String]()   // path|size -> itemId from shared index + local cache
         if let idx = try? await s.get("index", "library"), let files = idx["files"] as? [Record] {
             for f in files { if let p = f["path"] as? String, let id = f["itemId"] as? String { known["\(p)|\(ProgressRules.int64(f["size"]))"] = id } }
@@ -345,8 +345,10 @@ final class AppModel: ObservableObject {
                 let read = { try await MediaIdentity.fingerprint(size: v.size) { st, en in try await a.readRange(v.path, start: st, end: en) } }
                 do {
                     do { id = try await read() } catch { try? await Task.sleep(for: .milliseconds(500)); id = try await read() }   // a busy router: once more
+                    silent = 0
                 } catch {
                     unreadable.append(v.path)
+                    if !SMBShareAdapter.isAnswer(error) { silent += 1; if silent >= 4 { throw error } }   // the router is gone
                     if let f = oldByPath[v.path], !seen.contains(f.itemId) { seen.insert(f.itemId); files.append(f) }
                     continue
                 }
@@ -364,9 +366,12 @@ final class AppModel: ObservableObject {
         defaults.set(known, forKey: "hh.ids")
         defaults.set(try? JSONEncoder().encode(files), forKey: "hh.library")
         let missedPaths = result.failedDirs + unreadable, missed = missedPaths.count
-        // something did not answer: the quiet scan looks again in 30 minutes instead of 6 hours
-        defaults.set(missed == 0 ? Date() : Date().addingTimeInterval(Self.autoRetryAfter - Self.autoScanAfter), forKey: "hh.scannedAt")
-        defaults.set(Array(missedPaths.prefix(20)), forKey: "hh.scanMissed")
+        // something new did not answer: the quiet scan looks again in 30 minutes instead of 6 hours (a folder that never
+        // answers does not bring a scan every half hour)
+        let shown = Array(missedPaths.prefix(20))
+        defaults.set(missed > 0 && shown != defaults.stringArray(forKey: "hh.scanMissed") ?? [], forKey: "hh.scanSoon")
+        defaults.set(Date(), forKey: "hh.scannedAt")
+        defaults.set(shown, forKey: "hh.scanMissed")
         library = Library(files: files, corrections: await loadCorrections())
         _ = try? await s.put("index", "library", ["files": files.map { ["itemId": $0.itemId, "path": $0.path, "size": $0.size, "mtime": $0.mtime ?? NSNull()] as Record }, "scannedBy": deviceLabel])
         report(missed == 0 ? L("✓ \(files.count) fișiere", "✓ \(files.count) files") : L("✓ \(files.count) fișiere (\(missed) nu au răspuns, rămân cele de dinainte)", "✓ \(files.count) files (\(missed) did not answer, the earlier ones are kept)"))

@@ -82,7 +82,11 @@ public enum Naming {
             return EpisodeNumber(title: t, n: Int(raw) ?? 0, raw: raw, how: h, rest: rest(m))
         }
         // " - 05" at the end of the name wins over a number inside the title ("Mob Psycho 100 - 05", "Overlord 2 - 05")
-        if let m = matchRange(#"^(.*?[^\s._-])[\s._]+-[\s._]+(?:(?:ep|episode|e|#)\s*\.?\s*)?([0-9]{1,4})(?:v[0-9])?(?:[\s._]+(?:end|final))?(?=[\s._]*$|\s*[\[(]|[\s._]+-[\s._])"#, s) { return named(m, 2, "dash") }
+        if let m = matchRange(#"^(.*?[^\s._-])[\s._]+-[\s._]+(?:(?:ep|episode|e|#)\s*\.?\s*)?([0-9]{1,4})(?:v[0-9])?(?:[\s._]+(?:end|final))?(?=[\s._]*$|\s*[\[(]|[\s._]+-[\s._])"#, s) {
+            let before = match(#"(?:^|[\s._])([0-9]{1,4})$"#, g(m, 1) ?? "")?[1]   // "Naruto 12 - 13" is a file with two episodes, not "Naruto 12"
+            let b = before.flatMap { Int($0) } ?? -1, range = before != nil && Int(g(m, 2) ?? "") == b + 1 && (before!.hasPrefix("0") || b >= 10)
+            if !range { return named(m, 2, "dash") }
+        }
         if let m = matchRange(#"^[\s._]*(?:(?:ep|episode|episodul|e|#)[\s._]*([0-9]{1,4})(?=v[0-9]|$|[\s._\-\[(])|([0-9]{1,4})(?:v[0-9])?(?=[\s._]*$|[\s._]+-|\.\s|\s*[\[(])|(0[0-9]{1,3})(?:v[0-9])?(?=[\s._]))"#, s) {
             let marked = g(m, 1), raw = marked ?? g(m, 2) ?? g(m, 3) ?? "0", folder = showFromDirs(dirs)
             if !folder.isEmpty && (marked != nil || showKey(folder) != raw) { return EpisodeNumber(title: folder, n: Int(raw) ?? 0, raw: raw, how: "lead", rest: rest(m)) }   // "86/86.mkv" is not episode 86
@@ -108,7 +112,7 @@ public enum Naming {
     /// Files outside Anime/, Seriale/ and Filme/ whose names have only an episode number ("Frieren - 01.mkv", "01.mkv"):
     /// films one by one, a series together with their neighbours (see findSeries in naming.js).
     public static func findSeries(_ paths: [String]) -> [String: String] {
-        struct Found { var nums = Set<Int>(), lowest = Int.max, padded = 0, two = false, sure = false, lead = false, dirs = [String](), paths = [String]() }
+        struct Found { var nums = Set<Int>(), lowest = Int.max, padded = 0, two = false, sure = false, lead = false, titled = 0, dirs = [String](), paths = [String]() }
         var sets = [String: Found](), out = [String: String]()
         for path in paths {
             let norm = path.replacingOccurrences(of: "\\", with: "/")
@@ -123,12 +127,16 @@ public enum Naming {
             if e.raw.count == 2 && e.raw.hasPrefix("0") { f.two = true }   // "01", not "007"
             if e.how == "mark" || e.how == "dash" && e.raw.count > 1 { f.sure = true }
             if e.how == "lead" { f.lead = true }
+            if match(#"[a-z\u0370-\u1fff\u2070-\uffff]"#, e.rest) != nil { f.titled += 1 }
             sets[k] = f
         }
         for f in sets.values {
             let release = f.dirs.contains { match(#"^\s*\[[^\]]+\]\s*[^\s\[]"#, $0) != nil }
-            let enough = release || seasonFromDirs(f.dirs) != nil ? 2 : f.lead && f.lowest <= 3 ? 3 : 10   // "Toy Story 2" and "Toy Story 3" stay films
-            if f.sure || f.two || f.nums.count >= enough || f.padded > 1 { for p in f.paths { out[p] = release ? "anime" : "show" } }
+            let count = f.nums.count, ok: Bool
+            if release || seasonFromDirs(f.dirs) != nil { ok = count > 1 || f.two || f.sure }
+            else if f.titled * 2 > f.paths.count { ok = count >= 6 && (f.sure || f.two || f.lead) }   // "01 - Iron Man", "02 - Hulk": rather films
+            else { ok = count > 1 && (f.sure || f.two || f.padded > 1) || count > 2 && f.lead && f.lowest <= 3 || count >= 10 }   // "Toy Story 2" and "Toy Story 3" stay films
+            if ok { for p in f.paths { out[p] = release ? "anime" : "show" } }
         }
         return out
     }
@@ -205,7 +213,7 @@ public enum Naming {
         let s = title.lowercased().folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: "&", with: "and")
         let k = replace("[^a-z0-9]+", s, " ").trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
         // a title in another script leaves nothing (or only its number) here: without this all such titles were one title
-        if match("[a-z]", k) != nil || !s.utf16.contains(where: { $0 >= 0x370 }) { return k }
+        if match("[a-z]", k) != nil || !s.utf16.contains(where: { $0 >= 0x370 && !(0x2000...0x206f).contains($0) }) { return k }
         return "u" + title.lowercased().precomposedStringWithCanonicalMapping.utf16.prefix(60).map { "-" + String($0, radix: 16) }.joined()
     }
 }

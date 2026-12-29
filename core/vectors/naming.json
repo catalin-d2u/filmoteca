@@ -314,10 +314,20 @@
    }
   },
   {
-   "path": "Frieren/Frieren - 01.mkv",
+   "path": "Anime/Naruto/Naruto 12 - 13 [720p].mkv",
    "expect": {
-    "kind": "movie",
-    "title": "Frieren - 01"
+    "kind": "anime",
+    "title": "Naruto",
+    "absolute": 12
+   }
+  },
+  {
+   "path": "[G] Show 05 - 06.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Show",
+    "absolute": 5,
+    "group": "G"
    }
   }
  ],
@@ -353,7 +363,17 @@
     "Apollo 13.mkv": "movie:apollo-13 0",
     "[YTS] Toy Story 2/Toy Story 2.mkv": "movie:toy-story-2 0",
     "[YTS] Dune (2021)/Dune.2021.1080p.mkv": "movie:dune:2021 0",
-    "Filme/Shrek/Shrek 01.mkv": "movie:shrek-01 0"
+    "Filme/Shrek/Shrek 01.mkv": "movie:shrek-01 0",
+    "Harry Potter/1. Philosophers Stone.mkv": "movie:1-philosophers-stone 0",
+    "Harry Potter/2. Chamber.mkv": "movie:2-chamber 0",
+    "Harry Potter/3. Azkaban.mkv": "movie:3-azkaban 0",
+    "Marvel/01 - Iron Man.mkv": "movie:01-iron-man 0",
+    "Marvel/02 - Hulk.mkv": "movie:02-hulk 0",
+    "Star Wars/Star Wars Episode 4 - A New Hope.mkv": "movie:star-wars-episode-4-a-new-hope 0",
+    "Star Wars/Star Wars Episode 5 - Empire.mkv": "movie:star-wars-episode-5-empire 0",
+    "Shrek 02.mkv": "movie:shrek-02 0",
+    "Fast and Furious - 10.mkv": "movie:fast-and-furious-10 0",
+    "9–1–1.mkv": "movie:9-1-1 0"
    }
   },
   {
@@ -361,6 +381,17 @@
    "keys": {
     "Lost/Season 2/01 - Pilot.mkv": "show:lost 200001",
     "Lost/Season 2/2 - Second.mkv": "show:lost 200002"
+   }
+  },
+  {
+   "name": "Many episodes with titles",
+   "keys": {
+    "Bleach/01 - Title b.mkv": "show:bleach 1",
+    "Bleach/02 - Title c.mkv": "show:bleach 2",
+    "Bleach/03 - Title d.mkv": "show:bleach 3",
+    "Bleach/04 - Title e.mkv": "show:bleach 4",
+    "Bleach/05 - Title f.mkv": "show:bleach 5",
+    "Bleach/06 - Title g.mkv": "show:bleach 6"
    }
   },
   {

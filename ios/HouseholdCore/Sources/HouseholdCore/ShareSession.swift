@@ -19,9 +19,17 @@ public final class ShareSession<Client>: @unchecked Sendable {
         login = Login(id: 0, client: first); self.make = make; self.open = open; self.isAnswer = isAnswer
     }
     /// The next call logs in again (after the app was in the background).
-    public func reset() { lock.withLock { renew() } }
-    private func renew() { login = Login(id: login.id + 1, client: make() ?? login.client) }
-    private func drop(_ id: Int) { lock.withLock { if login.id == id { renew() } } }
+    public func reset() { free(lock.withLock { renew() }) }
+    private func drop(_ id: Int) { free(lock.withLock { login.id == id ? renew() : nil }) }
+    private final class Box: @unchecked Sendable { var client: Client?; init(_ c: Client) { client = c } }
+    private func renew() -> Box {
+        let old = Box(login.client)
+        login = Login(id: login.id + 1, client: make() ?? login.client)
+        return old
+    }
+    /// The old client says goodbye to the router when it goes, which can take its whole timeout: never on the main
+    /// thread or while others wait for the lock.
+    private func free(_ old: Box?) { if let old { DispatchQueue.global(qos: .utility).async { old.client = nil } } }
     private func isCurrent(_ id: Int) -> Bool { lock.withLock { login.id == id } }
 
     /// The current login; the first caller opens it and the others wait for it.

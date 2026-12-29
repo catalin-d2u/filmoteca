@@ -41,9 +41,10 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
         session = ShareSession(m, make: make, open: { try await $0.connectShare(name: share) }, isAnswer: Self.isAnswer)
     }
     /// What the router says about a file or folder (missing, already there, refused, in use): the connection is fine.
+    /// Not EPERM: that is how a connection closed by the router arrives (libsmb2 gives -1); a refusal is EACCES.
     static func isAnswer(_ e: Error) -> Bool {
         guard let e = e as? POSIXError else { return false }
-        return [.ENOENT, .EEXIST, .ENOTDIR, .EISDIR, .EACCES, .EPERM, .ENOTEMPTY, .ETXTBSY, .EROFS, .ENOSPC, .ENAMETOOLONG].contains(e.code)
+        return [.ENOENT, .EEXIST, .ENOTDIR, .EISDIR, .EACCES, .ENOTEMPTY, .ETXTBSY, .EROFS, .ENOSPC, .ENAMETOOLONG].contains(e.code)
     }
     /// Seconds an answer of the router may take (AMSMB2 waits 60 by default: away from home that was minutes of waiting).
     static let timeout: TimeInterval = 12
@@ -62,7 +63,7 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
         catch let e as POSIXError where e.code == .ENOENT { return [] }
     }
     func walk(_ dir: String, maxDepth: Int) async throws -> WalkResult {
-        var out = WalkResult(), queue = [(dir, 0)], failed = [(String, Int)](), again = false
+        var out = WalkResult(), queue = [(dir, 0)], failed = [(String, Int)](), again = false, silent = 0
         while true {
             if queue.isEmpty {   // the folders that did not answer are asked once more at the end
                 if again || failed.isEmpty { break }
@@ -72,6 +73,7 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
             let (d, depth) = queue.removeFirst()
             do {
               let items = try await session.run { try await $0.contentsOfDirectory(atPath: full(d)) }
+              silent = 0
               for it in items {
                 guard let name = it[.nameKey] as? String, !name.hasPrefix("."), name != "HouseholdPlayer", name != "System Volume Information", name != "$RECYCLE.BIN" else { continue }
                 let p = d.isEmpty ? name : d + "/" + name
@@ -87,6 +89,7 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
             } catch {
                 // the top folder must answer; a subfolder that doesn't (damaged, no permission) is skipped and reported
                 if d == dir { throw error }
+                if !Self.isAnswer(error) { silent += 1; if silent >= 4 { throw error } }   // several in a row: the router is gone, the old library stays
                 failed.append((d, depth))
             }
         }

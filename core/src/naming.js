@@ -32,7 +32,10 @@
     s = s.replace(JUNK, '');
     // " - 05" at the end of the name wins over a number inside the title ("Mob Psycho 100 - 05", "Overlord 2 - 05")
     var m = /^(.*?[^\s._-])[\s._]+-[\s._]+(?:(?:ep|episode|e|#)\s*\.?\s*)?(\d{1,4})(?:v\d)?(?:[\s._]+(?:end|final))?(?=[\s._]*$|\s*[\[(]|[\s._]+-[\s._])/i.exec(s);
-    if (m) return named(m, 'dash');
+    if (m) {
+      var before = /(?:^|[\s._])(\d{1,4})$/.exec(m[1]);   // "Naruto 12 - 13" is a file with two episodes, not "Naruto 12"
+      if (!before || +m[2] !== +before[1] + 1 || !(before[1].charAt(0) === '0' || +before[1] >= 10)) return named(m, 'dash');
+    }
     m = /^[\s._]*(?:(?:ep|episode|episodul|e|#)[\s._]*(\d{1,4})(?=v\d|$|[\s._\-\[(])|(\d{1,4})(?:v\d)?(?=[\s._]*$|[\s._]+-|\.\s|\s*[\[(])|(0\d{1,3})(?:v\d)?(?=[\s._]))/i.exec(s);
     if (m) {
       var raw = m[1] || m[2] || m[3], folder = showFromDirs(dirs);
@@ -68,18 +71,22 @@
       var dirs = norm.split('/').slice(0, -1), u = untag(stripExt(norm.split('/').pop()));
       var e = u.group ? null : episodeNumber(u.clean, dirs);
       if (!e || !e.title || !isEpisode(e)) return;
-      var k = dirs.join('/') + '|' + showKey(e.title), set = sets[k] || (sets[k] = { nums: {}, count: 0, min: Infinity, padded: 0, two: false, sure: false, dirs: dirs, paths: [] });
+      var k = dirs.join('/') + '|' + showKey(e.title), set = sets[k] || (sets[k] = { nums: {}, count: 0, min: Infinity, padded: 0, two: false, sure: false, titled: 0, dirs: dirs, paths: [] });
       if (!set.nums['n' + e.n]) { set.nums['n' + e.n] = 1; set.count++; if (e.raw.charAt(0) === '0') set.padded++; }
       set.min = Math.min(set.min, e.n);
       if (/^0\d$/.test(e.raw)) set.two = true;                                       // "01", not "007"
       if (e.how === 'mark' || e.how === 'dash' && e.raw.length > 1) set.sure = true;
       if (e.how === 'lead') set.lead = true;
+      if (/[a-z\u0370-\u1fff\u2070-\uffff]/i.test(e.rest)) set.titled++;
       set.paths.push(path);
     });
     Object.keys(sets).forEach(function (k) {
       var s = sets[k], release = s.dirs.some(function (d) { return /^\s*\[[^\]]+\]\s*[^\s\[]/.test(d); });
-      var many = s.count >= (release || seasonFromDirs(s.dirs) !== null ? 2 : s.lead && s.min <= 3 ? 3 : 10);   // "Toy Story 2" and "Toy Story 3" stay films
-      if (s.sure || s.two || many || s.padded > 1) s.paths.forEach(function (p) { out[p] = release ? 'anime' : 'show'; });
+      var ok;
+      if (release || seasonFromDirs(s.dirs) !== null) ok = s.count > 1 || s.two || s.sure;
+      else if (s.titled * 2 > s.paths.length) ok = s.count >= 6 && (s.sure || s.two || s.lead);   // "01 - Iron Man", "02 - Hulk": rather films
+      else ok = s.count > 1 && (s.sure || s.two || s.padded > 1) || s.count > 2 && s.lead && s.min <= 3 || s.count >= 10;   // "Toy Story 2" and "Toy Story 3" stay films
+      if (ok) s.paths.forEach(function (p) { out[p] = release ? 'anime' : 'show'; });
     });
     return out;
   }
@@ -161,7 +168,7 @@
     if (s.normalize) s = s.normalize('NFD').replace(/[̀-ͯ]/g, '');
     var k = s.replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim().replace(/ /g, '-');
     // a title in another script leaves nothing (or only its number) here: without this all such titles were one title
-    if (/[a-z]/.test(k) || !/[\u0370-\uffff]/.test(s)) return k;
+    if (/[a-z]/.test(k) || !/[\u0370-\u1fff\u2070-\uffff]/.test(s)) return k;
     var raw = String(title).toLowerCase(), u = 'u'; if (raw.normalize) raw = raw.normalize('NFC');
     for (var i = 0; i < raw.length && i < 60; i++) u += '-' + raw.charCodeAt(i).toString(16);
     return u;
