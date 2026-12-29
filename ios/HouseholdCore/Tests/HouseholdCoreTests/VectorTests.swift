@@ -89,6 +89,16 @@ final class VectorTests: XCTestCase {
         XCTAssertEqual(b.items.count, 2); XCTAssertEqual(b.items[0].size, 734003200); XCTAssertEqual(b.items[0].durationMs, 1421500)
         XCTAssertEqual(b.items[0].title, "Episodul 1 – Început")
     }
+    func testLibraryGroupingVectors() throws {
+        for g in try load("naming.json")["libraries"] as! [[String: Any]] {
+            let keys = g["keys"] as! [String: String]
+            let lib = Library(files: keys.keys.sorted().map { MediaFile(itemId: $0, path: $0, size: 1) })
+            for (path, want) in keys {
+                let e = try XCTUnwrap(lib.byItem[path])
+                XCTAssertEqual("\(e.titleKey) \(e.sortKey)", want, "\(g["name"] ?? ""): \(path)")
+            }
+        }
+    }
     func testLibraryNextEpisodeAndIdentityTwins() {
         let lib = Library(files: [MediaFile(itemId: "f1_a", path: "TV Shows/Lost/Season 1/Episode 01.mkv", size: 1),
                                   MediaFile(itemId: "f1_b", path: "TV Shows/Lost/Season 1/Episode 02.mkv", size: 1),

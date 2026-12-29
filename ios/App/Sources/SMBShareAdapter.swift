@@ -22,12 +22,7 @@ protocol AppShare: ShareAdapter {
 /// ShareAdapter over AMSMB2 (libsmb2: SMB2/3). Paths are relative to `root` inside the share.
 final class SMBShareAdapter: AppShare, @unchecked Sendable {
     let host: String, shareName: String, root: String
-    private var _manager: SMB2Manager
-    private var connected = false
-    private let lock = NSLock()
-    private let cred: URLCredential, domain: String
-    private let url: URL
-    private var manager: SMB2Manager { lock.withLock { _manager } }
+    private let session: ShareSession<SMB2Manager>
 
     /// Throws for an address that is not a plain host name or IP address (a typo in the settings used to stop the app).
     init(host: String, share: String, root: String, user: String, password: String, domain: String) throws {
@@ -36,11 +31,19 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
             throw CoreError.invalid(L("Adresa routerului nu e bună: scrie doar adresa, de exemplu 192.168.0.1", "The router address is not valid: type only the address, for example 192.168.0.1"))
         }
         self.host = h; self.shareName = share; self.root = root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        cred = URLCredential(user: user.isEmpty ? "guest" : user, password: password, persistence: .forSession)
-        self.domain = domain; url = u
-        guard let m = SMB2Manager(url: u, domain: domain, credential: cred) else { throw CoreError.invalid(L("Adresa routerului nu e bună", "The router address is not valid")) }
-        m.timeout = Self.timeout
-        _manager = m
+        let cred = URLCredential(user: user.isEmpty ? "guest" : user, password: password, persistence: .forSession)
+        let make = { () -> SMB2Manager? in
+            let m = SMB2Manager(url: u, domain: domain, credential: cred)
+            m?.timeout = Self.timeout
+            return m
+        }
+        guard let m = make() else { throw CoreError.invalid(L("Adresa routerului nu e bună", "The router address is not valid")) }
+        session = ShareSession(m, make: make, open: { try await $0.connectShare(name: share) }, isAnswer: Self.isAnswer)
+    }
+    /// What the router says about a file or folder (missing, already there, refused, in use): the connection is fine.
+    static func isAnswer(_ e: Error) -> Bool {
+        guard let e = e as? POSIXError else { return false }
+        return [.ENOENT, .EEXIST, .ENOTDIR, .EISDIR, .EACCES, .EPERM, .ENOTEMPTY, .ETXTBSY, .EROFS, .ENOSPC, .ENAMETOOLONG].contains(e.code)
     }
     /// Seconds an answer of the router may take (AMSMB2 waits 60 by default: away from home that was minutes of waiting).
     static let timeout: TimeInterval = 12
@@ -49,40 +52,26 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
         h.range(of: #"^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]{2,45}\])(:[0-9]{1,5})?$"#, options: .regularExpression) != nil
     }
     /// After the app returns from the background the router has usually dropped the session: start a fresh one.
-    func reset() {
-        lock.withLock {
-            connected = false
-            if let m = SMB2Manager(url: url, domain: domain, credential: cred) { m.timeout = Self.timeout; _manager = m }
-        }
-    }
+    func reset() { session.reset() }
     private func full(_ p: String) -> String {
         let q = p.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return root.isEmpty ? q : (q.isEmpty ? root : root + "/" + q)
     }
-    private func ensure() async throws {
-        if lock.withLock({ connected }) { return }
-        try await manager.connectShare(name: shareName)
-        lock.withLock { connected = true }
-    }
-    private func run<T>(_ op: () async throws -> T) async throws -> T {
-        try await ensure()
-        do { return try await op() } catch {
-            // reconnect once on a dropped session (router reboot, Wi-Fi change)
-            reset()
-            try await ensure()
-            return try await op()
-        }
-    }
     func list(_ dir: String) async throws -> [String] {
-        do { return try await run { try await manager.contentsOfDirectory(atPath: full(dir)) }.compactMap { ($0[.isDirectoryKey] as? Bool) == true ? nil : $0[.nameKey] as? String } }
+        do { return try await session.run { try await $0.contentsOfDirectory(atPath: full(dir)) }.compactMap { ($0[.isDirectoryKey] as? Bool) == true ? nil : $0[.nameKey] as? String } }
         catch let e as POSIXError where e.code == .ENOENT { return [] }
     }
     func walk(_ dir: String, maxDepth: Int) async throws -> WalkResult {
-        var out = WalkResult(), queue = [(dir, 0)]
-        while !queue.isEmpty {
+        var out = WalkResult(), queue = [(dir, 0)], failed = [(String, Int)](), again = false
+        while true {
+            if queue.isEmpty {   // the folders that did not answer are asked once more at the end
+                if again || failed.isEmpty { break }
+                again = true; queue = failed; failed = []
+                try? await Task.sleep(for: .seconds(1))
+            }
             let (d, depth) = queue.removeFirst()
             do {
-              let items = try await run { try await manager.contentsOfDirectory(atPath: full(d)) }
+              let items = try await session.run { try await $0.contentsOfDirectory(atPath: full(d)) }
               for it in items {
                 guard let name = it[.nameKey] as? String, !name.hasPrefix("."), name != "HouseholdPlayer", name != "System Volume Information", name != "$RECYCLE.BIN" else { continue }
                 let p = d.isEmpty ? name : d + "/" + name
@@ -98,31 +87,32 @@ final class SMBShareAdapter: AppShare, @unchecked Sendable {
             } catch {
                 // the top folder must answer; a subfolder that doesn't (damaged, no permission) is skipped and reported
                 if d == dir { throw error }
-                out.failedDirs.append(d)
+                failed.append((d, depth))
             }
         }
+        out.failedDirs = failed.map { $0.0 }
         return out
     }
-    func read(_ path: String) async throws -> Data { try await run { try await manager.contents(atPath: full(path)) } }
+    func read(_ path: String) async throws -> Data { try await session.run { try await $0.contents(atPath: full(path)) } }
     func readRange(_ path: String, start: Int64, end: Int64) async throws -> Data {
         guard start >= 0, end >= start else { throw CoreError.invalid("bad range") }
-        return try await run { try await manager.contents(atPath: full(path), range: start..<(end + 1)) }
+        return try await session.run { try await $0.contents(atPath: full(path), range: start..<(end + 1)) }
     }
     func writeNew(_ path: String, _ data: Data) async throws {
         guard path.hasPrefix("HouseholdPlayer/") else { throw CoreError.invalid("writes only inside HouseholdPlayer/") }
-        if (try? await run({ try await manager.attributesOfItem(atPath: full(path)) })) != nil { throw CoreError.invalid("EEXIST \(path)") }
-        try await run { try await manager.write(data: data, toPath: full(path), progress: nil) }
+        if (try? await session.run({ try await $0.attributesOfItem(atPath: full(path)) })) != nil { throw CoreError.invalid("EEXIST \(path)") }
+        try await session.run { try await $0.write(data: data, toPath: full(path), progress: nil) }
     }
     func remove(_ path: String) async throws {
         guard path.hasPrefix("HouseholdPlayer/") else { throw CoreError.invalid("deletes only inside HouseholdPlayer/") }
-        try await run { try await manager.removeFile(atPath: full(path)) }
+        try await session.run { try await $0.removeFile(atPath: full(path)) }
     }
-    func rename(_ a: String, _ b: String) async throws { try await run { try await manager.moveItem(atPath: full(a), toPath: full(b)) } }
+    func rename(_ a: String, _ b: String) async throws { try await session.run { try await $0.moveItem(atPath: full(a), toPath: full(b)) } }
     func mkdirp(_ dir: String) async throws {
         var acc = ""
         for part in dir.split(separator: "/") {
             acc = acc.isEmpty ? String(part) : acc + "/" + part
-            if (try? await run({ try await manager.attributesOfItem(atPath: full(acc)) })) == nil { try? await run { try await manager.createDirectory(atPath: full(acc)) } }
+            if (try? await session.run({ try await $0.attributesOfItem(atPath: full(acc)) })) == nil { try? await session.run { try await $0.createDirectory(atPath: full(acc)) } }
         }
     }
     func playback(_ path: String, user: String, password: String, domain: String) throws -> (URL, [String]) {

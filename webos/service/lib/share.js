@@ -229,11 +229,11 @@ function ops(cfg) {
 
 /** Recursive walk for indexing. Returns [{path, size, mtime}] for video + subtitle files. */
 function walk(cfg, dir, maxDepth, maxFiles, wantExt) {
-  var out = [], o = ops(cfg), skipped = 0;
+  var out = [], o = ops(cfg), skipped = 0, failed = [], inRow = 0;
   function rec(d, depth) {
     if (out.length >= maxFiles) return Promise.resolve();
     return o.list(cfg, d).then(function (entries) {
-      var subdirs = [];
+      var subdirs = []; inRow = 0;
       entries.forEach(function (e) {
         if (e.name === '.' || e.name === '..' || e.name.charAt(0) === '.' || /^(HouseholdPlayer|System Volume Information|\$RECYCLE\.BIN)$/i.test(e.name)) return;
         var p = d ? d + '/' + e.name : e.name;
@@ -242,9 +242,14 @@ function walk(cfg, dir, maxDepth, maxFiles, wantExt) {
         else skipped++;
       });
       return subdirs.reduce(function (pr, s) { return pr.then(function () { return rec(s, depth + 1); }); }, Promise.resolve());
+    }, function (e) {
+      // one damaged or refused folder used to stop the whole scan, so nothing new ever appeared; it is skipped and told.
+      // The top folder must answer, and several silent folders in a row mean that the router is gone.
+      if (depth === 0 || ++inRow >= 4) throw e;
+      failed.push(d);
     });
   }
-  return rec(clean(dir), 0).then(function () { return { files: out, truncated: out.length >= maxFiles, skipped: skipped }; });
+  return rec(clean(dir), 0).then(function () { return { files: out, truncated: out.length >= maxFiles, skipped: skipped, failedDirs: failed }; });
 }
 
 module.exports = { ops: ops, walk: walk, clean: clean, join: join, _pool: pool };

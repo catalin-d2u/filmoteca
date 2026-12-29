@@ -210,6 +210,177 @@
     "title": "Film cu diacritice ăîșț",
     "year": 2021
    }
+  },
+  {
+   "path": "[SubsPlease] Chainsaw Man [1080p]/[SubsPlease] Chainsaw Man - 01 (1080p) [FE86A50F].mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Chainsaw Man",
+    "absolute": 1,
+    "group": "SubsPlease"
+   }
+  },
+  {
+   "path": "[G] Mob Psycho 100 [BD]/[G] Mob Psycho 100 - 05 [BD].mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Mob Psycho 100",
+    "absolute": 5,
+    "group": "G"
+   }
+  },
+  {
+   "path": "[G] Overlord 2/[G] Overlord 2 - 05 END [720p].mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Overlord 2",
+    "absolute": 5,
+    "group": "G"
+   }
+  },
+  {
+   "path": "Anime/91 Days/91 Days - 05 - Title.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "91 Days",
+    "absolute": 5
+   }
+  },
+  {
+   "path": "Anime/86/86 - 05.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "86",
+    "absolute": 5
+   }
+  },
+  {
+   "path": "[G] 86 - 05.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "86",
+    "absolute": 5,
+    "group": "G"
+   }
+  },
+  {
+   "path": "Anime/Frieren/01.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Frieren",
+    "absolute": 1
+   }
+  },
+  {
+   "path": "Anime/Frieren/Season 1/Ep01.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Frieren",
+    "absolute": 1,
+    "season": 1
+   }
+  },
+  {
+   "path": "Anime/Frieren/01 - 10 Years Later.mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Frieren",
+    "absolute": 1
+   }
+  },
+  {
+   "path": "[G]Bleach[12][1080p].mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Bleach",
+    "absolute": 12,
+    "group": "G"
+   }
+  },
+  {
+   "path": "X/[G]_Bleach_-_12_[720p].mkv",
+   "expect": {
+    "kind": "anime",
+    "title": "Bleach",
+    "absolute": 12,
+    "group": "G"
+   }
+  },
+  {
+   "path": "X/[01] The Journey.mkv",
+   "expect": {
+    "kind": "movie",
+    "title": "01 - The Journey"
+   }
+  },
+  {
+   "path": "Frieren/Frieren - 01.mkv",
+   "expect": {
+    "kind": "movie",
+    "title": "Frieren - 01"
+   }
+  }
+ ],
+ "libraries": [
+  {
+   "name": "Loose names next to each other",
+   "keys": {
+    "Frieren/Frieren - 01.mkv": "show:frieren 1",
+    "Frieren/Frieren - 02.mkv": "show:frieren 2"
+   }
+  },
+  {
+   "name": "Release folder, bare numbers",
+   "keys": {
+    "[EMBER] Frieren [1080p]/01.mkv": "anime:frieren 1",
+    "[EMBER] Frieren [1080p]/02.mkv": "anime:frieren 2",
+    "[EMBER] Frieren [1080p]/12.mkv": "anime:frieren 12"
+   }
+  },
+  {
+   "name": "Films stay films",
+   "keys": {
+    "Stuff/Toy Story 2.mkv": "movie:toy-story-2 0",
+    "Stuff/Toy Story 3.mkv": "movie:toy-story-3 0",
+    "Stuff/Rocky 1 (1976).mkv": "movie:rocky-1:1976 0",
+    "Stuff/Rocky 02 (1979).mkv": "movie:rocky-02:1979 0",
+    "Stuff/300.mkv": "movie:300 0",
+    "Stuff/1917.mkv": "movie:1917 0",
+    "Stuff/21.mkv": "movie:21 0",
+    "Stuff/12 Angry Men.mkv": "movie:12-angry-men 0",
+    "Bond/007 - Skyfall.mkv": "movie:007-skyfall 0",
+    "Bond/007 - Spectre.mkv": "movie:007-spectre 0",
+    "Apollo 13.mkv": "movie:apollo-13 0",
+    "[YTS] Toy Story 2/Toy Story 2.mkv": "movie:toy-story-2 0",
+    "[YTS] Dune (2021)/Dune.2021.1080p.mkv": "movie:dune:2021 0",
+    "Filme/Shrek/Shrek 01.mkv": "movie:shrek-01 0"
+   }
+  },
+  {
+   "name": "Season folder",
+   "keys": {
+    "Lost/Season 2/01 - Pilot.mkv": "show:lost 200001",
+    "Lost/Season 2/2 - Second.mkv": "show:lost 200002"
+   }
+  },
+  {
+   "name": "Two folders of plain numbers",
+   "keys": {
+    "Bleach/1.mkv": "show:bleach 1",
+    "Bleach/2.mkv": "show:bleach 2",
+    "Bleach/3.mkv": "show:bleach 3",
+    "Naruto/1.mkv": "show:naruto 1",
+    "Naruto/2.mkv": "show:naruto 2",
+    "Naruto/3.mkv": "show:naruto 3"
+   }
+  },
+  {
+   "name": "Titles in another script",
+   "keys": {
+    "Anime/進撃の巨人 - 01.mkv": "anime:u-9032-6483-306e-5de8-4eba 1",
+    "Anime/鬼滅の刃 - 01.mkv": "anime:u-9b3c-6ec5-306e-5203 1",
+    "Anime/ガンダム 2 - 01.mkv": "anime:u-30ac-30f3-30c0-30e0-20-32 1"
+   }
   }
  ]
 }

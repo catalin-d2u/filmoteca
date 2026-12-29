@@ -136,6 +136,13 @@ test('naming vectors (shared with Swift)', function () {
   require('../vectors/naming.json').vectors.forEach(function (v) { assert.deepStrictEqual(core.naming.parse(v.path), v.expect, v.path); });
 });
 
+test('library grouping vectors (shared with Swift): loose episode names, films that stay films', function () {
+  require('../vectors/naming.json').libraries.forEach(function (g) {
+    var paths = Object.keys(g.keys), lib = core.library.build(paths.map(function (p) { return { itemId: p, path: p }; }), {});
+    paths.forEach(function (p) { var e = lib.byItem[p]; assert.strictEqual(e.titleKey + ' ' + e.sortKey, g.keys[p], g.name + ': ' + p); });
+  });
+});
+
 // ---------- library ----------
 test('library groups, keeps unmatched files, applies corrections, finds next episode', function () {
   var files = [

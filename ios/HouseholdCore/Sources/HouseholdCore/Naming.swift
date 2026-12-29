@@ -15,7 +15,7 @@ public struct ParsedName: Equatable, Hashable, Codable, Sendable {
 }
 
 public enum Naming {
-    public static let videoExtensions = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "wmv", "flv", "3gp"]
+    public static let videoExtensions = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "wmv", "flv", "3gp", "ogm", "divx", "rmvb"]
     static let junk = #"\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr10\+?|hdr|dv|dovi|dolby[ .]?vision|sdr|bluray|blu-ray|bdrip|brrip|bdremux|remux|web[ .-]?dl|webrip|web|hdtv|dvdrip|dvd|hdrip|x264|x265|h[ .]?264|h[ .]?265|hevc|avc|av1|vp9|xvid|divx|10bit|8bit|aac(2[ .]0|5[ .]1)?|ac3|eac3|e-ac-3|ddp?5[ .]1|ddp|dts(-hd)?|truehd|atmos|flac|opus|mp3|proper|repack|extended|unrated|remastered|internal|multi|dual[ .-]?audio|subbed|dubbed|nf|amzn|dsnp|hmax|atvp|imax)\b.*$"#
 
     /// Compiled once per pattern: building a dozen expressions for every file made a big library slow to load.
@@ -67,16 +67,80 @@ public enum Naming {
         }
         return nil
     }
-    public static func parse(_ path: String) -> ParsedName {
+    static func isYear(_ raw: String) -> Bool { raw.count == 4 && (raw.hasPrefix("19") || raw.hasPrefix("20")) }
+
+    /// Episode number of a name without a season (see episodeNumber in naming.js).
+    struct EpisodeNumber { var title: String, n: Int, raw: String, how: String, rest: String }
+    static func episodeNumber(_ name: String, _ dirs: [String]) -> EpisodeNumber? {
+        let s = replace(junk, name, ""), ns = s as NSString
+        func g(_ m: NSTextCheckingResult, _ i: Int) -> String? { let r = m.range(at: i); return r.location == NSNotFound ? nil : ns.substring(with: r) }
+        func rest(_ m: NSTextCheckingResult) -> String { ns.substring(from: m.range.location + m.range.length) }
+        func named(_ m: NSTextCheckingResult, _ num: Int, _ how: String) -> EpisodeNumber {
+            var t = tidy(g(m, 1) ?? ""), h = how
+            if generic(t) { t = showFromDirs(dirs); h = "mark" }
+            let raw = g(m, num) ?? "0"
+            return EpisodeNumber(title: t, n: Int(raw) ?? 0, raw: raw, how: h, rest: rest(m))
+        }
+        // " - 05" at the end of the name wins over a number inside the title ("Mob Psycho 100 - 05", "Overlord 2 - 05")
+        if let m = matchRange(#"^(.*?[^\s._-])[\s._]+-[\s._]+(?:(?:ep|episode|e|#)\s*\.?\s*)?([0-9]{1,4})(?:v[0-9])?(?:[\s._]+(?:end|final))?(?=[\s._]*$|\s*[\[(]|[\s._]+-[\s._])"#, s) { return named(m, 2, "dash") }
+        if let m = matchRange(#"^[\s._]*(?:(?:ep|episode|episodul|e|#)[\s._]*([0-9]{1,4})(?=v[0-9]|$|[\s._\-\[(])|([0-9]{1,4})(?:v[0-9])?(?=[\s._]*$|[\s._]+-|\.\s|\s*[\[(])|(0[0-9]{1,3})(?:v[0-9])?(?=[\s._]))"#, s) {
+            let marked = g(m, 1), raw = marked ?? g(m, 2) ?? g(m, 3) ?? "0", folder = showFromDirs(dirs)
+            if !folder.isEmpty && (marked != nil || showKey(folder) != raw) { return EpisodeNumber(title: folder, n: Int(raw) ?? 0, raw: raw, how: "lead", rest: rest(m)) }   // "86/86.mkv" is not episode 86
+        }
+        guard let m = matchRange(#"^(.*?)(?:\s+-\s+|[\s._]+(ep|episode|e|#)\s*\.?\s*|[\s._]+)([0-9]{1,4})(?:v[0-9])?(?=$|[\s._\-\[(])"#, s),
+              !tidy(g(m, 1) ?? "").isEmpty || !dirs.isEmpty else { return nil }
+        return named(m, 3, g(m, 2) != nil ? "mark" : "bare")
+    }
+    /// Leading "[Group]" and the name without tags; "[01] Title" is an episode number, not a group.
+    static func untag(_ name: String) -> (group: String?, base: String, clean: String) {
+        var base = name, group: String? = nil
+        if let gm = match(#"^\s*\[([^\]]+)\]\s*"#, base), let whole = gm[0], let inner = gm[1] {
+            base = (base as NSString).substring(from: (whole as NSString).length)
+            if match("^[0-9]{1,3}$", inner) != nil { base = inner + " - " + base } else { group = inner }
+        }
+        var s = base
+        if group != nil, let m = matchRange(#"\[(?!480|576|720)([0-9]{1,3})(?:v[0-9])?(?:\s*end)?\]"#, s) {   // "[Group] Show [05][1080p]"
+            s = (s as NSString).replacingCharacters(in: m.range, with: " - " + (s as NSString).substring(with: m.range(at: 1)) + " ")
+        }
+        s = replace(#"\[[^\]]*\]"#, s, " ")
+        return (group, base, replace(#"\((?!(19|20)\d\d\))[^)]*\)"#, s, " "))
+    }
+    /// Files outside Anime/, Seriale/ and Filme/ whose names have only an episode number ("Frieren - 01.mkv", "01.mkv"):
+    /// films one by one, a series together with their neighbours (see findSeries in naming.js).
+    public static func findSeries(_ paths: [String]) -> [String: String] {
+        struct Found { var nums = Set<Int>(), lowest = Int.max, padded = 0, two = false, sure = false, lead = false, dirs = [String](), paths = [String]() }
+        var sets = [String: Found](), out = [String: String]()
+        for path in paths {
+            let norm = path.replacingOccurrences(of: "\\", with: "/")
+            guard categoryHint(norm) == nil, parse(norm).kind == "movie" else { continue }
+            let comps = norm.components(separatedBy: "/"), dirs = Array(comps.dropLast()), u = untag(stripExt(comps.last ?? ""))
+            guard u.group == nil, let e = episodeNumber(u.clean, dirs), !e.title.isEmpty, isEpisode(e) else { continue }
+            let k = dirs.joined(separator: "/") + "|" + showKey(e.title)
+            var f = sets[k] ?? Found()
+            f.dirs = dirs; f.paths.append(path)
+            if f.nums.insert(e.n).inserted, e.raw.hasPrefix("0") { f.padded += 1 }
+            f.lowest = min(f.lowest, e.n)
+            if e.raw.count == 2 && e.raw.hasPrefix("0") { f.two = true }   // "01", not "007"
+            if e.how == "mark" || e.how == "dash" && e.raw.count > 1 { f.sure = true }
+            if e.how == "lead" { f.lead = true }
+            sets[k] = f
+        }
+        for f in sets.values {
+            let release = f.dirs.contains { match(#"^\s*\[[^\]]+\]\s*[^\s\[]"#, $0) != nil }
+            let enough = release || seasonFromDirs(f.dirs) != nil ? 2 : f.lead && f.lowest <= 3 ? 3 : 10   // "Toy Story 2" and "Toy Story 3" stay films
+            if f.sure || f.two || f.nums.count >= enough || f.padded > 1 { for p in f.paths { out[p] = release ? "anime" : "show" } }
+        }
+        return out
+    }
+    /// Not a year, and no year after it ("Rocky 2 (1979)" is a film).
+    static func isEpisode(_ e: EpisodeNumber) -> Bool { !isYear(e.raw) && match(#"(^|[\s._(\[-])(19|20)[0-9][0-9](?=$|[\s._)\]-])"#, e.rest) == nil }
+
+    /// `series`: what findSeries said about this file, if anything.
+    public static func parse(_ path: String, series: String? = nil) -> ParsedName {
         let norm = path.replacingOccurrences(of: "\\", with: "/")
         let comps = norm.components(separatedBy: "/")
         let file = comps.last ?? "", parentDirs = Array(comps.dropLast())
-        var base = stripExt(file)
-        let hint = categoryHint(norm)
-        var group: String? = nil
-        if let gm = match(#"^\s*\[([^\]]+)\]\s*"#, base), let whole = gm[0] { group = gm[1]; base = String(base.dropFirst(whole.count)) }
-        var clean = replace(#"\[[^\]]*\]"#, base, " ")
-        clean = replace(#"\((?!(19|20)\d\d\))[^)]*\)"#, clean, " ")
+        let hint = categoryHint(norm), (group, base, clean) = untag(stripExt(file))
         let ns = clean as NSString
 
         if let m = matchRange(#"(^|[\s._\-\[(])s(\d{1,2})[\s._-]?e(\d{1,4})((?:[\s._]?(?:-[\s._]?e?|e)\d{1,4})*)(?![0-9pi])"#, clean) {
@@ -103,16 +167,11 @@ public enum Naming {
         var ym: (String, Int)? = nil
         if let p = match(#"^(.*?)\s*\(((?:19|20)\d\d)\)"#, base), let t = p[1], let y = p[2] { ym = (t, Int(y)!) } else if let ly = lastYear(clean) { ym = ly }
         let isAnimeLike = group != nil || hint == "anime"
-        if isAnimeLike || hint == "show" {
-            let src = replace(junk, clean, "")
-            if let m = match(#"^(.*?)(?:\s+-\s+|[\s._]+(?:ep|episode|e|#)\s*\.?\s*|[\s._]+)(\d{1,4})(?:v\d)?(?=$|[\s._\-\[(])"#, src),
-               let num = m[2], (!tidy(m[1] ?? "").isEmpty || !parentDirs.isEmpty), !(num.count == 4 && (num.hasPrefix("19") || num.hasPrefix("20")) && !isAnimeLike) {
-                var t0 = tidy(m[1] ?? "")
-                if generic(t0) { t0 = showFromDirs(parentDirs) }
-                let sd = seasonFromDirs(parentDirs)
-                if hint == "show" && group == nil, let sd = sd { return finish(ParsedName(kind: "show", title: t0, season: sd, episodes: [Int(num)!])) }
-                return finish(ParsedName(kind: hint == "show" && group == nil ? "show" : "anime", title: t0, season: sd, absolute: Int(num)!, group: group))
-            }
+        if isAnimeLike || hint == "show" || series != nil, let e = episodeNumber(clean, parentDirs),
+           isAnimeLike || (series != nil ? isEpisode(e) : !isYear(e.raw)) {
+            let sd = seasonFromDirs(parentDirs), show = group == nil && (hint == "show" || hint == nil && series == "show")
+            if show, let sd { return finish(ParsedName(kind: "show", title: e.title, season: sd, episodes: [e.n])) }
+            return finish(ParsedName(kind: show ? "show" : "anime", title: e.title, season: sd, absolute: e.n, group: group))
         }
         if let (t, y) = ym, !tidy(t).isEmpty { return finish(ParsedName(kind: hint == "show" ? "show" : "movie", title: tidy(t), year: y, edition: edition(base))) }
         let t = tidy(replace(junk, clean, ""))
@@ -144,6 +203,9 @@ public enum Naming {
     static func finish(_ r: ParsedName) -> ParsedName { var x = r; x.title = titleCase(r.title); return x }
     public static func showKey(_ title: String) -> String {
         let s = title.lowercased().folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: "&", with: "and")
-        return replace("[^a-z0-9]+", s, " ").trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
+        let k = replace("[^a-z0-9]+", s, " ").trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
+        // a title in another script leaves nothing (or only its number) here: without this all such titles were one title
+        if match("[a-z]", k) != nil || !s.utf16.contains(where: { $0 >= 0x370 }) { return k }
+        return "u" + title.lowercased().precomposedStringWithCanonicalMapping.utf16.prefix(60).map { "-" + String($0, radix: 16) }.joined()
     }
 }

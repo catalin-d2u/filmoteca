@@ -120,10 +120,12 @@
 
   /** Full scan: SMB walk (names, sidecars) + DLNA walk (playback URLs), joined by content fingerprint. */
   function scan(onProgress) {
-    var smbFiles = [], subsByDir = {}, dlna = [];
+    var smbFiles = [], subsByDir = {}, dlna = [], failedDirs = [], unread = [];
     var hasShare = settings.share && settings.share.host;
     return (hasShare ? Luna.svc('shareWalk', { cfg: settings.share, dir: '', maxDepth: 8, maxFiles: 20000 }, 300000) : Promise.resolve({ files: [] }))
       .then(function (w) {
+        failedDirs = w.failedDirs || [];
+        if (failedDirs.length && window.Diag) Diag.log('bad', 'Folders of the stick that did not answer: ' + failedDirs.join('; '));
         w.files.forEach(function (f) {
           var dir = f.path.indexOf('/') >= 0 ? f.path.replace(/\/[^/]*$/, '') : '';
           if (HH.naming.isVideo(f.path)) smbFiles.push(f);
@@ -138,7 +140,7 @@
         function tick() { done++; if (onProgress && done % 5 === 0) onProgress(T.identifying + ' ' + done + '/' + total); }
         return mapLimit(smbFiles, 2, function (f) {
           return idFor({ kind: 'smb', path: f.path, size: f.size, mtime: f.mtime }, function () { return Luna.svc('shareFingerprint', { cfg: settings.share, path: f.path, size: f.size }).then(function (r) { return r.itemId; }); })
-            .then(function (id) { tick(); f.itemId = id; }, function (e) { if (window.Diag) Diag.log('bad', 'SMB fingerprint failed for ' + f.path + ': ' + e.message); throw e; });
+            .then(function (id) { tick(); f.itemId = id; }, function (e) { if (window.Diag) Diag.log('bad', 'SMB fingerprint failed for ' + f.path + ': ' + e.message); unread.push(f.path); throw e; });
         }).then(function () {
           return mapLimit(dlna, 2, function (it) {
             if (!it.size) return null;
@@ -158,6 +160,11 @@
           var entry = { itemId: f.itemId, path: f.path, size: f.size, mtime: f.mtime, subs: HH.subtitles.findSidecars(name, siblings, subsDirs).map(function (s) { s.path = (s.dir || dir) ? (s.dir || dir) + '/' + s.name : s.name; return s; }) };
           if (!byId[f.itemId]) { byId[f.itemId] = entry; files.push(entry); } else dupes.push(f.path + ' = ' + byId[f.itemId].path);
         });
+        // what the stick did not let read this time stays as it was (it is not deleted)
+        (cache.files || []).forEach(function (old) {
+          if (old.dlnaOnly || byId[old.itemId]) return;
+          if (unread.indexOf(old.path) >= 0 || failedDirs.some(function (d2) { return old.path.indexOf(d2 + '/') === 0; })) { byId[old.itemId] = old; files.push(old); }
+        });
         // folders of the media server that could not be read this time keep their playback addresses from the last scan
         if (dlna.failed) {
           var seenNow = {}; dlna.forEach(function (it) { if (it.itemId) seenNow[it.itemId] = 1; });
@@ -170,7 +177,7 @@
           if (!e) { e = byId[it.itemId] = { itemId: it.itemId, path: it.path + guessExt(it.mime), size: it.size, subs: [], dlnaOnly: true }; files.push(e); }
           e.dlna = { url: it.url, captions: it.captions, mime: it.mime, resolution: it.resolution }; e.durationMs = it.durationMs || e.durationMs;
         });
-        cache = { files: files, scannedAt: new Date().toISOString(), counts: { smb: smbFiles.length, dlna: dlna.length, dlnaMatchedToSmb: matched, smbWithoutDlna: files.filter(function (f) { return !f.dlna; }).length, dlnaOnly: files.filter(function (f) { return f.dlnaOnly; }).length, sameContentTwice: dupes.length }, duplicates: dupes };
+        cache = { files: files, scannedAt: new Date().toISOString(), counts: { smb: smbFiles.length, dlna: dlna.length, dlnaMatchedToSmb: matched, smbWithoutDlna: files.filter(function (f) { return !f.dlna; }).length, dlnaOnly: files.filter(function (f) { return f.dlnaOnly; }).length, sameContentTwice: dupes.length, unread: failedDirs.length + unread.length }, duplicates: dupes };
         if (dupes.length && window.Diag) Diag.log('warn', 'Identical content at several paths (one library entry): ' + dupes.join('; '));
         lsSet('hh.library', cache); lsSet('hh.ids', idCache);
         return loadCorrections().then(function () {

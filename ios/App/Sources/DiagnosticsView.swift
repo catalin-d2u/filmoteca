@@ -48,6 +48,9 @@ struct DiagnosticsView: View {
                     Text(L("Fără dată de expirare (simulator sau App Store)", "No expiry date (simulator or App Store)")).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let t = model.scannedAt { Text(L("Ultima scanare pe acest dispozitiv: \(Signing.dateText(t))", "Last scan on this device: \(Signing.dateText(t, english: AppLanguage.isEnglish))")).font(.footnote) }
+                if let miss = model.defaults.stringArray(forKey: "hh.scanMissed"), !miss.isEmpty {
+                    Text(L("Nu au răspuns la ultima scanare:", "Did not answer at the last scan:") + "\n" + miss.joined(separator: "\n")).font(.footnote).foregroundStyle(.orange)
+                }
             }
             Section(L("Probă de scriere între dispozitive", "Write probe between devices")) {
                 TextField(L("Cod probă", "Probe code"), text: $code).textInputAutocapitalization(.characters)

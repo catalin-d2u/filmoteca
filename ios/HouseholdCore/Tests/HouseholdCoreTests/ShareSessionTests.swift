@@ -19,7 +19,7 @@ final class ShareSessionTests: XCTestCase {
         func session() -> ShareSession<Client> {
             ShareSession(client(), make: { self.client() }, open: { c in
                 self.lock.withLock { self._opens += 1 }
-                try await Task.sleep(nanoseconds: 1_000_000)
+                try await Task.sleep(nanoseconds: 5_000_000)   // a login takes longer than a read
                 if self.refuse { throw Fake.lost }
                 c.open = true
             }, isAnswer: { ($0 as? Fake) == .notFound })
@@ -34,7 +34,7 @@ final class ShareSessionTests: XCTestCase {
                 for _ in 0..<300 { do { try await s.run { try await $0.use() } } catch { lost += 1 } }
                 return lost
             }
-            for _ in 0..<4 {   // posters that are not on the stick yet
+            for _ in 0..<8 {   // posters that are not on the stick yet
                 g.addTask { for _ in 0..<150 { do { try await s.run { try await $0.use(); throw Fake.notFound } } catch {} }; return 0 }
             }
             var n = 0; for await x in g { n += x }; return n
@@ -53,6 +53,13 @@ final class ShareSessionTests: XCTestCase {
         r.last.dead = true
         try await withThrowingTaskGroup(of: Void.self) { g in for _ in 0..<20 { g.addTask { try await s.run { try await $0.use() } } }; try await g.waitForAll() }
         XCTAssertEqual(r.opens, 2)
+    }
+    func testRefusedLoginIsTriedAgainLater() async throws {   // the wrong share name also says "not found"
+        var no = true
+        let s = ShareSession(1, make: { 2 }, open: { _ in if no { throw Fake.notFound } }, isAnswer: { ($0 as? Fake) == .notFound })
+        do { _ = try await s.run { $0 }; XCTFail("no error") } catch {}
+        no = false
+        _ = try await s.run { $0 }
     }
     func testRouterOffFailsAndLaterWorksAgain() async throws {
         let r = Router(), s = r.session()

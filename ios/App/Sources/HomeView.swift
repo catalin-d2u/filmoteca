@@ -111,7 +111,7 @@ struct HomeView: View {
             brand
             Spacer()
             if let n = notice, !scanning {
-                Text(n).font(.caption).lineLimit(1).padding(.horizontal, 12).frame(height: 32).background { GlassCapsule() }
+                Text(n).font(.caption).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 12).frame(height: 32).background { GlassCapsule() }
                     .transition(.opacity)
             } else if scanning || meta.busy {
                 HStack(spacing: 6) { ProgressView().tint(.white); Text(scanning ? scanText : L("Imagini…", "Pictures…")).font(.caption).lineLimit(1) }
@@ -221,20 +221,30 @@ struct HomeView: View {
             }
         }
     }
-    func show(_ text: String) {
+    func show(_ text: String, seconds: Double = 5) {
         withAnimation { notice = text }
-        Task { try? await Task.sleep(for: .seconds(5)); if notice == text { withAnimation { notice = nil } } }
+        Task { try? await Task.sleep(for: .seconds(seconds)); if notice == text { withAnimation { notice = nil } } }
     }
     func mark(_ e: Entry, _ event: String) {
         Task { do { try await model.mark(e, event) } catch { show(L("Nu s-a salvat: stick-ul nu răspunde", "Not saved: the stick is not answering")) } }
     }
 
     func startScan() {
-        guard !scanning, !model.scanning else { return }
+        guard !scanning else { return }
+        guard !model.scanning else { show(L("Scanarea e deja în curs", "A scan is already running")); return }
         Task {
-            scanning = true
-            do { try await model.scan { t in Task { @MainActor in scanText = t } } } catch { scanText = error.localizedDescription }
+            scanning = true; scanText = L("Se citește structura folderelor…", "Reading the folders…")
+            var result = ""   // stays on the screen after the scan: an error used to disappear at once
+            do {
+                if !(await model.ensureConnected()) { throw CoreError.offline(model.status.isEmpty ? L("Neconectat la stick", "Not connected to the stick") : model.status) }
+                let before = Set(model.library.byItem.keys)
+                let missed = try await model.scan { t in Task { @MainActor in scanText = t } }
+                let new = Set(model.library.byItem.keys).subtracting(before).count, all = model.library.byItem.count
+                result = missed > 0 ? L("\(missed) nu au răspuns, vezi Diagnostic", "\(missed) did not answer, see Diagnostics")
+                    : new > 0 ? L("✓ \(all) fișiere, \(new) noi", "✓ \(all) files, \(new) new") : L("✓ \(all) fișiere, nimic nou", "✓ \(all) files, nothing new")
+            } catch { result = L("Scanarea nu a mers: ", "The scan failed: ") + Redact.redact(error.localizedDescription); model.defaults.set([Redact.redact(error.localizedDescription)], forKey: "hh.scanMissed") }
             scanning = false
+            show(result, seconds: 8)
             await meta.ensure(model: model)
         }
     }

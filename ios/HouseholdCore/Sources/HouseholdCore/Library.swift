@@ -24,8 +24,9 @@ public struct Library: Sendable {
     public init() {}
     public init(files: [MediaFile], corrections: [String: Correction] = [:]) {
         var titles = [String: Title]()
+        let series = Naming.findSeries(files.map { $0.path })
         for f in files where byItem[f.itemId] == nil {
-            var p = Naming.parse(f.path)
+            var p = Naming.parse(f.path, series: series[f.path])
             if let c = corrections[f.itemId] {
                 if let v = c.kind { p.kind = v }; if let v = c.title { p.title = v }; if let v = c.year { p.year = v }
                 if let v = c.season { p.season = v }; if let v = c.episodes { p.episodes = v }; if let v = c.absolute { p.absolute = v }

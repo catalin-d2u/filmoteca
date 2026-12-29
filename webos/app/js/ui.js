@@ -368,7 +368,7 @@
     Data.scan(function (m) { if (!quiet) label(m); }).then(function (c) {
       scanning = false; autoScan = false;
       var added = Object.keys(Data.lib().byItem).length - before;
-      if (!quiet) toast('✓ ' + c.files.length + ' ' + T.titlesN + ' · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' ' + T.dlnaMatched);
+      if (!quiet) toast('✓ ' + c.files.length + ' ' + T.titlesN + ' · ' + c.counts.dlnaMatchedToSmb + '/' + c.counts.dlna + ' ' + T.dlnaMatched + (c.counts.unread ? ' · ' + c.counts.unread + ' ' + T.scanUnread : ''), c.counts.unread ? 6000 : undefined);
       else if (added > 0) toast(added === 1 ? T.foundOne : T.foundMany.replace('{n}', added));
       if (!quiet || libSig() !== sig) redraw(); else showBusy();   // a quiet scan that found nothing new leaves the page as it is
       Meta.ensure(Data.lib()).then(function () { return Skips.prefetch(Data.lib()); });

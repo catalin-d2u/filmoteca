@@ -8,8 +8,8 @@ var httpx = require('./lib/http');
 var zlib = require('zlib');
 var discover = require('./lib/ssdp');
 var share = require('./lib/share');
-var VERSION = '0.3.41';
-var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|srt|ass|ssa|vtt|sup|idx|sub)$/i;
+var VERSION = '0.3.42';
+var VIDEO_OR_SUB = /\.(mkv|mp4|m4v|mov|avi|webm|ts|m2ts|mts|mpg|mpeg|vob|wmv|flv|3gp|ogm|divx|rmvb|srt|ass|ssa|vtt|sup|idx|sub)$/i;
 
 function err(e) {
   var msg = core.redact.redact(String(e && (e.message || e.code) || e));

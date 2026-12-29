@@ -14,7 +14,7 @@
    */
   function build(files, corrections) {
     corrections = corrections || {};
-    var titles = {}, byItem = {};
+    var titles = {}, byItem = {}, series = naming.findSeries(files.map(function (f) { return f.path || f.name || ''; }));
     files.forEach(function (f) {
       if (byItem[f.itemId]) {                                                     // same content, second location
         var ex = byItem[f.itemId]; ex.locators.push(f);
@@ -22,7 +22,7 @@
         if ((!ex.subs || !ex.subs.length) && f.subs) ex.subs = f.subs;
         return;
       }
-      var p = naming.parse(f.path || f.name || '');
+      var p = naming.parse(f.path || f.name || '', series[f.path || f.name || '']);
       var c = corrections[f.itemId];
       if (c) for (var k in c) if (k !== 'itemId' && c[k] !== undefined && c[k] !== null && ['kind', 'title', 'year', 'season', 'episodes', 'absolute', 'tmdbId'].indexOf(k) >= 0) p[k] = c[k];
       var kind = p.kind === 'anime' ? 'anime' : (p.season || p.episodes || p.absolute) && p.kind !== 'movie' ? (p.kind === 'anime' ? 'anime' : 'show') : p.kind === 'show' ? 'show' : 'movie';
